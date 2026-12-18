@@ -944,6 +944,140 @@ textarea.form-control {
   color: #bfdbfe;
 }
 
+/* Sprints & Backlog apilados */
+.section-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.section-title {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sprints-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 24px;
+}
+
+.sprint-panel,
+.backlog-panel {
+  width: 100%;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.sprint-panel.drag-over,
+.backlog-panel.drag-over {
+  border: 2px dashed var(--primary);
+  background: rgba(13, 44, 92, 0.04);
+}
+
+.dark-theme .sprint-panel.drag-over,
+.dark-theme .backlog-panel.drag-over {
+  background: rgba(96, 165, 250, 0.08);
+}
+
+.sprint-panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sprint-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.backlog-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-hover);
+  transition: background 0.12s ease, opacity 0.12s ease;
+}
+
+.backlog-item-row:hover {
+  background: var(--surface);
+}
+
+.backlog-item-row.dragging {
+  opacity: 0.45;
+}
+
+.backlog-item-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.backlog-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  cursor: grab;
+  flex-shrink: 0;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.reorder-btns {
+  display: inline-flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.item-drop-line {
+  border: 2px dashed var(--primary);
+  border-radius: 10px;
+  height: 36px;
+  background: rgba(13, 44, 92, 0.06);
+  color: var(--primary);
+  font-size: 0.76rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.dark-theme .item-drop-line {
+  background: rgba(96, 165, 250, 0.12);
+}
+
 /* Modals (Portal + Backdrop Blur) */
 .modal-overlay {
   position: fixed;
@@ -1235,6 +1369,15 @@ textarea.form-control {
   .kanban-column {
     width: 100%;
     min-width: 0;
+  }
+
+  .backlog-item-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .backlog-item-meta {
+    justify-content: flex-start;
   }
 }
 

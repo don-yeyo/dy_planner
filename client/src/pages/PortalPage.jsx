@@ -21,15 +21,27 @@ export function PortalPage() {
   const [estadoId, setEstadoId] = useState('');
   const [categoria, setCategoria] = useState('');
   const [areaId, setAreaId] = useState('');
+  const [asignadoId, setAsignadoId] = useState('');
 
   const [expandedIds, setExpandedIds] = useState(() => new Set());
   const [detailsById, setDetailsById] = useState({});
+
+  // Edición inline: { id, field: 'titulo' | 'estado' | 'prioridad' | 'asignado' }
+  const [editingCell, setEditingCell] = useState(null);
+  const [editingTitleVal, setEditingTitleVal] = useState('');
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const [sols, cats] = await Promise.all([
-        plannerApi.listSolicitudes({ vista, q, estado_id: estadoId, categoria, area_id: areaId }),
+        plannerApi.listSolicitudes({
+          vista,
+          q,
+          estado_id: estadoId,
+          categoria,
+          area_id: areaId,
+          asignado_a_id: asignadoId
+        }),
         catalogos ? Promise.resolve(catalogos) : plannerApi.getCatalogos()
       ]);
       setItems(sols);
@@ -37,11 +49,20 @@ export function PortalPage() {
     } finally {
       setLoading(false);
     }
-  }, [vista, q, estadoId, categoria, areaId, catalogos]);
+  }, [vista, q, estadoId, categoria, areaId, asignadoId, catalogos]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const invalidateDetailCache = (id) => {
+    setDetailsById((prev) => {
+      if (!prev[id]) return prev;
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+  };
 
   const toggleExpand = async (row) => {
     const id = row.id;
@@ -76,6 +97,23 @@ export function PortalPage() {
     }
   };
 
+  const handleInlinePatch = async (rowId, patch) => {
+    setEditingCell(null);
+    try {
+      await plannerApi.updateSolicitud(rowId, patch);
+      if (patch.estado_id !== undefined) {
+        invalidateDetailCache(rowId);
+      }
+      await loadData();
+    } catch (err) {
+      await showAlert({
+        title: 'No se pudo actualizar',
+        message: err?.response?.data?.error || err.message,
+        variant: 'warning'
+      });
+    }
+  };
+
   const handleAprobar = async (e, row, aprobar) => {
     e.stopPropagation();
     const comentario = await showPrompt({
@@ -87,11 +125,7 @@ export function PortalPage() {
     try {
       if (aprobar) await plannerApi.aprobarSolicitud(row.id, comentario);
       else await plannerApi.rechazarSolicitud(row.id, comentario);
-      setDetailsById((prev) => {
-        const copy = { ...prev };
-        delete copy[row.id];
-        return copy;
-      });
+      invalidateDetailCache(row.id);
       await loadData();
     } catch (err) {
       await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
@@ -166,6 +200,8 @@ export function PortalPage() {
     );
   };
 
+  const assignees = catalogos?.tecnicos || catalogos?.usuarios_basicos || [];
+
   const columns = [
     {
       key: 'codigo',
@@ -192,33 +228,187 @@ export function PortalPage() {
       key: 'titulo',
       label: 'Solicitud / Título',
       sortable: true,
-      render: (r) => (
-        <div>
-          <div style={{ fontWeight: 600 }}>{r.titulo}</div>
-          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-            {r.tipo_nombre} · {r.area_nombre || 'General'}
+      render: (r) => {
+        const isEditing = isSystemsTeam && editingCell?.id === r.id && editingCell?.field === 'titulo';
+        return (
+          <div>
+            {isEditing ? (
+              <input
+                type="text"
+                className="form-control"
+                style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.84rem', fontWeight: 600 }}
+                value={editingTitleVal}
+                autoFocus
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => setEditingTitleVal(e.target.value)}
+                onBlur={() => {
+                  const trimmed = editingTitleVal.trim();
+                  if (trimmed && trimmed !== r.titulo) {
+                    handleInlinePatch(r.id, { titulo: trimmed });
+                  } else {
+                    setEditingCell(null);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                  } else if (e.key === 'Escape') {
+                    setEditingCell(null);
+                  }
+                }}
+              />
+            ) : isSystemsTeam ? (
+              <button
+                type="button"
+                className="inline-editable-trigger"
+                style={{ fontWeight: 600 }}
+                title="Clic para editar título"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setEditingTitleVal(r.titulo);
+                  setEditingCell({ id: r.id, field: 'titulo' });
+                }}
+              >
+                {r.titulo}
+              </button>
+            ) : (
+              <div style={{ fontWeight: 600 }}>{r.titulo}</div>
+            )}
+            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+              {r.tipo_nombre} · {r.area_nombre || 'General'}
+            </div>
           </div>
-        </div>
-      )
+        );
+      }
     },
     { key: 'nivel_jerarquia', label: 'Nivel', hideMobile: true, render: (r) => <NivelBadge nivel={r.nivel_jerarquia} /> },
-    { key: 'estado_nombre', label: 'Estado', sortable: true, render: (r) => <EstadoBadge nombre={r.estado_nombre} color={r.estado_color} /> },
+    {
+      key: 'estado_nombre',
+      label: 'Estado',
+      sortable: true,
+      render: (r) => {
+        if (isSystemsTeam && editingCell?.id === r.id && editingCell?.field === 'estado') {
+          return (
+            <select
+              className="form-control"
+              style={{ minHeight: 30, padding: '2px 8px', fontSize: '0.8rem', minWidth: 140 }}
+              value={r.estado_id}
+              autoFocus
+              onClick={(e) => e.stopPropagation()}
+              onBlur={() => setEditingCell(null)}
+              onChange={(e) => handleInlinePatch(r.id, { estado_id: Number(e.target.value) })}
+            >
+              {(catalogos?.workflow_estados || []).map((est) => (
+                <option key={est.id} value={est.id}>{est.nombre}</option>
+              ))}
+            </select>
+          );
+        }
+        if (isSystemsTeam) {
+          return (
+            <button
+              type="button"
+              className="inline-editable-trigger"
+              title="Clic para cambiar estado"
+              onClick={(e) => {
+                e.stopPropagation();
+                setEditingCell({ id: r.id, field: 'estado' });
+              }}
+            >
+              <EstadoBadge nombre={r.estado_nombre} color={r.estado_color} />
+            </button>
+          );
+        }
+        return <EstadoBadge nombre={r.estado_nombre} color={r.estado_color} />;
+      }
+    },
     {
       key: 'prioridad',
       label: 'Prioridad (Solicitante / Equipo)',
-      render: (r) => (
-        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          <PriorityBadge value={r.prioridad_usuario} prefix="Sol" />
-          <PriorityBadge value={r.prioridad_sistemas} prefix="Eq" />
-        </div>
-      )
+      render: (r) => {
+        const isEditing = isSystemsTeam && editingCell?.id === r.id && editingCell?.field === 'prioridad';
+        return (
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
+            <PriorityBadge value={r.prioridad_usuario} prefix="Sol" />
+            {isEditing ? (
+              <select
+                className="form-control"
+                style={{ minHeight: 28, padding: '2px 6px', fontSize: '0.78rem', maxWidth: 110 }}
+                value={r.prioridad_sistemas || ''}
+                autoFocus
+                onClick={(e) => e.stopPropagation()}
+                onBlur={() => setEditingCell(null)}
+                onChange={(e) => handleInlinePatch(r.id, { prioridad_sistemas: e.target.value || null })}
+              >
+                <option value="">Sin definir</option>
+                <option value="baja">Baja</option>
+                <option value="media">Media</option>
+                <option value="alta">Alta</option>
+                <option value="critica">Crítica</option>
+              </select>
+            ) : isSystemsTeam ? (
+              <button
+                type="button"
+                className="inline-editable-trigger"
+                title="Clic para cambiar prioridad de equipo"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setEditingCell({ id: r.id, field: 'prioridad' });
+                }}
+              >
+                <PriorityBadge value={r.prioridad_sistemas} prefix="Eq" />
+              </button>
+            ) : (
+              <PriorityBadge value={r.prioridad_sistemas} prefix="Eq" />
+            )}
+          </div>
+        );
+      }
     },
     { key: 'solicitante_nombre', label: 'Solicitante', hideMobile: true, sortable: true },
     {
       key: 'asignado_nombre',
       label: 'Asignado',
       sortable: true,
-      render: (r) => <UserAvatar name={r.asignado_nombre} size={22} />
+      render: (r) => {
+        if (isSystemsTeam && editingCell?.id === r.id && editingCell?.field === 'asignado') {
+          return (
+            <select
+              className="form-control"
+              style={{ minHeight: 30, padding: '2px 8px', fontSize: '0.8rem', minWidth: 150 }}
+              value={r.asignado_a_id || ''}
+              autoFocus
+              onClick={(e) => e.stopPropagation()}
+              onBlur={() => setEditingCell(null)}
+              onChange={(e) =>
+                handleInlinePatch(r.id, { asignado_a_id: e.target.value ? Number(e.target.value) : null })
+              }
+            >
+              <option value="">Sin asignar</option>
+              {assignees.map((t) => (
+                <option key={t.id} value={t.id}>{t.nombre}</option>
+              ))}
+            </select>
+          );
+        }
+        if (isSystemsTeam) {
+          return (
+            <button
+              type="button"
+              className="inline-editable-trigger"
+              title="Clic para reasignar"
+              onClick={(e) => {
+                e.stopPropagation();
+                setEditingCell({ id: r.id, field: 'asignado' });
+              }}
+            >
+              <UserAvatar name={r.asignado_nombre} size={22} />
+            </button>
+          );
+        }
+        return <UserAvatar name={r.asignado_nombre} size={22} />;
+      }
     },
     {
       key: 'estado_aprobacion',
@@ -300,30 +490,45 @@ export function PortalPage() {
               <input
                 type="search"
                 className="form-control"
-                style={{ maxWidth: 260 }}
+                style={{ maxWidth: 240 }}
                 placeholder="Buscar código, título o detalle..."
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
               />
-              <select className="form-control" style={{ maxWidth: 190 }} value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+              <select className="form-control" style={{ maxWidth: 180 }} value={categoria} onChange={(e) => setCategoria(e.target.value)}>
                 <option value="">Todas las categorías</option>
                 <option value="software">Software</option>
                 <option value="hardware">Hardware</option>
                 <option value="infraestructura">Infraestructura</option>
                 <option value="proyecto">Proyecto</option>
               </select>
-              <select className="form-control" style={{ maxWidth: 190 }} value={estadoId} onChange={(e) => setEstadoId(e.target.value)}>
+              <select className="form-control" style={{ maxWidth: 180 }} value={estadoId} onChange={(e) => setEstadoId(e.target.value)}>
                 <option value="">Todos los estados</option>
                 {(catalogos?.workflow_estados || []).map((est) => (
                   <option key={est.id} value={est.id}>{est.nombre}</option>
                 ))}
               </select>
-              <select className="form-control" style={{ maxWidth: 190 }} value={areaId} onChange={(e) => setAreaId(e.target.value)}>
+              <select className="form-control" style={{ maxWidth: 180 }} value={areaId} onChange={(e) => setAreaId(e.target.value)}>
                 <option value="">Todas las áreas</option>
                 {(catalogos?.areas || []).map((a) => (
                   <option key={a.id} value={a.id}>{a.nombre}</option>
                 ))}
               </select>
+              {isSystemsTeam && (
+                <select
+                  className="form-control"
+                  style={{ maxWidth: 195 }}
+                  value={asignadoId}
+                  onChange={(e) => setAsignadoId(e.target.value)}
+                  aria-label="Filtrar por asignado"
+                >
+                  <option value="">Todos los asignados</option>
+                  <option value="none">Sin asignar</option>
+                  {assignees.map((t) => (
+                    <option key={t.id} value={t.id}>{t.nombre}</option>
+                  ))}
+                </select>
+              )}
             </>
           }
         />

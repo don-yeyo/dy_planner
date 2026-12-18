@@ -1,26 +1,283 @@
-import { useEffect, useState, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Plus, Play, CheckCircle2 } from 'lucide-react';
+import { Fragment, useEffect, useState, useCallback, useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Plus,
+  Play,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  GripVertical,
+  ArrowUp,
+  ArrowDown,
+  Layers,
+  Calendar
+} from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useDialog } from '../config/DialogContext';
-import { ResponsiveTable } from '../components/ResponsiveTable';
 import { EstadoBadge, PriorityBadge, NivelBadge } from '../components/Badges';
 import { Modal } from '../components/Modal';
 import { UserAvatar } from '../components/UserAvatar';
 
+const SPRINT_STATUS_ORDER = { activo: 0, planificado: 1, cerrado: 2 };
+
+function PlanItemRow({
+  item,
+  index,
+  totalCount,
+  groupKey,
+  sprints,
+  catalogos,
+  assignees,
+  editingCell,
+  setEditingCell,
+  editingTitleVal,
+  setEditingTitleVal,
+  onInlinePatch,
+  onMoveStep,
+  draggedItem,
+  onDragStartItem,
+  onDragEndItem,
+  dropTarget,
+  onSetDropTarget,
+  onDropItem
+}) {
+  const isEditingTitle = editingCell?.id === item.id && editingCell?.field === 'titulo';
+  const isEditingEstado = editingCell?.id === item.id && editingCell?.field === 'estado';
+  const isEditingPrio = editingCell?.id === item.id && editingCell?.field === 'prioridad';
+  const isEditingAsignado = editingCell?.id === item.id && editingCell?.field === 'asignado';
+
+  const showDropBefore =
+    draggedItem &&
+    dropTarget?.groupKey === groupKey &&
+    dropTarget.index === index &&
+    !(draggedItem.groupKey === groupKey && (draggedItem.index === index || draggedItem.index + 1 === index));
+
+  return (
+    <Fragment>
+      {showDropBefore && (
+        <div className="item-drop-line" data-testid={`backlog-drop-line-${groupKey}`}>
+          Soltar ítem aquí
+        </div>
+      )}
+      <div
+        data-testid={`plan-item-row-${item.id}`}
+        className={`backlog-item-row ${draggedItem?.id === item.id ? 'dragging' : ''}`}
+        draggable={!editingCell}
+        onDragStart={() => onDragStartItem({ id: item.id, sprintId: item.sprint_id || null, groupKey, index })}
+        onDragEnd={onDragEndItem}
+        onDragOver={(e) => {
+          if (!draggedItem) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const before = e.clientY < rect.top + rect.height / 2;
+          onSetDropTarget(groupKey, before ? index : index + 1);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onDropItem(groupKey, item.sprint_id || null);
+        }}
+      >
+        <div className="backlog-item-main">
+          <span className="drag-handle" title="Arrastrar para reordenar o mover entre Sprints y Backlog">
+            <GripVertical size={16} />
+          </span>
+
+          <div className="reorder-btns">
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 24, height: 24, borderRadius: 6 }}
+              disabled={index === 0}
+              onClick={() => onMoveStep(groupKey, index, -1)}
+              aria-label="Subir ítem"
+              title="Subir ítem"
+            >
+              <ArrowUp size={12} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 24, height: 24, borderRadius: 6 }}
+              disabled={index >= totalCount - 1}
+              onClick={() => onMoveStep(groupKey, index, 1)}
+              aria-label="Bajar ítem"
+              title="Bajar ítem"
+            >
+              <ArrowDown size={12} />
+            </button>
+          </div>
+
+          <Link
+            to={`/solicitudes/${item.id}`}
+            style={{ fontWeight: 800, color: 'var(--primary)', fontSize: '0.82rem', flexShrink: 0 }}
+          >
+            {item.codigo}
+          </Link>
+
+          <NivelBadge nivel={item.nivel_jerarquia} />
+
+          <div style={{ minWidth: 0, flex: 1 }}>
+            {isEditingTitle ? (
+              <input
+                type="text"
+                className="form-control"
+                style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.84rem', fontWeight: 600 }}
+                value={editingTitleVal}
+                autoFocus
+                onChange={(e) => setEditingTitleVal(e.target.value)}
+                onBlur={() => {
+                  const trimmed = editingTitleVal.trim();
+                  if (trimmed && trimmed !== item.titulo) {
+                    onInlinePatch(item.id, { titulo: trimmed });
+                  } else {
+                    setEditingCell(null);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                  } else if (e.key === 'Escape') {
+                    setEditingCell(null);
+                  }
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                className="inline-editable-trigger"
+                style={{ fontWeight: 600, fontSize: '0.86rem', maxWidth: '100%' }}
+                title="Clic para editar título"
+                onClick={() => {
+                  setEditingTitleVal(item.titulo);
+                  setEditingCell({ id: item.id, field: 'titulo' });
+                }}
+              >
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.titulo}</span>
+              </button>
+            )}
+            {(item.epica_codigo || (item.padre_codigo && item.nivel_jerarquia === 'subtarea')) && (
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+                {item.epica_codigo ? `Épica: ${item.epica_codigo}` : ''}
+                {item.epica_codigo && item.padre_codigo ? ' · ' : ''}
+                {item.padre_codigo && item.nivel_jerarquia === 'subtarea' ? `Padre: ${item.padre_codigo}` : ''}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="backlog-item-meta">
+          {isEditingEstado ? (
+            <select
+              className="form-control"
+              style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.78rem', maxWidth: 145 }}
+              value={item.estado_id}
+              autoFocus
+              onBlur={() => setEditingCell(null)}
+              onChange={(e) => onInlinePatch(item.id, { estado_id: Number(e.target.value) })}
+            >
+              {(catalogos?.workflow_estados || []).map((est) => (
+                <option key={est.id} value={est.id}>{est.nombre}</option>
+              ))}
+            </select>
+          ) : (
+            <button
+              type="button"
+              className="inline-editable-trigger"
+              title="Clic para cambiar estado"
+              onClick={() => setEditingCell({ id: item.id, field: 'estado' })}
+            >
+              <EstadoBadge nombre={item.estado_nombre} color={item.estado_color} />
+            </button>
+          )}
+
+          {isEditingPrio ? (
+            <select
+              className="form-control"
+              style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.78rem', maxWidth: 110 }}
+              value={item.prioridad_sistemas || item.prioridad_usuario || ''}
+              autoFocus
+              onBlur={() => setEditingCell(null)}
+              onChange={(e) => onInlinePatch(item.id, { prioridad_sistemas: e.target.value || null })}
+            >
+              <option value="baja">Baja</option>
+              <option value="media">Media</option>
+              <option value="alta">Alta</option>
+              <option value="critica">Crítica</option>
+            </select>
+          ) : (
+            <button
+              type="button"
+              className="inline-editable-trigger"
+              title="Clic para cambiar prioridad"
+              onClick={() => setEditingCell({ id: item.id, field: 'prioridad' })}
+            >
+              <PriorityBadge value={item.prioridad_sistemas || item.prioridad_usuario} />
+            </button>
+          )}
+
+          {isEditingAsignado ? (
+            <select
+              className="form-control"
+              style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.78rem', maxWidth: 155 }}
+              value={item.asignado_a_id || ''}
+              autoFocus
+              onBlur={() => setEditingCell(null)}
+              onChange={(e) => onInlinePatch(item.id, { asignado_a_id: e.target.value ? Number(e.target.value) : null })}
+            >
+              <option value="">Sin asignar</option>
+              {assignees.map((t) => (
+                <option key={t.id} value={t.id}>{t.nombre}</option>
+              ))}
+            </select>
+          ) : (
+            <button
+              type="button"
+              className="inline-editable-trigger"
+              title="Clic para cambiar asignación"
+              onClick={() => setEditingCell({ id: item.id, field: 'asignado' })}
+            >
+              <UserAvatar name={item.asignado_nombre} size={20} />
+            </button>
+          )}
+
+          <select
+            className="form-control"
+            style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.78rem', maxWidth: 165 }}
+            value={item.sprint_id || ''}
+            aria-label={`Sprint de ${item.codigo}`}
+            onChange={(e) => onInlinePatch(item.id, { sprint_id: e.target.value ? Number(e.target.value) : null })}
+          >
+            <option value="">Backlog</option>
+            {sprints.map((sp) => (
+              <option key={sp.id} value={sp.id}>{sp.nombre}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+    </Fragment>
+  );
+}
+
 export function BacklogPage() {
-  const navigate = useNavigate();
   const { showAlert } = useDialog();
   const [sprints, setSprints] = useState([]);
   const [items, setItems] = useState([]);
   const [tareasAccesibles, setTareasAccesibles] = useState([]);
   const [catalogos, setCatalogos] = useState(null);
+
+  const [q, setQ] = useState('');
   const [filtroNivel, setFiltroNivel] = useState('');
-  const [filtroSprint, setFiltroSprint] = useState('');
   const [filtroAsignado, setFiltroAsignado] = useState('');
 
-  // Edición inline en tabla: { id, field: 'estado' | 'prioridad' | 'asignado' }
+  const [expandedSprints, setExpandedSprints] = useState(null);
   const [editingCell, setEditingCell] = useState(null);
+  const [editingTitleVal, setEditingTitleVal] = useState('');
+
+  const [draggedItem, setDraggedItem] = useState(null); // { id, sprintId, groupKey, index }
+  const [dropTarget, setDropTarget] = useState(null); // { groupKey, index }
 
   const [sprintModal, setSprintModal] = useState(false);
   const [spNombre, setSpNombre] = useState('');
@@ -40,30 +297,56 @@ export function BacklogPage() {
     const [spList, solList, tareaList, cats] = await Promise.all([
       plannerApi.listSprints(),
       plannerApi.listSolicitudes({
+        q,
         nivel_jerarquia: filtroNivel,
-        sprint_id: filtroSprint,
-        asignado_a_id: filtroAsignado
+        asignado_a_id: filtroAsignado,
+        ordenar_por: 'backlog'
       }),
       plannerApi.listSolicitudes({ nivel_jerarquia: 'tarea' }),
       catalogos ? Promise.resolve(catalogos) : plannerApi.getCatalogos()
     ]);
-    setSprints(spList);
+
+    const sortedSprints = [...spList].sort(
+      (a, b) => (SPRINT_STATUS_ORDER[a.estado] ?? 9) - (SPRINT_STATUS_ORDER[b.estado] ?? 9) || b.id - a.id
+    );
+    setSprints(sortedSprints);
     setItems(solList);
     setTareasAccesibles(tareaList || []);
     if (!catalogos) setCatalogos(cats);
-  }, [filtroNivel, filtroSprint, filtroAsignado, catalogos]);
+
+    setExpandedSprints((prev) => {
+      if (prev !== null) return prev;
+      return new Set(sortedSprints.filter((sp) => sp.estado !== 'cerrado').map((sp) => sp.id));
+    });
+  }, [q, filtroNivel, filtroAsignado, catalogos]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
-  const epicas = items.filter((i) => i.nivel_jerarquia === 'epica');
+  const epicas = useMemo(() => items.filter((i) => i.nivel_jerarquia === 'epica'), [items]);
+  const backlogItems = useMemo(() => items.filter((i) => !i.sprint_id), [items]);
   const assignees = catalogos?.tecnicos || catalogos?.usuarios_basicos || [];
+
+  const getGroupItems = (groupKey) => {
+    if (groupKey === 'backlog') return backlogItems;
+    const spId = Number(groupKey.replace('sprint-', ''));
+    return items.filter((i) => i.sprint_id === spId);
+  };
+
+  const toggleSprintExpand = (spId) => {
+    setExpandedSprints((prev) => {
+      const next = new Set(prev || []);
+      if (next.has(spId)) next.delete(spId);
+      else next.add(spId);
+      return next;
+    });
+  };
 
   const handleCreateSprint = async (e) => {
     e.preventDefault();
     try {
-      await plannerApi.createSprint({
+      const sp = await plannerApi.createSprint({
         nombre: spNombre,
         objetivo_sprint: spObjetivo,
         fecha_inicio: spInicio,
@@ -72,10 +355,21 @@ export function BacklogPage() {
       setSprintModal(false);
       setSpNombre('');
       setSpObjetivo('');
+      setExpandedSprints((prev) => new Set(prev || []).add(sp.id));
       await loadData();
     } catch (err) {
       await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
     }
+  };
+
+  const openCreateItemModal = (presetSprintId = '') => {
+    setNewSprintId(presetSprintId ? String(presetSprintId) : '');
+    setNewNivel('tarea');
+    setNewTitulo('');
+    setNewDesc('');
+    setNewEpicaId('');
+    setNewPadreId('');
+    setItemModal(true);
   };
 
   const handleCreateItem = async (e) => {
@@ -101,9 +395,6 @@ export function BacklogPage() {
         sprint_id: newSprintId ? Number(newSprintId) : null
       });
       setItemModal(false);
-      setNewTitulo('');
-      setNewDesc('');
-      setNewPadreId('');
       await loadData();
     } catch (err) {
       await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
@@ -124,240 +415,324 @@ export function BacklogPage() {
     }
   };
 
-  const columns = [
-    { key: 'codigo', label: 'Código', sortable: true, render: (r) => <strong>{r.codigo}</strong> },
-    {
-      key: 'titulo',
-      label: 'Ítem / Épica',
-      sortable: true,
-      render: (r) => (
-        <div>
-          <div style={{ fontWeight: 600 }}>{r.titulo}</div>
-          {r.epica_codigo && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Épica: {r.epica_codigo}</div>}
-          {r.padre_codigo && r.nivel_jerarquia === 'subtarea' && (
-            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Tarea padre: {r.padre_codigo}</div>
-          )}
-        </div>
-      )
-    },
-    { key: 'nivel_jerarquia', label: 'Nivel', render: (r) => <NivelBadge nivel={r.nivel_jerarquia} /> },
-    {
-      key: 'estado_nombre',
-      label: 'Estado',
-      render: (r) => {
-        const isEditing = editingCell?.id === r.id && editingCell?.field === 'estado';
-        if (isEditing) {
-          return (
-            <select
-              className="form-control"
-              style={{ minHeight: 30, padding: '2px 8px', fontSize: '0.8rem', minWidth: 140 }}
-              value={r.estado_id}
-              autoFocus
-              onClick={(e) => e.stopPropagation()}
-              onBlur={() => setEditingCell(null)}
-              onChange={(e) => handleInlinePatch(r.id, { estado_id: Number(e.target.value) })}
-            >
-              {(catalogos?.workflow_estados || []).map((est) => (
-                <option key={est.id} value={est.id}>{est.nombre}</option>
-              ))}
-            </select>
-          );
-        }
-        return (
-          <button
-            type="button"
-            className="inline-editable-trigger"
-            title="Clic para cambiar estado"
-            onClick={(e) => {
-              e.stopPropagation();
-              setEditingCell({ id: r.id, field: 'estado' });
-            }}
-          >
-            <EstadoBadge nombre={r.estado_nombre} color={r.estado_color} />
-          </button>
-        );
-      }
-    },
-    {
-      key: 'prioridad',
-      label: 'Prioridad',
-      render: (r) => {
-        const isEditing = editingCell?.id === r.id && editingCell?.field === 'prioridad';
-        if (isEditing) {
-          return (
-            <select
-              className="form-control"
-              style={{ minHeight: 30, padding: '2px 8px', fontSize: '0.8rem', minWidth: 115 }}
-              value={r.prioridad_sistemas || r.prioridad_usuario || ''}
-              autoFocus
-              onClick={(e) => e.stopPropagation()}
-              onBlur={() => setEditingCell(null)}
-              onChange={(e) => handleInlinePatch(r.id, { prioridad_sistemas: e.target.value || null })}
-            >
-              <option value="baja">Baja</option>
-              <option value="media">Media</option>
-              <option value="alta">Alta</option>
-              <option value="critica">Crítica</option>
-            </select>
-          );
-        }
-        return (
-          <button
-            type="button"
-            className="inline-editable-trigger"
-            title="Clic para cambiar prioridad"
-            onClick={(e) => {
-              e.stopPropagation();
-              setEditingCell({ id: r.id, field: 'prioridad' });
-            }}
-          >
-            <PriorityBadge value={r.prioridad_sistemas || r.prioridad_usuario} />
-          </button>
-        );
-      }
-    },
-    {
-      key: 'asignado_nombre',
-      label: 'Asignado',
-      sortable: true,
-      render: (r) => {
-        const isEditing = editingCell?.id === r.id && editingCell?.field === 'asignado';
-        if (isEditing) {
-          return (
-            <select
-              className="form-control"
-              style={{ minHeight: 30, padding: '2px 8px', fontSize: '0.8rem', minWidth: 150 }}
-              value={r.asignado_a_id || ''}
-              autoFocus
-              onClick={(e) => e.stopPropagation()}
-              onBlur={() => setEditingCell(null)}
-              onChange={(e) => handleInlinePatch(r.id, { asignado_a_id: e.target.value ? Number(e.target.value) : null })}
-            >
-              <option value="">Sin asignar</option>
-              {assignees.map((t) => (
-                <option key={t.id} value={t.id}>{t.nombre}</option>
-              ))}
-            </select>
-          );
-        }
-        return (
-          <button
-            type="button"
-            className="inline-editable-trigger"
-            title="Clic para cambiar asignación"
-            onClick={(e) => {
-              e.stopPropagation();
-              setEditingCell({ id: r.id, field: 'asignado' });
-            }}
-          >
-            <UserAvatar name={r.asignado_nombre} size={22} />
-          </button>
-        );
-      }
-    },
-    {
-      key: 'sprint_id',
-      label: 'Sprint asignado',
-      render: (r) => (
-        <select
-          className="form-control"
-          style={{ minHeight: 34, padding: '4px 8px', fontSize: '0.82rem' }}
-          value={r.sprint_id || ''}
-          onClick={(e) => e.stopPropagation()}
-          onChange={(e) => handleInlinePatch(r.id, { sprint_id: e.target.value ? Number(e.target.value) : null })}
-        >
-          <option value="">Backlog</option>
-          {sprints.map((sp) => (
-            <option key={sp.id} value={sp.id}>{sp.nombre}</option>
-          ))}
-        </select>
-      )
+  const handleMoveStep = async (groupKey, index, delta) => {
+    const groupItems = getGroupItems(groupKey);
+    const nextIdx = index + delta;
+    if (nextIdx < 0 || nextIdx >= groupItems.length) return;
+
+    const orderedIds = groupItems.map((it) => it.id);
+    const [moved] = orderedIds.splice(index, 1);
+    orderedIds.splice(nextIdx, 0, moved);
+    const targetSprintId = groupKey === 'backlog' ? null : Number(groupKey.replace('sprint-', ''));
+
+    try {
+      await plannerApi.reordenarBacklog({
+        sprint_id: targetSprintId,
+        ordered_ids: orderedIds
+      });
+      await loadData();
+    } catch (err) {
+      await showAlert({ title: 'Error al reordenar', message: err?.response?.data?.error || err.message, variant: 'error' });
     }
-  ];
+  };
+
+  const handleDropItem = async (groupKey, targetSprintId) => {
+    if (!draggedItem) return;
+    const groupItems = getGroupItems(groupKey);
+    const rawTargetIdx = dropTarget?.groupKey === groupKey ? dropTarget.index : groupItems.length;
+    const baseIds = groupItems.map((it) => it.id);
+    const sameGroup = draggedItem.groupKey === groupKey;
+
+    let finalIdx = rawTargetIdx;
+    const filteredIds = baseIds.filter((id) => id !== draggedItem.id);
+    if (sameGroup) {
+      const sourceIdx = baseIds.indexOf(draggedItem.id);
+      if (sourceIdx !== -1 && sourceIdx < rawTargetIdx) {
+        finalIdx = Math.max(0, rawTargetIdx - 1);
+      }
+      if (sourceIdx === finalIdx) {
+        setDraggedItem(null);
+        setDropTarget(null);
+        return;
+      }
+    }
+
+    const clampedIdx = Math.max(0, Math.min(filteredIds.length, finalIdx));
+    const orderedIds = [...filteredIds];
+    orderedIds.splice(clampedIdx, 0, draggedItem.id);
+
+    const movedId = draggedItem.id;
+    setDraggedItem(null);
+    setDropTarget(null);
+
+    try {
+      await plannerApi.reordenarBacklog({
+        sprint_id: targetSprintId,
+        ordered_ids: orderedIds,
+        moved_solicitud_id: movedId
+      });
+      await loadData();
+    } catch (err) {
+      await showAlert({ title: 'Error al mover o reordenar', message: err?.response?.data?.error || err.message, variant: 'error' });
+      await loadData();
+    }
+  };
+
+  const clearDrag = () => {
+    setDraggedItem(null);
+    setDropTarget(null);
+  };
 
   return (
     <div>
-      <div className="page-header">
+      {/* Filtros globales de la vista */}
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="filter-bar" style={{ marginBottom: 0 }}>
+          <input
+            type="search"
+            className="form-control"
+            style={{ maxWidth: 240 }}
+            placeholder="Buscar tarea, épica o código..."
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          <select className="form-control" style={{ maxWidth: 190 }} value={filtroNivel} onChange={(e) => setFiltroNivel(e.target.value)}>
+            <option value="">Todos los niveles</option>
+            <option value="epica">Épicas</option>
+            <option value="tarea">Tareas</option>
+            <option value="subtarea">Subtareas</option>
+            <option value="solicitud">Solicitudes</option>
+          </select>
+          <select
+            className="form-control"
+            style={{ maxWidth: 230 }}
+            value={filtroAsignado}
+            onChange={(e) => setFiltroAsignado(e.target.value)}
+            aria-label="Filtrar por asignado"
+          >
+            <option value="">Todos los asignados</option>
+            <option value="none">Sin asignar</option>
+            {assignees.map((t) => (
+              <option key={t.id} value={t.id}>{t.nombre}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Sección Sprints (uno debajo del otro a ancho completo) */}
+      <div className="section-header-bar">
         <div>
-          <h1 className="page-title">Backlog, Épicas y Sprints</h1>
-          <p className="page-subtitle">Planificación de iteraciones y organización jerárquica de tareas</p>
+          <h1 className="page-title">Sprints</h1>
+          <p className="page-subtitle">Iteraciones apiladas con sus épicas y tareas ordenables</p>
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-secondary" onClick={() => setSprintModal(true)}>
-            <Plus size={16} /> Nuevo Sprint
-          </button>
-          <button type="button" className="btn btn-primary" onClick={() => setItemModal(true)}>
-            <Plus size={16} /> Nueva Épica / Tarea
-          </button>
-        </div>
+        <button type="button" className="btn btn-secondary" onClick={() => setSprintModal(true)}>
+          <Plus size={16} /> Nuevo Sprint
+        </button>
       </div>
 
-      <div className="grid-3" style={{ marginBottom: 18 }}>
-        {sprints.map((sp) => (
-          <div key={sp.id} className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <strong>{sp.nombre}</strong>
-              <span className="badge badge-muted">{sp.estado.toUpperCase()}</span>
-            </div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 8 }}>
-              {sp.fecha_inicio} al {sp.fecha_fin} · {sp.completadas}/{sp.total_items} cerrados
-            </div>
-            <div style={{ fontSize: '0.84rem', marginBottom: 10 }}>{sp.objetivo_sprint}</div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              {sp.estado === 'planificado' && (
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => plannerApi.iniciarSprint(sp.id).then(loadData)}>
-                  <Play size={13} /> Iniciar Sprint
-                </button>
+      <div className="sprints-stack" data-testid="sprints-stack">
+        {sprints.map((sp) => {
+          const groupKey = `sprint-${sp.id}`;
+          const sprintItems = getGroupItems(groupKey);
+          const isOpen = expandedSprints ? expandedSprints.has(sp.id) : sp.estado !== 'cerrado';
+          const isDragOver = draggedItem && dropTarget?.groupKey === groupKey;
+          const showTrailingDrop =
+            isDragOver &&
+            dropTarget.index >= sprintItems.length &&
+            !(draggedItem.groupKey === groupKey && draggedItem.index === sprintItems.length - 1);
+
+          return (
+            <div
+              key={sp.id}
+              data-testid={`sprint-panel-${sp.id}`}
+              className={`card sprint-panel ${isDragOver ? 'drag-over' : ''}`}
+              onDragOver={(e) => {
+                if (!draggedItem) return;
+                e.preventDefault();
+                if (dropTarget?.groupKey !== groupKey || e.target === e.currentTarget) {
+                  setDropTarget({ groupKey, index: sprintItems.length });
+                }
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget)) {
+                  setDropTarget((curr) => (curr?.groupKey === groupKey ? null : curr));
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                handleDropItem(groupKey, sp.id);
+              }}
+            >
+              <div className="sprint-panel-header">
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0, flex: 1 }}>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 28, height: 28, borderRadius: 8, marginTop: 2 }}
+                    onClick={() => toggleSprintExpand(sp.id)}
+                    aria-label={isOpen ? `Contraer ${sp.nombre}` : `Expandir ${sp.nombre}`}
+                  >
+                    {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                  </button>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '1rem' }}>{sp.nombre}</strong>
+                      <span className={`badge ${sp.estado === 'activo' ? 'badge-media' : 'badge-muted'}`}>
+                        {sp.estado.toUpperCase()}
+                      </span>
+                      <span className="badge badge-muted">
+                        <Calendar size={11} /> {sp.fecha_inicio} al {sp.fecha_fin}
+                      </span>
+                      <span className="badge badge-muted">
+                        {sprintItems.length} ítem(s) · {sp.completadas}/{sp.total_items} cerrados
+                      </span>
+                    </div>
+                    {sp.objetivo_sprint && (
+                      <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: 4 }}>
+                        {sp.objetivo_sprint}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => openCreateItemModal(sp.id)}>
+                    <Plus size={14} /> Agregar ítem
+                  </button>
+                  {sp.estado === 'planificado' && (
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => plannerApi.iniciarSprint(sp.id).then(loadData)}>
+                      <Play size={13} /> Iniciar Sprint
+                    </button>
+                  )}
+                  {sp.estado === 'activo' && (
+                    <button type="button" className="btn btn-success btn-sm" onClick={() => plannerApi.cerrarSprint(sp.id).then(loadData)}>
+                      <CheckCircle2 size={13} /> Cerrar Sprint
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {isOpen && (
+                <div className="sprint-items-list" data-testid={`sprint-items-${sp.id}`}>
+                  {sprintItems.length === 0 ? (
+                    <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', padding: '8px 4px' }}>
+                      Sin ítems en este sprint. Podés arrastrar tareas desde el Backlog o usar &ldquo;+ Agregar ítem&rdquo;.
+                    </div>
+                  ) : (
+                    sprintItems.map((it, idx) => (
+                      <PlanItemRow
+                        key={it.id}
+                        item={it}
+                        index={idx}
+                        totalCount={sprintItems.length}
+                        groupKey={groupKey}
+                        sprints={sprints}
+                        catalogos={catalogos}
+                        assignees={assignees}
+                        editingCell={editingCell}
+                        setEditingCell={setEditingCell}
+                        editingTitleVal={editingTitleVal}
+                        setEditingTitleVal={setEditingTitleVal}
+                        onInlinePatch={handleInlinePatch}
+                        onMoveStep={handleMoveStep}
+                        draggedItem={draggedItem}
+                        onDragStartItem={setDraggedItem}
+                        onDragEndItem={clearDrag}
+                        dropTarget={dropTarget}
+                        onSetDropTarget={(gk, i) => setDropTarget({ groupKey: gk, index: i })}
+                        onDropItem={() => handleDropItem(groupKey, sp.id)}
+                      />
+                    ))
+                  )}
+                  {showTrailingDrop && (
+                    <div className="item-drop-line" data-testid={`backlog-drop-line-${groupKey}`}>
+                      Soltar en {sp.nombre}
+                    </div>
+                  )}
+                </div>
               )}
-              {sp.estado === 'activo' && (
-                <button type="button" className="btn btn-success btn-sm" onClick={() => plannerApi.cerrarSprint(sp.id).then(loadData)}>
-                  <CheckCircle2 size={13} /> Cerrar Sprint
-                </button>
-              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
-      <div className="card">
-        <ResponsiveTable
-          data={items}
-          columns={columns}
-          onRowClick={(row) => navigate(`/solicitudes/${row.id}`)}
-          filters={
-            <>
-              <select className="form-control" style={{ maxWidth: 190 }} value={filtroNivel} onChange={(e) => setFiltroNivel(e.target.value)}>
-                <option value="">Todos los niveles</option>
-                <option value="epica">Épicas</option>
-                <option value="tarea">Tareas</option>
-                <option value="subtarea">Subtareas</option>
-                <option value="solicitud">Solicitudes</option>
-              </select>
-              <select className="form-control" style={{ maxWidth: 230 }} value={filtroSprint} onChange={(e) => setFiltroSprint(e.target.value)}>
-                <option value="">Todos (Backlog + Sprints)</option>
-                <option value="none">Solo Backlog (sin Sprint)</option>
-                {sprints.map((sp) => (
-                  <option key={sp.id} value={sp.id}>{sp.nombre}</option>
-                ))}
-              </select>
-              <select
-                className="form-control"
-                style={{ maxWidth: 230 }}
-                value={filtroAsignado}
-                onChange={(e) => setFiltroAsignado(e.target.value)}
-                aria-label="Filtrar por asignado"
-              >
-                <option value="">Todos los asignados</option>
-                <option value="none">Sin asignar</option>
-                {assignees.map((t) => (
-                  <option key={t.id} value={t.id}>{t.nombre}</option>
-                ))}
-              </select>
-            </>
+      {/* Sección Backlog */}
+      <div className="section-header-bar">
+        <div>
+          <h2 className="section-title">
+            <Layers size={20} /> Backlog
+            <span className="badge badge-muted">{backlogItems.length}</span>
+          </h2>
+          <p className="page-subtitle">Épicas, tareas y solicitudes priorizadas pendientes de asignación a un Sprint</p>
+        </div>
+        <button type="button" className="btn btn-primary" onClick={() => openCreateItemModal('')}>
+          <Plus size={16} /> Nueva Épica / Tarea
+        </button>
+      </div>
+
+      <div
+        data-testid="backlog-panel"
+        className={`card backlog-panel ${draggedItem && dropTarget?.groupKey === 'backlog' ? 'drag-over' : ''}`}
+        onDragOver={(e) => {
+          if (!draggedItem) return;
+          e.preventDefault();
+          if (dropTarget?.groupKey !== 'backlog' || e.target === e.currentTarget) {
+            setDropTarget({ groupKey: 'backlog', index: backlogItems.length });
           }
-        />
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) {
+            setDropTarget((curr) => (curr?.groupKey === 'backlog' ? null : curr));
+          }
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          handleDropItem('backlog', null);
+        }}
+      >
+        <div className="sprint-items-list" style={{ marginTop: 0, paddingTop: 0, borderTop: 'none' }} data-testid="backlog-items-list">
+          {backlogItems.length === 0 ? (
+            <div style={{ fontSize: '0.86rem', color: 'var(--text-muted)', textAlign: 'center', padding: '14px 8px' }}>
+              No hay ítems en el Backlog con los filtros aplicados.
+            </div>
+          ) : (
+            backlogItems.map((it, idx) => (
+              <PlanItemRow
+                key={it.id}
+                item={it}
+                index={idx}
+                totalCount={backlogItems.length}
+                groupKey="backlog"
+                sprints={sprints}
+                catalogos={catalogos}
+                assignees={assignees}
+                editingCell={editingCell}
+                setEditingCell={setEditingCell}
+                editingTitleVal={editingTitleVal}
+                setEditingTitleVal={setEditingTitleVal}
+                onInlinePatch={handleInlinePatch}
+                onMoveStep={handleMoveStep}
+                draggedItem={draggedItem}
+                onDragStartItem={setDraggedItem}
+                onDragEndItem={clearDrag}
+                dropTarget={dropTarget}
+                onSetDropTarget={(gk, i) => setDropTarget({ groupKey: gk, index: i })}
+                onDropItem={() => handleDropItem('backlog', null)}
+              />
+            ))
+          )}
+          {draggedItem &&
+            dropTarget?.groupKey === 'backlog' &&
+            dropTarget.index >= backlogItems.length &&
+            !(draggedItem.groupKey === 'backlog' && draggedItem.index === backlogItems.length - 1) && (
+              <div className="item-drop-line" data-testid="backlog-drop-line-backlog">
+                Soltar en Backlog
+              </div>
+            )}
+        </div>
       </div>
 
+      {/* Modal Nuevo Sprint */}
       <Modal isOpen={sprintModal} onClose={() => setSprintModal(false)} title="Crear nuevo Sprint">
         <form onSubmit={handleCreateSprint}>
           <div className="form-field" style={{ marginBottom: 10 }}>
@@ -385,6 +760,7 @@ export function BacklogPage() {
         </form>
       </Modal>
 
+      {/* Modal Nueva Épica, Tarea o Subtarea */}
       <Modal isOpen={itemModal} onClose={() => setItemModal(false)} title="Crear Épica, Tarea o Subtarea">
         <form onSubmit={handleCreateItem}>
           <div className="form-grid" style={{ marginBottom: 10 }}>

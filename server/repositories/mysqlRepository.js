@@ -370,13 +370,7 @@ class MysqlRepository {
 
   async listAreas() {
     const [rows] = await getPool().query(`SELECT * FROM ${tbl('areas')} ORDER BY nombre ASC`);
-    return rows.map((r) => ({
-      ...r,
-      requiere_aprobacion: Boolean(r.requiere_aprobacion),
-      notificar_creacion: Boolean(r.notificar_creacion),
-      notificar_respuestas: Boolean(r.notificar_respuestas),
-      activo: Boolean(r.activo)
-    }));
+    return rows;
   }
 
   async createArea(data, actorEmail) {
@@ -475,7 +469,7 @@ class MysqlRepository {
     return this.listConfigs();
   }
 
-  async _fetchHydratedSolicitudes(whereSql = '1=1', params = []) {
+  async _fetchHydratedSolicitudes(whereSql = '1=1', params = [], orderSql = 's.id DESC') {
     const [rows] = await getPool().query(
       `SELECT s.*,
               ts.codigo AS tipo_codigo, ts.nombre AS tipo_nombre, ts.categoria AS tipo_categoria,
@@ -507,7 +501,7 @@ class MysqlRepository {
        LEFT JOIN ${tbl('solicitudes')} ep ON ep.id = s.epica_id
        LEFT JOIN ${tbl('solicitudes')} pa ON pa.id = s.padre_id
        WHERE ${whereSql}
-       ORDER BY s.id DESC`,
+       ORDER BY ${orderSql}`,
       params
     );
 
@@ -575,7 +569,8 @@ class MysqlRepository {
     if (filters.estado_aprobacion) { clauses.push('s.estado_aprobacion = ?'); params.push(filters.estado_aprobacion); }
     if (filters.categoria) { clauses.push('ts.categoria = ?'); params.push(filters.categoria); }
 
-    return this._fetchHydratedSolicitudes(clauses.join(' AND '), params);
+    const orderSql = filters.ordenar_por === 'backlog' ? 's.orden_backlog ASC, s.id DESC' : 's.id DESC';
+    return this._fetchHydratedSolicitudes(clauses.join(' AND '), params, orderSql);
   }
 
   async createSolicitud(data, currentUser) {
@@ -808,7 +803,7 @@ class MysqlRepository {
         'titulo', 'descripcion', 'tipo_solicitud_id', 'categoria_id', 'area_id',
         'padre_id', 'epica_id', 'sprint_id', 'objetivo_id', 'asignado_a_id',
         'estado_id', 'prioridad_usuario', 'prioridad_sistemas', 'justificacion_prioridad',
-        'fecha_necesidad', 'estimacion_horas', 'solucion_propuesta', 'resumen_estado', 'orden_kanban'
+        'fecha_necesidad', 'estimacion_horas', 'solucion_propuesta', 'resumen_estado', 'orden_kanban', 'orden_backlog'
       ];
       for (const col of simpleCols) {
         if (patch[col] !== undefined) {
@@ -991,13 +986,7 @@ class MysqlRepository {
        WHERE ss.solicitud_id = ?`,
       [Number(solicitudId)]
     );
-    return rows.map((r) => ({
-      ...r,
-      requiere_aprobacion: Boolean(r.requiere_aprobacion),
-      notificar_creacion: Boolean(r.notificar_creacion),
-      notificar_respuestas: Boolean(r.notificar_respuestas),
-      activo: Boolean(r.activo)
-    }));
+    return rows;
   }
 
   async addAdjunto(data, currentUser) {
@@ -1045,13 +1034,7 @@ class MysqlRepository {
        FROM ${tbl('sprints')} sp
        ORDER BY sp.id DESC`
     );
-    return rows.map((r) => ({
-      ...r,
-      requiere_aprobacion: Boolean(r.requiere_aprobacion),
-      notificar_creacion: Boolean(r.notificar_creacion),
-      notificar_respuestas: Boolean(r.notificar_respuestas),
-      activo: Boolean(r.activo)
-    }));
+    return rows;
   }
 
   async createSprint(data, currentUser) {
@@ -1088,12 +1071,87 @@ class MysqlRepository {
   async getKanbanData({ sprint_id = null, tipo_solicitud_id = null, asignado_a_id = null, q = '' } = {}) {
     const [cols] = await getPool().query(`SELECT * FROM ${tbl('workflow_estados')} WHERE visible_en_kanban = 1 ORDER BY orden ASC`);
     const items = await this.listSolicitudes({ sprint_id, tipo_solicitud_id, asignado_a_id, q });
+    items.sort((a, b) => (a.orden_kanban || 0) - (b.orden_kanban || 0) || b.id - a.id);
     return {
       columnas: cols.map((col) => ({
         ...col,
         items: items.filter((it) => it.estado_id === col.id)
       }))
     };
+  }
+
+  async reorderKanbanColumn({ estado_id, ordered_ids = [], moved_solicitud_id = null }, currentUser) {
+    const targetEstadoId = Number(estado_id);
+    if (moved_solicitud_id) {
+      const [rows] = await getPool().query(`SELECT id, estado_id FROM ${tbl('solicitudes')} WHERE id = ? LIMIT 1`, [Number(moved_solicitud_id)]);
+      if (rows.length === 0) {
+        const err = new Error('Tarjeta no encontrada.');
+        err.statusCode = 404;
+        throw err;
+      }
+      if (rows[0].estado_id !== targetEstadoId) {
+        await this.updateSolicitud(Number(moved_solicitud_id), { estado_id: targetEstadoId }, currentUser);
+      }
+    }
+
+    await withActorConnection(currentUser.email, async (conn) => {
+      const cleanIds = ordered_ids.map(Number);
+      for (let i = 0; i < cleanIds.length; i += 1) {
+        await conn.query(
+          `UPDATE ${tbl('solicitudes')} SET orden_kanban = ? WHERE id = ? AND estado_id = ?`,
+          [i + 1, cleanIds[i], targetEstadoId]
+        );
+      }
+      if (cleanIds.length > 0) {
+        const placeholders = cleanIds.map(() => '?').join(',');
+        await conn.query(
+          `UPDATE ${tbl('solicitudes')}
+           SET orden_kanban = ?
+           WHERE estado_id = ? AND id NOT IN (${placeholders}) AND orden_kanban <= ?`,
+          [cleanIds.length + 1, targetEstadoId, ...cleanIds, cleanIds.length]
+        );
+      }
+    }, { transactional: true });
+
+    return { ok: true };
+  }
+
+  async reorderBacklogGroup({ sprint_id = null, ordered_ids = [], moved_solicitud_id = null }, currentUser) {
+    const targetSprintId = sprint_id ? Number(sprint_id) : null;
+    if (moved_solicitud_id) {
+      const [rows] = await getPool().query(`SELECT id, sprint_id FROM ${tbl('solicitudes')} WHERE id = ? LIMIT 1`, [Number(moved_solicitud_id)]);
+      if (rows.length === 0) {
+        const err = new Error('Ítem no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+      if ((rows[0].sprint_id || null) !== targetSprintId) {
+        await this.updateSolicitud(Number(moved_solicitud_id), { sprint_id: targetSprintId }, currentUser);
+      }
+    }
+
+    await withActorConnection(currentUser.email, async (conn) => {
+      const cleanIds = ordered_ids.map(Number);
+      for (let i = 0; i < cleanIds.length; i += 1) {
+        await conn.query(
+          `UPDATE ${tbl('solicitudes')} SET sprint_id = ?, orden_backlog = ? WHERE id = ?`,
+          [targetSprintId, i + 1, cleanIds[i]]
+        );
+      }
+      if (cleanIds.length > 0) {
+        const placeholders = cleanIds.map(() => '?').join(',');
+        const sprintCond = targetSprintId ? 'sprint_id = ?' : 'sprint_id IS NULL';
+        const sprintParams = targetSprintId ? [targetSprintId] : [];
+        await conn.query(
+          `UPDATE ${tbl('solicitudes')}
+           SET orden_backlog = ?
+           WHERE ${sprintCond} AND id NOT IN (${placeholders}) AND orden_backlog <= ?`,
+          [cleanIds.length + 1, ...sprintParams, ...cleanIds, cleanIds.length]
+        );
+      }
+    }, { transactional: true });
+
+    return { ok: true };
   }
 
   async _hydrateObjetivosRows(rows) {
@@ -1481,13 +1539,7 @@ class MysqlRepository {
        ORDER BY n.creado_en ASC`,
       params
     );
-    return rows.map((r) => ({
-      ...r,
-      requiere_aprobacion: Boolean(r.requiere_aprobacion),
-      notificar_creacion: Boolean(r.notificar_creacion),
-      notificar_respuestas: Boolean(r.notificar_respuestas),
-      activo: Boolean(r.activo)
-    }));
+    return rows;
   }
 
   async getGerencialReportData({ desde, hasta }) {
@@ -1542,13 +1594,7 @@ class MysqlRepository {
 
   async listNotificationLogs() {
     const [rows] = await getPool().query(`SELECT * FROM ${tbl('notificaciones_log')} ORDER BY id DESC LIMIT 100`);
-    return rows.map((r) => ({
-      ...r,
-      requiere_aprobacion: Boolean(r.requiere_aprobacion),
-      notificar_creacion: Boolean(r.notificar_creacion),
-      notificar_respuestas: Boolean(r.notificar_respuestas),
-      activo: Boolean(r.activo)
-    }));
+    return rows;
   }
 
   async savePushSubscription(email, subscription) {

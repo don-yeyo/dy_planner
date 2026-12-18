@@ -7,6 +7,8 @@ const {
   createSprintSchema,
   updateSprintSchema,
   moverKanbanSchema,
+  reorderKanbanSchema,
+  reorderBacklogSchema,
   createObjetivoSchema,
   updateObjetivoSchema,
   createObjetivoNovedadSchema,
@@ -89,6 +91,24 @@ router.patch('/kanban/mover', requireAuth, requireSystemsTeam, validateBody(move
     );
     if (!updated) return res.status(404).json({ error: 'Tarjeta no encontrada.' });
     res.json({ solicitud: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/kanban/reordenar', requireAuth, requireSystemsTeam, validateBody(reorderKanbanSchema), async (req, res, next) => {
+  try {
+    const result = await getRepository().reorderKanbanColumn(req.body, req.currentUser);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/backlog/reordenar', requireAuth, requireSystemsTeam, validateBody(reorderBacklogSchema), async (req, res, next) => {
+  try {
+    const result = await getRepository().reorderBacklogGroup(req.body, req.currentUser);
+    res.json(result);
   } catch (err) {
     next(err);
   }

@@ -236,6 +236,7 @@ function buildCreateTablesDdl(p) {
       \`workflow_id\` INT NOT NULL,
       \`estado_id\` INT NOT NULL,
       \`orden_kanban\` INT NOT NULL DEFAULT 0,
+      \`orden_backlog\` INT NOT NULL DEFAULT 0,
       \`titulo\` VARCHAR(255) NOT NULL,
       \`descripcion\` MEDIUMTEXT NOT NULL,
       \`datos_dinamicos_json\` JSON DEFAULT NULL,
@@ -674,6 +675,19 @@ async function migrateObjetivosSchema(conn, p) {
   );
 }
 
+async function migrateSolicitudesOrderColumn(conn, p) {
+  const tableName = `${p}solicitudes`;
+  const [cols] = await conn.query(
+    `SELECT COLUMN_NAME
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'orden_backlog'`,
+    [tableName]
+  );
+  if (cols.length === 0) {
+    await conn.query(`ALTER TABLE \`${tableName}\` ADD COLUMN \`orden_backlog\` INT NOT NULL DEFAULT 0 AFTER \`orden_kanban\``);
+  }
+}
+
 async function runInit() {
   const prefix = getTablePrefix();
   const pool = getPool();
@@ -686,6 +700,7 @@ async function runInit() {
       await conn.query(ddl);
     }
     await migrateObjetivosSchema(conn, prefix);
+    await migrateSolicitudesOrderColumn(conn, prefix);
     await conn.query('SET FOREIGN_KEY_CHECKS = 1');
 
     for (const trg of buildTriggers(prefix)) {

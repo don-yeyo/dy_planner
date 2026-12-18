@@ -77,7 +77,9 @@ const updateSolicitudSchema = z.object({
   ),
   solucion_propuesta: z.string().trim().max(10000).nullable().optional(),
   resumen_estado: z.string().trim().max(5000).nullable().optional(),
-  datos_dinamicos_json: z.record(z.string(), z.any()).optional()
+  datos_dinamicos_json: z.record(z.string(), z.any()).optional(),
+  orden_kanban: z.coerce.number().int().min(0).optional(),
+  orden_backlog: z.coerce.number().int().min(0).optional()
 });
 
 const aprobacionSchema = z.object({
@@ -125,6 +127,18 @@ const moverKanbanSchema = z.object({
   solicitud_id: z.coerce.number().int().positive(),
   estado_destino_id: z.coerce.number().int().positive(),
   orden_kanban: z.coerce.number().int().min(0).optional().default(0)
+});
+
+const reorderKanbanSchema = z.object({
+  estado_id: z.coerce.number().int().positive(),
+  ordered_ids: z.array(z.coerce.number().int().positive()).min(1),
+  moved_solicitud_id: optionalNullableInt
+});
+
+const reorderBacklogSchema = z.object({
+  sprint_id: optionalNullableInt,
+  ordered_ids: z.array(z.coerce.number().int().positive()).min(1),
+  moved_solicitud_id: optionalNullableInt
 });
 
 const nullableDate = z
@@ -236,6 +250,8 @@ module.exports = {
   createSprintSchema,
   updateSprintSchema,
   moverKanbanSchema,
+  reorderKanbanSchema,
+  reorderBacklogSchema,
   createObjetivoSchema,
   updateObjetivoSchema,
   createObjetivoNovedadSchema,

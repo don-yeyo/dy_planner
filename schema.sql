@@ -267,6 +267,7 @@ CREATE TABLE `pl_solicitudes` (
   `workflow_id` INT NOT NULL,
   `estado_id` INT NOT NULL,
   `orden_kanban` INT NOT NULL DEFAULT 0,
+  `orden_backlog` INT NOT NULL DEFAULT 0,
   `titulo` VARCHAR(255) NOT NULL,
   `descripcion` MEDIUMTEXT NOT NULL,
   `datos_dinamicos_json` JSON DEFAULT NULL,

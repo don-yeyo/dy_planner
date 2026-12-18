@@ -106,6 +106,17 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
   const sinAsignar = await repo.listSolicitudes({ asignado_a_id: 'none' }, actorGabriel);
   assert.ok(sinAsignar.every((item) => !item.asignado_a_id));
 
+  // Reordenamiento Kanban intra-columna y cross-columna
+  await repo.reorderKanbanColumn({ estado_id: 4, ordered_ids: [subOk.id, 1, 2], moved_solicitud_id: subOk.id }, actorGabriel);
+  const kanban = await repo.getKanbanData();
+  const colEnProgreso = kanban.columnas.find((c) => c.id === 4);
+  assert.equal(colEnProgreso.items[0].id, subOk.id);
+
+  // Reordenamiento Backlog / Sprint (mover ítem a Sprint 1 en posición inicial)
+  await repo.reorderBacklogGroup({ sprint_id: 1, ordered_ids: [subOk.id, 2, 1], moved_solicitud_id: subOk.id }, actorGabriel);
+  const sprintItems = await repo.listSolicitudes({ sprint_id: 1, ordenar_por: 'backlog' }, actorGabriel);
+  assert.equal(sprintItems[0].id, subOk.id);
+
   // 6. Clonado y relación bloquea / es_bloqueada_por
   const clonada = await repo.cloneSolicitud(solicitud.id, { incluir_subtareas: false }, actorGabriel);
   assert.notEqual(clonada.id, solicitud.id);

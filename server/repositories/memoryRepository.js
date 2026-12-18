@@ -1065,7 +1065,11 @@ class MemoryRepository {
       items = items.filter((s) => tipoIds.has(s.tipo_solicitud_id));
     }
 
-    items.sort((a, b) => b.id - a.id);
+    if (filters.ordenar_por === 'backlog') {
+      items.sort((a, b) => (a.orden_backlog || 0) - (b.orden_backlog || 0) || b.id - a.id);
+    } else {
+      items.sort((a, b) => b.id - a.id);
+    }
     return items.map((s) => this._hydrateSolicitud(s));
   }
 
@@ -1147,6 +1151,7 @@ class MemoryRepository {
       workflow_id: tipo.workflow_id,
       estado_id: estadoInicial.id,
       orden_kanban: 0,
+      orden_backlog: 0,
       titulo: data.titulo,
       descripcion: data.descripcion,
       datos_dinamicos_json: data.datos_dinamicos_json || {},
@@ -1312,7 +1317,7 @@ class MemoryRepository {
       'titulo', 'descripcion', 'tipo_solicitud_id', 'categoria_id', 'area_id',
       'padre_id', 'epica_id', 'sprint_id', 'objetivo_id', 'asignado_a_id',
       'prioridad_usuario', 'fecha_necesidad', 'estimacion_horas',
-      'solucion_propuesta', 'resumen_estado', 'datos_dinamicos_json', 'orden_kanban'
+      'solucion_propuesta', 'resumen_estado', 'datos_dinamicos_json', 'orden_kanban', 'orden_backlog'
     ];
     for (const key of editableFields) {
       if (patch[key] !== undefined) s[key] = patch[key];
@@ -1655,6 +1660,77 @@ class MemoryRepository {
         items: hydratedCards.filter((card) => card.estado_id === col.id)
       }))
     };
+  }
+
+  async reorderKanbanColumn({ estado_id, ordered_ids = [], moved_solicitud_id = null }, currentUser) {
+    const targetEstadoId = Number(estado_id);
+    if (moved_solicitud_id) {
+      const moved = this.solicitudes.find((s) => s.id === Number(moved_solicitud_id));
+      if (!moved) {
+        const err = new Error('Tarjeta no encontrada.');
+        err.statusCode = 404;
+        throw err;
+      }
+      if (moved.estado_id !== targetEstadoId) {
+        await this.updateSolicitud(moved.id, { estado_id: targetEstadoId }, currentUser);
+      }
+    }
+
+    const tNow = nowIso();
+    const orderedSet = new Set(ordered_ids.map(Number));
+    ordered_ids.forEach((solId, idx) => {
+      const s = this.solicitudes.find((item) => item.id === Number(solId));
+      if (s && s.estado_id === targetEstadoId) {
+        s.orden_kanban = idx + 1;
+        s.actualizado_en = tNow;
+      }
+    });
+
+    let nextOrder = ordered_ids.length + 1;
+    const remaining = this.solicitudes
+      .filter((s) => s.estado_id === targetEstadoId && !orderedSet.has(s.id))
+      .sort((a, b) => (a.orden_kanban || 0) - (b.orden_kanban || 0) || b.id - a.id);
+    for (const s of remaining) {
+      s.orden_kanban = nextOrder++;
+    }
+
+    return { ok: true };
+  }
+
+  async reorderBacklogGroup({ sprint_id = null, ordered_ids = [], moved_solicitud_id = null }, currentUser) {
+    const targetSprintId = sprint_id ? Number(sprint_id) : null;
+    if (moved_solicitud_id) {
+      const moved = this.solicitudes.find((s) => s.id === Number(moved_solicitud_id));
+      if (!moved) {
+        const err = new Error('Ítem no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+      if ((moved.sprint_id || null) !== targetSprintId) {
+        await this.updateSolicitud(moved.id, { sprint_id: targetSprintId }, currentUser);
+      }
+    }
+
+    const tNow = nowIso();
+    const orderedSet = new Set(ordered_ids.map(Number));
+    ordered_ids.forEach((solId, idx) => {
+      const s = this.solicitudes.find((item) => item.id === Number(solId));
+      if (s) {
+        s.sprint_id = targetSprintId;
+        s.orden_backlog = idx + 1;
+        s.actualizado_en = tNow;
+      }
+    });
+
+    let nextOrder = ordered_ids.length + 1;
+    const remaining = this.solicitudes
+      .filter((s) => (s.sprint_id || null) === targetSprintId && !orderedSet.has(s.id))
+      .sort((a, b) => (a.orden_backlog || 0) - (b.orden_backlog || 0) || b.id - a.id);
+    for (const s of remaining) {
+      s.orden_backlog = nextOrder++;
+    }
+
+    return { ok: true };
   }
 
   _hydrateObjetivo(o) {

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
 import { ArrowRight, Lock } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useDialog } from '../config/DialogContext';
@@ -14,8 +14,8 @@ export function KanbanPage() {
   const [asignadoId, setAsignadoId] = useState('');
   const [q, setQ] = useState('');
 
-  const [draggedCard, setDraggedCard] = useState(null);
-  const [dragOverColId, setDragOverColId] = useState(null);
+  const [draggedCard, setDraggedCard] = useState(null); // { id, estadoId, index }
+  const [dropTarget, setDropTarget] = useState(null); // { colId, index }
   const [selectedCardId, setSelectedCardId] = useState(null);
 
   // Edición inline en la card
@@ -96,7 +96,7 @@ export function KanbanPage() {
 
   const clearDragState = () => {
     setDraggedCard(null);
-    setDragOverColId(null);
+    setDropTarget(null);
   };
 
   const moveCard = async (solicitudId, estadoDestinoId) => {
@@ -109,6 +109,49 @@ export function KanbanPage() {
         message: err?.response?.data?.error || err.message,
         variant: 'warning'
       });
+    }
+  };
+
+  const handleDropInColumn = async (col) => {
+    if (!draggedCard) return;
+    const rawTargetIdx = dropTarget?.colId === col.id ? dropTarget.index : col.items.length;
+    const baseIds = col.items.map((c) => c.id);
+    const sameColumn = draggedCard.estadoId === col.id;
+
+    let finalIdx = rawTargetIdx;
+    const filteredIds = baseIds.filter((id) => id !== draggedCard.id);
+    if (sameColumn) {
+      const sourceIdx = baseIds.indexOf(draggedCard.id);
+      if (sourceIdx !== -1 && sourceIdx < rawTargetIdx) {
+        finalIdx = Math.max(0, rawTargetIdx - 1);
+      }
+      if (sourceIdx === finalIdx) {
+        clearDragState();
+        return;
+      }
+    }
+
+    const clampedIdx = Math.max(0, Math.min(filteredIds.length, finalIdx));
+    const orderedIds = [...filteredIds];
+    orderedIds.splice(clampedIdx, 0, draggedCard.id);
+
+    const movedId = draggedCard.id;
+    clearDragState();
+
+    try {
+      await plannerApi.reordenarKanban({
+        estado_id: col.id,
+        ordered_ids: orderedIds,
+        moved_solicitud_id: movedId
+      });
+      await loadBoard();
+    } catch (err) {
+      await showAlert({
+        title: 'No se pudo reordenar o mover la tarjeta',
+        message: err?.response?.data?.error || err.message,
+        variant: 'warning'
+      });
+      await loadBoard();
     }
   };
 
@@ -134,7 +177,7 @@ export function KanbanPage() {
         <div>
           <h1 className="page-title">Tablero Kanban</h1>
           <p className="page-subtitle">
-            Arrastrá tarjetas entre columnas o hacé clic en una tarjeta para ver su detalle completo
+            Arrastrá tarjetas dentro o entre columnas para ordenarlas, o hacé clic en una tarjeta para ver su detalle
           </p>
         </div>
       </div>
@@ -174,28 +217,36 @@ export function KanbanPage() {
       <div className="kanban-board" data-testid="kanban-board" ref={boardRef}>
         {(board.columnas || []).map((col, colIdx) => {
           const nextCol = board.columnas[colIdx + 1];
-          const isDropTarget = Boolean(draggedCard && dragOverColId === col.id && draggedCard.estadoId !== col.id);
+          const isColTargeted = Boolean(draggedCard && dropTarget?.colId === col.id);
+
+          const shouldShowPlaceholderAt = (idx) => {
+            if (!isColTargeted || dropTarget.index !== idx) return false;
+            if (draggedCard.estadoId === col.id && (idx === draggedCard.index || idx === draggedCard.index + 1)) {
+              return false;
+            }
+            return true;
+          };
 
           return (
             <div
               key={col.id}
               data-testid={`kanban-col-${col.id}`}
-              className={`kanban-column ${isDropTarget ? 'drag-over' : ''}`}
+              className={`kanban-column ${isColTargeted ? 'drag-over' : ''}`}
               onDragOver={(e) => {
                 e.preventDefault();
-                if (dragOverColId !== col.id) setDragOverColId(col.id);
+                if (!draggedCard) return;
+                if (dropTarget?.colId !== col.id || e.target === e.currentTarget) {
+                  setDropTarget({ colId: col.id, index: col.items.length });
+                }
               }}
               onDragLeave={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget)) {
-                  setDragOverColId((curr) => (curr === col.id ? null : curr));
+                  setDropTarget((curr) => (curr?.colId === col.id ? null : curr));
                 }
               }}
               onDrop={(e) => {
                 e.preventDefault();
-                if (draggedCard && draggedCard.estadoId !== col.id) {
-                  moveCard(draggedCard.id, col.id);
-                }
-                clearDragState();
+                handleDropInColumn(col);
               }}
             >
               <div className="kanban-col-header" style={{ borderBottomColor: col.color_hex }}>
@@ -203,159 +254,176 @@ export function KanbanPage() {
                 <span className="badge badge-muted">{col.items.length}</span>
               </div>
 
-              {col.items.map((card) => {
+              {col.items.map((card, cardIdx) => {
                 const isEditingTitle = editingField?.id === card.id && editingField?.field === 'titulo';
                 const isEditingPrio = editingField?.id === card.id && editingField?.field === 'prioridad';
                 const isEditingAsignado = editingField?.id === card.id && editingField?.field === 'asignado';
 
                 return (
-                  <div
-                    key={card.id}
-                    data-testid={`kanban-card-${card.id}`}
-                    className={`kanban-card ${draggedCard?.id === card.id ? 'dragging' : ''}`}
-                    draggable={!editingField}
-                    onDragStart={() => setDraggedCard({ id: card.id, estadoId: col.id })}
-                    onDragEnd={clearDragState}
-                    onClick={() => {
-                      if (!editingField) setSelectedCardId(card.id);
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <span style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--primary)' }}>
-                        {card.codigo}
-                      </span>
-                      <NivelBadge nivel={card.nivel_jerarquia} />
-                    </div>
-
-                    {isEditingTitle ? (
-                      <input
-                        type="text"
-                        className="form-control"
-                        style={{ fontSize: '0.84rem', fontWeight: 600 }}
-                        value={editingTitleVal}
-                        autoFocus
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => setEditingTitleVal(e.target.value)}
-                        onBlur={() => {
-                          const trimmed = editingTitleVal.trim();
-                          if (trimmed && trimmed !== card.titulo) {
-                            saveInlineField(card.id, { titulo: trimmed });
-                          } else {
-                            setEditingField(null);
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            e.currentTarget.blur();
-                          } else if (e.key === 'Escape') {
-                            setEditingField(null);
-                          }
-                        }}
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        className="inline-editable-trigger"
-                        style={{ fontWeight: 600, fontSize: '0.88rem', width: '100%' }}
-                        title="Clic para editar el título"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setEditingTitleVal(card.titulo);
-                          setEditingField({ id: card.id, field: 'titulo' });
-                        }}
-                      >
-                        {card.titulo}
-                      </button>
+                  <Fragment key={card.id}>
+                    {shouldShowPlaceholderAt(cardIdx) && (
+                      <div className="kanban-drop-placeholder" data-testid={`kanban-drop-placeholder-${col.id}`}>
+                        Soltar tarjeta aquí
+                      </div>
                     )}
+                    <div
+                      data-testid={`kanban-card-${card.id}`}
+                      className={`kanban-card ${draggedCard?.id === card.id ? 'dragging' : ''}`}
+                      draggable={!editingField}
+                      onDragStart={() => setDraggedCard({ id: card.id, estadoId: col.id, index: cardIdx })}
+                      onDragEnd={clearDragState}
+                      onDragOver={(e) => {
+                        if (!draggedCard) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const insertBefore = e.clientY < rect.top + rect.height / 2;
+                        const nextIdx = insertBefore ? cardIdx : cardIdx + 1;
+                        if (dropTarget?.colId !== col.id || dropTarget?.index !== nextIdx) {
+                          setDropTarget({ colId: col.id, index: nextIdx });
+                        }
+                      }}
+                      onClick={() => {
+                        if (!editingField) setSelectedCardId(card.id);
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <span style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--primary)' }}>
+                          {card.codigo}
+                        </span>
+                        <NivelBadge nivel={card.nivel_jerarquia} />
+                      </div>
 
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                      {isEditingPrio ? (
-                        <select
+                      {isEditingTitle ? (
+                        <input
+                          type="text"
                           className="form-control"
-                          style={{ maxWidth: 140, minHeight: 28, padding: '2px 8px', fontSize: '0.78rem' }}
-                          value={card.prioridad_sistemas || card.prioridad_usuario || ''}
+                          style={{ fontSize: '0.84rem', fontWeight: 600 }}
+                          value={editingTitleVal}
                           autoFocus
                           onClick={(e) => e.stopPropagation()}
-                          onBlur={() => setEditingField(null)}
-                          onChange={(e) => saveInlineField(card.id, { prioridad_sistemas: e.target.value || null })}
-                        >
-                          <option value="baja">Baja</option>
-                          <option value="media">Media</option>
-                          <option value="alta">Alta</option>
-                          <option value="critica">Crítica</option>
-                        </select>
+                          onChange={(e) => setEditingTitleVal(e.target.value)}
+                          onBlur={() => {
+                            const trimmed = editingTitleVal.trim();
+                            if (trimmed && trimmed !== card.titulo) {
+                              saveInlineField(card.id, { titulo: trimmed });
+                            } else {
+                              setEditingField(null);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              e.currentTarget.blur();
+                            } else if (e.key === 'Escape') {
+                              setEditingField(null);
+                            }
+                          }}
+                        />
                       ) : (
                         <button
                           type="button"
                           className="inline-editable-trigger"
-                          title="Clic para cambiar prioridad"
+                          style={{ fontWeight: 600, fontSize: '0.88rem', width: '100%' }}
+                          title="Clic para editar el título"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setEditingField({ id: card.id, field: 'prioridad' });
+                            setEditingTitleVal(card.titulo);
+                            setEditingField({ id: card.id, field: 'titulo' });
                           }}
                         >
-                          <PriorityBadge value={card.prioridad_sistemas || card.prioridad_usuario} />
+                          {card.titulo}
                         </button>
                       )}
 
-                      {card.esta_bloqueada && (
-                        <span className="badge badge-critica"><Lock size={11} /> Bloqueada</span>
-                      )}
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                        {isEditingPrio ? (
+                          <select
+                            className="form-control"
+                            style={{ maxWidth: 140, minHeight: 28, padding: '2px 8px', fontSize: '0.78rem' }}
+                            value={card.prioridad_sistemas || card.prioridad_usuario || ''}
+                            autoFocus
+                            onClick={(e) => e.stopPropagation()}
+                            onBlur={() => setEditingField(null)}
+                            onChange={(e) => saveInlineField(card.id, { prioridad_sistemas: e.target.value || null })}
+                          >
+                            <option value="baja">Baja</option>
+                            <option value="media">Media</option>
+                            <option value="alta">Alta</option>
+                            <option value="critica">Crítica</option>
+                          </select>
+                        ) : (
+                          <button
+                            type="button"
+                            className="inline-editable-trigger"
+                            title="Clic para cambiar prioridad"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingField({ id: card.id, field: 'prioridad' });
+                            }}
+                          >
+                            <PriorityBadge value={card.prioridad_sistemas || card.prioridad_usuario} />
+                          </button>
+                        )}
+
+                        {card.esta_bloqueada && (
+                          <span className="badge badge-critica"><Lock size={11} /> Bloqueada</span>
+                        )}
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                        {isEditingAsignado ? (
+                          <select
+                            className="form-control"
+                            style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.78rem' }}
+                            value={card.asignado_a_id || ''}
+                            autoFocus
+                            onClick={(e) => e.stopPropagation()}
+                            onBlur={() => setEditingField(null)}
+                            onChange={(e) =>
+                              saveInlineField(card.id, { asignado_a_id: e.target.value ? Number(e.target.value) : null })
+                            }
+                          >
+                            <option value="">Sin asignar</option>
+                            {assignees.map((t) => (
+                              <option key={t.id} value={t.id}>{t.nombre}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <button
+                            type="button"
+                            className="inline-editable-trigger"
+                            style={{ maxWidth: '65%' }}
+                            title="Clic para cambiar asignación"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingField({ id: card.id, field: 'asignado' });
+                            }}
+                          >
+                            <UserAvatar name={card.asignado_nombre} size={20} />
+                          </button>
+                        )}
+
+                        {nextCol && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              moveCard(card.id, nextCol.id);
+                            }}
+                            title={`Mover a ${nextCol.nombre}`}
+                          >
+                            <ArrowRight size={13} /> {nextCol.nombre}
+                          </button>
+                        )}
+                      </div>
                     </div>
-
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                      {isEditingAsignado ? (
-                        <select
-                          className="form-control"
-                          style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.78rem' }}
-                          value={card.asignado_a_id || ''}
-                          autoFocus
-                          onClick={(e) => e.stopPropagation()}
-                          onBlur={() => setEditingField(null)}
-                          onChange={(e) =>
-                            saveInlineField(card.id, { asignado_a_id: e.target.value ? Number(e.target.value) : null })
-                          }
-                        >
-                          <option value="">Sin asignar</option>
-                          {assignees.map((t) => (
-                            <option key={t.id} value={t.id}>{t.nombre}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        <button
-                          type="button"
-                          className="inline-editable-trigger"
-                          style={{ maxWidth: '65%' }}
-                          title="Clic para cambiar asignación"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setEditingField({ id: card.id, field: 'asignado' });
-                          }}
-                        >
-                          <UserAvatar name={card.asignado_nombre} size={20} />
-                        </button>
-                      )}
-
-                      {nextCol && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            moveCard(card.id, nextCol.id);
-                          }}
-                          title={`Mover a ${nextCol.nombre}`}
-                        >
-                          <ArrowRight size={13} /> {nextCol.nombre}
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                  </Fragment>
                 );
               })}
 
-              {isDropTarget && (
+              {shouldShowPlaceholderAt(col.items.length) && (
                 <div className="kanban-drop-placeholder" data-testid={`kanban-drop-placeholder-${col.id}`}>
                   Soltar tarjeta aquí
                 </div>

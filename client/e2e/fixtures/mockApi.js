@@ -123,6 +123,8 @@ export async function setupMockApi(page) {
       asignado_a_id: 1,
       asignado_nombre: 'Gabriel Tonelli',
       sprint_id: 1,
+      orden_kanban: 1,
+      orden_backlog: 1,
       titulo: 'Implementación Portal DY Planner',
       descripcion: 'Portal unificado de soporte y proyectos.',
       horas_registradas: 12,
@@ -160,6 +162,8 @@ export async function setupMockApi(page) {
       asignado_a_id: null,
       asignado_nombre: null,
       sprint_id: 1,
+      orden_kanban: 1,
+      orden_backlog: 2,
       titulo: 'Consulta permisos carpeta compartida',
       descripcion: 'Sin asignar todavía para probar filtro.',
       horas_registradas: 0,
@@ -227,9 +231,13 @@ export async function setupMockApi(page) {
       let filtered = [...solicitudes];
       const nivelParam = url.searchParams.get('nivel_jerarquia');
       const asigParam = url.searchParams.get('asignado_a_id');
+      const orderBy = url.searchParams.get('ordenar_por');
       if (nivelParam) filtered = filtered.filter((s) => s.nivel_jerarquia === nivelParam);
       if (asigParam === 'none') filtered = filtered.filter((s) => !s.asignado_a_id);
       else if (asigParam) filtered = filtered.filter((s) => String(s.asignado_a_id) === String(asigParam));
+      if (orderBy === 'backlog') {
+        filtered.sort((a, b) => (a.orden_backlog || 0) - (b.orden_backlog || 0) || b.id - a.id);
+      }
       return route.fulfill({ json: { items: filtered } });
     }
 
@@ -297,11 +305,36 @@ export async function setupMockApi(page) {
     }
 
     if (path === '/sprints') return route.fulfill({ json: { items: catalogos.sprints } });
+    if (path === '/kanban/reordenar' && method === 'PATCH') {
+      const body = req.postDataJSON();
+      if (body.moved_solicitud_id) {
+        const moved = solicitudes.find((s) => s.id === Number(body.moved_solicitud_id));
+        if (moved) moved.estado_id = Number(body.estado_id);
+      }
+      (body.ordered_ids || []).forEach((solId, idx) => {
+        const found = solicitudes.find((s) => s.id === Number(solId));
+        if (found) found.orden_kanban = idx + 1;
+      });
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (path === '/backlog/reordenar' && method === 'PATCH') {
+      const body = req.postDataJSON();
+      const targetSprintId = body.sprint_id ? Number(body.sprint_id) : null;
+      (body.ordered_ids || []).forEach((solId, idx) => {
+        const found = solicitudes.find((s) => s.id === Number(solId));
+        if (found) {
+          found.sprint_id = targetSprintId;
+          found.orden_backlog = idx + 1;
+        }
+      });
+      return route.fulfill({ json: { ok: true } });
+    }
     if (path === '/kanban') {
       let cards = [...solicitudes];
       const asigParam = url.searchParams.get('asignado_a_id');
       if (asigParam === 'none') cards = cards.filter((s) => !s.asignado_a_id);
       else if (asigParam) cards = cards.filter((s) => String(s.asignado_a_id) === String(asigParam));
+      cards.sort((a, b) => (a.orden_kanban || 0) - (b.orden_kanban || 0) || b.id - a.id);
       return route.fulfill({
         json: {
           columnas: catalogos.workflow_estados.map((col) => ({

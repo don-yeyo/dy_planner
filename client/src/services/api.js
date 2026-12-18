@@ -38,6 +38,8 @@ export const plannerApi = {
 
   getKanban: (params = {}) => api.get('/kanban', { params }).then((r) => r.data),
   moverKanban: (payload) => api.patch('/kanban/mover', payload).then((r) => r.data.solicitud),
+  reordenarKanban: (payload) => api.patch('/kanban/reordenar', payload).then((r) => r.data),
+  reordenarBacklog: (payload) => api.patch('/backlog/reordenar', payload).then((r) => r.data),
 
   listObjetivos: (params = {}) => api.get('/objetivos', { params }).then((r) => r.data.items),
   createObjetivo: (payload) => api.post('/objetivos', payload).then((r) => r.data.objetivo),

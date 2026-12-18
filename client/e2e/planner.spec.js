@@ -44,14 +44,20 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await page.getByTestId('drawer-toggle-btn').click();
     await page.getByRole('link', { name: 'Mis Solicitudes' }).click();
 
-    // 4. En mobile (Pixel 5), verificar cards apilables y cero desbordamiento horizontal; en desktop verificar acordeón de novedades
+    // 4. En mobile (Pixel 5), verificar cards apilables y cero desbordamiento horizontal; en desktop verificar acordeón y controles inline
     if (isMobile) {
       await expect(page.getByTestId('responsive-mobile-cards')).toBeVisible();
       const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
       expect(hasOverflow).toBe(false);
     } else {
+      await expect(page.getByLabel('Filtrar por asignado')).toBeVisible();
       await page.getByRole('button', { name: 'Expandir novedades' }).first().click();
       await expect(page.getByTestId('accordion-detail-1')).toContainText('Avance inicial OK');
+      // Verificar edición inline de asignado en la grilla de solicitudes
+      await page.getByRole('button', { name: /Gabriel Tonelli/i }).first().click();
+      await expect(page.locator('td select')).toBeVisible();
+      await page.locator('td select').press('Escape');
+      await page.locator('.page-header').click();
     }
 
     // 5. Navegar a Nueva Solicitud, validar que no haya "0" debajo de form-grid y validar subtarea + campos dinámicos
@@ -110,6 +116,15 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await page.getByTestId('drawer-toggle-btn').click();
     await page.getByRole('link', { name: 'Backlog y Sprints' }).click();
     await expect(page.getByLabel('Filtrar por asignado')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sprints' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Backlog' })).toBeVisible();
+    await expect(page.getByTestId('sprints-stack')).toBeVisible();
+    await expect(page.getByTestId('sprint-items-1')).toContainText('DY-0001');
+    await expect(page.getByTestId('backlog-panel')).toBeVisible();
+    if (isMobile) {
+      const hasOverflowBacklog = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      expect(hasOverflowBacklog).toBe(false);
+    }
 
     await page.getByTestId('drawer-toggle-btn').click();
     await page.getByRole('link', { name: 'Objetivos' }).click();
