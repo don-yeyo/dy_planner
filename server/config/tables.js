@@ -16,6 +16,8 @@ const BASE_TABLES = [
   'tipos_solicitud',
   'sprints',
   'objetivos',
+  'objetivo_propietarios',
+  'objetivo_novedades',
   'solicitudes',
   'objetivo_solicitudes',
   'solicitud_relaciones',

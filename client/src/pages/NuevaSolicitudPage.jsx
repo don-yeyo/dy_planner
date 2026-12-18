@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Send, Info } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Send, Info, Target } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
@@ -11,12 +11,21 @@ export function NuevaSolicitudPage() {
   const { user, isSystemsTeam } = useAuth();
   const { showAlert } = useDialog();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const objetivoParam = searchParams.get('objetivo_id') || '';
+  const nivelParam = searchParams.get('nivel') || '';
 
   const [catalogos, setCatalogos] = useState(null);
+  const [tareasAccesibles, setTareasAccesibles] = useState([]);
+  const [objetivoAsociado, setObjetivoAsociado] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
   const [tipoId, setTipoId] = useState('');
-  const [nivel, setNivel] = useState('solicitud');
+  const [nivel, setNivel] = useState(
+    ['solicitud', 'epica', 'tarea'].includes(nivelParam) ? nivelParam : 'solicitud'
+  );
+  const [padreId, setPadreId] = useState('');
   const [areaId, setAreaId] = useState('');
   const [prioridadUsuario, setPrioridadUsuario] = useState('media');
   const [fechaNecesidad, setFechaNecesidad] = useState('');
@@ -27,28 +36,114 @@ export function NuevaSolicitudPage() {
   const [files, setFiles] = useState([]);
 
   useEffect(() => {
-    plannerApi.getCatalogos().then((cats) => {
+    let active = true;
+    Promise.all([
+      plannerApi.getCatalogos(),
+      plannerApi.listSolicitudes({ nivel_jerarquia: 'tarea' }).catch(() => []),
+      objetivoParam && isSystemsTeam ? plannerApi.listObjetivos({ estado_cierre: 'todos' }).catch(() => []) : Promise.resolve([])
+    ]).then(([cats, tareas, objs]) => {
+      if (!active) return;
+      const tareasList = Array.isArray(tareas) ? tareas : [];
       setCatalogos(cats);
-      if (cats.tipos_solicitud?.length > 0) setTipoId(String(cats.tipos_solicitud[0].id));
+      setTareasAccesibles(tareasList);
+
+      if (objetivoParam) {
+        const foundObj = (objs || []).find((o) => String(o.id) === String(objetivoParam)) || { id: Number(objetivoParam) };
+        setObjetivoAsociado(foundObj);
+      }
+
+      const tiposFiltrados = (cats.tipos_solicitud || []).filter(
+        (t) => t.codigo !== 'SUBTAREA' || tareasList.length > 0
+      );
+
+      if (nivelParam === 'tarea' || nivelParam === 'epica') {
+        const targetCode = nivelParam === 'epica' ? 'EPICA' : 'TAREA';
+        const matchTipo = tiposFiltrados.find((t) => t.codigo === targetCode) || tiposFiltrados[0];
+        if (matchTipo) setTipoId(String(matchTipo.id));
+        setNivel(nivelParam);
+      } else if (tiposFiltrados.length > 0) {
+        setTipoId(String(tiposFiltrados[0].id));
+      }
+
       if (user?.area_id) setAreaId(String(user.area_id));
     });
-  }, [user]);
+    return () => { active = false; };
+  }, [user, objetivoParam, nivelParam, isSystemsTeam]);
+
+  const tiposDisponibles = useMemo(() => {
+    if (!catalogos?.tipos_solicitud) return [];
+    return catalogos.tipos_solicitud.filter(
+      (t) => t.codigo !== 'SUBTAREA' || tareasAccesibles.length > 0
+    );
+  }, [catalogos, tareasAccesibles]);
 
   const selectedTipo = useMemo(() => {
-    if (!catalogos || !tipoId) return null;
-    return catalogos.tipos_solicitud.find((t) => String(t.id) === String(tipoId)) || null;
-  }, [catalogos, tipoId]);
+    if (!tiposDisponibles.length || !tipoId) return null;
+    return tiposDisponibles.find((t) => String(t.id) === String(tipoId)) || null;
+  }, [tiposDisponibles, tipoId]);
+
+  const isSubtarea = nivel === 'subtarea' || selectedTipo?.codigo === 'SUBTAREA';
+
+  const handleTipoChange = (nextTipoId) => {
+    setTipoId(nextTipoId);
+    setDatosDinamicos({});
+    const tipoObj = tiposDisponibles.find((t) => String(t.id) === String(nextTipoId));
+    if (tipoObj?.codigo === 'SUBTAREA' && tareasAccesibles.length > 0) {
+      setNivel('subtarea');
+      if (!padreId) setPadreId(String(tareasAccesibles[0].id));
+    } else if (tipoObj?.codigo === 'EPICA') {
+      setNivel('epica');
+      setPadreId('');
+    } else if (tipoObj?.codigo === 'TAREA') {
+      setNivel('tarea');
+      setPadreId('');
+    } else if (nivel === 'subtarea') {
+      setNivel('solicitud');
+      setPadreId('');
+    }
+  };
+
+  const handleNivelChange = (nextNivel) => {
+    if (nextNivel === 'subtarea' && tareasAccesibles.length === 0) return;
+    setNivel(nextNivel);
+    if (nextNivel === 'subtarea') {
+      const subtTipo = tiposDisponibles.find((t) => t.codigo === 'SUBTAREA');
+      if (subtTipo) setTipoId(String(subtTipo.id));
+      if (!padreId && tareasAccesibles[0]) setPadreId(String(tareasAccesibles[0].id));
+    } else {
+      setPadreId('');
+      if (selectedTipo?.codigo === 'SUBTAREA') {
+        const fallbackTipo =
+          (nextNivel === 'tarea' && tiposDisponibles.find((t) => t.codigo === 'TAREA')) ||
+          (nextNivel === 'epica' && tiposDisponibles.find((t) => t.codigo === 'EPICA')) ||
+          tiposDisponibles.find((t) => t.codigo !== 'SUBTAREA');
+        if (fallbackTipo) setTipoId(String(fallbackTipo.id));
+      }
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubtarea && !padreId) {
+      await showAlert({
+        title: 'Tarea padre requerida',
+        message: 'Para crear una subtarea debés asociarla a una tarea existente a la que tengas acceso.',
+        variant: 'warning'
+      });
+      return;
+    }
+
     setSubmitting(true);
     try {
+      const effectiveNivel = selectedTipo?.codigo === 'SUBTAREA' ? 'subtarea' : nivel;
       const { solicitud } = await plannerApi.createSolicitud({
         titulo,
         descripcion,
-        nivel_jerarquia: nivel,
+        nivel_jerarquia: effectiveNivel,
         tipo_solicitud_id: Number(tipoId),
         area_id: areaId ? Number(areaId) : null,
+        padre_id: effectiveNivel === 'subtarea' && padreId ? Number(padreId) : null,
+        objetivo_id: objetivoParam ? Number(objetivoParam) : null,
         prioridad_usuario: prioridadUsuario,
         fecha_necesidad: fechaNecesidad || null,
         solucion_propuesta: solucionPropuesta || null,
@@ -65,10 +160,15 @@ export function NuevaSolicitudPage() {
         title: `Solicitud ${solicitud.codigo} registrada`,
         message: solicitud.requiere_aprobacion
           ? 'Tu solicitud fue creada y enviada a tu líder inmediato para aprobación.'
-          : 'Tu solicitud fue registrada correctamente y notificada al equipo de Sistemas.',
+          : 'Tu solicitud fue registrada correctamente y notificada al equipo responsable.',
         variant: 'success'
       });
-      navigate(`/solicitudes/${solicitud.id}`);
+
+      if (objetivoParam) {
+        navigate('/objetivos');
+      } else {
+        navigate(`/solicitudes/${solicitud.id}`);
+      }
     } catch (err) {
       await showAlert({
         title: 'No se pudo registrar la solicitud',
@@ -86,12 +186,21 @@ export function NuevaSolicitudPage() {
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Nueva Solicitud al Equipo de Sistemas</h1>
+          <h1 className="page-title">Nueva Solicitud</h1>
           <p className="page-subtitle">
             El formulario adapta automáticamente los campos según el tipo de requerimiento
           </p>
         </div>
       </div>
+
+      {objetivoAsociado && (
+        <div className="alert-box alert-info" style={{ marginBottom: 14 }}>
+          <Target size={18} />
+          <span>
+            Se asociará automáticamente al objetivo: <strong>{objetivoAsociado.titulo || `#${objetivoAsociado.id}`}</strong>
+          </span>
+        </div>
+      )}
 
       <form className="card" onSubmit={handleSubmit}>
         <div className="form-grid">
@@ -101,13 +210,10 @@ export function NuevaSolicitudPage() {
               id="tipo-solicitud"
               className="form-control"
               value={tipoId}
-              onChange={(e) => {
-                setTipoId(e.target.value);
-                setDatosDinamicos({});
-              }}
+              onChange={(e) => handleTipoChange(e.target.value)}
               required
             >
-              {catalogos.tipos_solicitud.map((t) => (
+              {tiposDisponibles.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.nombre} ({t.categoria})
                 </option>
@@ -163,22 +269,42 @@ export function NuevaSolicitudPage() {
                 id="nivel-jerarquia"
                 className="form-control"
                 value={nivel}
-                onChange={(e) => setNivel(e.target.value)}
+                onChange={(e) => handleNivelChange(e.target.value)}
               >
                 <option value="solicitud">Solicitud</option>
                 <option value="epica">Épica</option>
                 <option value="tarea">Tarea</option>
-                <option value="subtarea">Subtarea</option>
+                {tareasAccesibles.length > 0 && <option value="subtarea">Subtarea</option>}
+              </select>
+            </div>
+          )}
+
+          {isSubtarea && tareasAccesibles.length > 0 && (
+            <div className="form-field">
+              <label className="form-label" htmlFor="padre-solicitud">Tarea padre asociada *</label>
+              <select
+                id="padre-solicitud"
+                className="form-control"
+                value={padreId}
+                onChange={(e) => setPadreId(e.target.value)}
+                required
+              >
+                <option value="">Seleccionar tarea...</option>
+                {tareasAccesibles.map((tar) => (
+                  <option key={tar.id} value={tar.id}>
+                    {tar.codigo} · {tar.titulo}
+                  </option>
+                ))}
               </select>
             </div>
           )}
         </div>
 
-        {selectedTipo?.requiere_aprobacion_default && (
+        {Boolean(selectedTipo?.requiere_aprobacion_default) && (
           <div className="alert-box alert-info" style={{ marginTop: 12 }}>
             <Info size={18} />
             <span>
-              Este tipo de solicitud (<strong>{selectedTipo.nombre}</strong>) puede requerir aprobación de tu responsable de área según las reglas configuradas. Sistemas definirá la prioridad definitiva evaluando los objetivos de la empresa.
+              Este tipo de solicitud (<strong>{selectedTipo.nombre}</strong>) puede requerir aprobación de tu responsable de área según las reglas configuradas. El equipo responsable definirá la prioridad definitiva evaluando los objetivos de la empresa.
             </span>
           </div>
         )}
@@ -197,7 +323,7 @@ export function NuevaSolicitudPage() {
             className="form-control"
             value={titulo}
             onChange={(e) => setTitulo(e.target.value)}
-            placeholder="Ej: Error al emitir remito en Finnegans / Solicitud de nueva notebook"
+            placeholder="Ej: Solicitud de soporte, mejora operativa o equipamiento"
             required
           />
         </div>
@@ -223,7 +349,7 @@ export function NuevaSolicitudPage() {
             rows={2}
             value={solucionPropuesta}
             onChange={(e) => setSolucionPropuesta(e.target.value)}
-            placeholder="Si tenés una idea de cómo resolverlo o un workaround, podés indicarlo acá"
+            placeholder="Si tenés una idea de cómo resolverlo o una alternativa, podés indicarlo acá"
           />
         </div>
 
@@ -232,7 +358,11 @@ export function NuevaSolicitudPage() {
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
-          <button type="button" className="btn btn-secondary" onClick={() => navigate('/portal')}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => navigate(objetivoParam ? '/objetivos' : '/portal')}
+          >
             Cancelar
           </button>
           <button type="submit" className="btn btn-primary" disabled={submitting}>

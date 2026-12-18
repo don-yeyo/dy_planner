@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { MemoryRepository } = require('../repositories/memoryRepository');
 const { notifyOnRespuestaNovedad } = require('../services/notificationOrchestrator');
 
-test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqueos, novedades y auditoría', async () => {
+test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqueos, novedades, subtareas y auditoría', async () => {
   const repo = new MemoryRepository();
   const operario = await repo.findUserByEmail('operario@donyeyo.com.ar');
   const jefe = await repo.findUserByEmail('jefe.produccion@donyeyo.com.ar');
@@ -39,7 +39,7 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
   // 2. Solicitante no puede fijar prioridad_sistemas
   await assert.rejects(
     () => repo.updateSolicitud(solicitud.id, { prioridad_sistemas: 'critica' }, actorOperario),
-    /equipo de Sistemas/i
+    /equipo operativo/i
   );
 
   // 3. Líder aprueba la solicitud
@@ -47,7 +47,7 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
   assert.equal(aprobada.estado_aprobacion, 'aprobada');
   assert.equal(aprobada.estado_codigo, 'ANALISIS');
 
-  // 4. Sistemas define prioridad_sistemas evaluando objetivos y avanza estado
+  // 4. Equipo define prioridad_sistemas evaluando objetivos y avanza estado
   const priorizada = await repo.updateSolicitud(
     solicitud.id,
     { prioridad_sistemas: 'critica', justificacion_prioridad: 'Alineada al objetivo de Planta Q1', estado_id: 4 },
@@ -56,7 +56,57 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
   assert.equal(priorizada.prioridad_sistemas, 'critica');
   assert.equal(priorizada.estado_codigo, 'EN_PROGRESO');
 
-  // 5. Clonado y relación bloquea / es_bloqueada_por
+  // 5. Subtareas condicionadas a una tarea existente accesible
+  await assert.rejects(
+    () => repo.createSolicitud({
+      titulo: 'Subtarea huérfana',
+      descripcion: 'No debería crearse sin tarea padre.',
+      nivel_jerarquia: 'subtarea',
+      tipo_solicitud_id: 7
+    }, actorGabriel),
+    /asociarla a una tarea existente/i
+  );
+
+  // No permite asociar subtarea a una solicitud que no sea de nivel tarea (ej: solicitud.id es nivel solicitud)
+  await assert.rejects(
+    () => repo.createSolicitud({
+      titulo: 'Subtarea sobre solicitud común',
+      descripcion: 'El padre debe ser de nivel tarea.',
+      nivel_jerarquia: 'subtarea',
+      tipo_solicitud_id: 7,
+      padre_id: solicitud.id
+    }, actorGabriel),
+    /nivel Tarea/i
+  );
+
+  // Usuario sin acceso a tarea id=2 no puede crear subtarea bajo esa tarea
+  await assert.rejects(
+    () => repo.createSolicitud({
+      titulo: 'Subtarea sin acceso',
+      descripcion: 'Intentando asociar a tarea de otro usuario sin permiso.',
+      nivel_jerarquia: 'subtarea',
+      tipo_solicitud_id: 7,
+      padre_id: 2
+    }, actorOperario),
+    /permisos/i
+  );
+
+  // Con tarea padre accesible (id=2 es tarea con epica_id=1), la crea y hereda epica_id
+  const { solicitud: subOk } = await repo.createSolicitud({
+    titulo: 'Subtarea válida de prueba',
+    descripcion: 'Desglose técnico de tarea accesible.',
+    nivel_jerarquia: 'subtarea',
+    tipo_solicitud_id: 7,
+    padre_id: 2
+  }, actorGabriel);
+  assert.equal(subOk.padre_id, 2);
+  assert.equal(subOk.epica_id, 1);
+
+  // Filtro sin asignar
+  const sinAsignar = await repo.listSolicitudes({ asignado_a_id: 'none' }, actorGabriel);
+  assert.ok(sinAsignar.every((item) => !item.asignado_a_id));
+
+  // 6. Clonado y relación bloquea / es_bloqueada_por
   const clonada = await repo.cloneSolicitud(solicitud.id, { incluir_subtareas: false }, actorGabriel);
   assert.notEqual(clonada.id, solicitud.id);
   assert.ok(clonada.relaciones.some((r) => r.tipo_relacion === 'clonada_de' && r.solicitud_destino_id === solicitud.id));
@@ -65,7 +115,7 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
   const detalleClon = await repo.getSolicitudById(clonada.id, actorGabriel);
   assert.equal(detalleClon.esta_bloqueada, true);
 
-  // 6. Novedad privada vs respuesta pública (con notificación a usuario + líder)
+  // 7. Novedad privada vs respuesta pública (con notificación a usuario + líder)
   await repo.addNovedad(solicitud.id, {
     tipo_novedad: 'nota_interna',
     contenido: 'Revisar grupo de AD antes de otorgar acceso.',
@@ -93,7 +143,7 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
   assert.equal(vistaOperario.novedades.some((n) => n.visibilidad === 'interna'), false);
   assert.equal(vistaOperario.novedades.some((n) => n.tipo_novedad === 'respuesta_sistemas'), true);
 
-  // 7. Auditoría registró las mutaciones
+  // 8. Auditoría registró las mutaciones
   const auditRows = await repo.listAuditoria({ tabla_nombre: 'solicitudes' });
   assert.ok(auditRows.length >= 3);
 });

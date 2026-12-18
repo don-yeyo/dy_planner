@@ -194,7 +194,7 @@ export function ConfiguracionesPage() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <input type="checkbox" checked={emailAlResponder} onChange={(e) => setEmailAlResponder(e.target.checked)} />
-              Enviar email automático al solicitante y líderes asociados cuando Sistemas registra una respuesta
+              Enviar email automático al solicitante y líderes asociados cuando el equipo registra una respuesta
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <input type="checkbox" checked={teamsAlCrear} onChange={(e) => setTeamsAlCrear(e.target.checked)} />
@@ -202,7 +202,7 @@ export function ConfiguracionesPage() {
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <input type="checkbox" checked={teamsAlResponder} onChange={(e) => setTeamsAlResponder(e.target.checked)} />
-              Notificar en Microsoft Teams cuando Sistemas responde una solicitud
+              Notificar en Microsoft Teams cuando el equipo responde una solicitud
             </label>
           </div>
 

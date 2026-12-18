@@ -12,6 +12,19 @@ export async function setupMockApi(page) {
     activo: true
   };
 
+  const user2 = {
+    id: 2,
+    email: 'dev@donyeyo.com.ar',
+    nombre: 'Martín Gómez',
+    area_id: 1,
+    area_nombre: 'Sistemas y Tecnología',
+    roles: ['software', 'proyectos'],
+    rol: 'software',
+    es_equipo_sistemas: true,
+    es_lider: false,
+    activo: true
+  };
+
   const catalogos = {
     areas: [
       { id: 1, codigo: 'SISTEMAS', nombre: 'Sistemas y Tecnología', activo: true },
@@ -51,6 +64,26 @@ export async function setupMockApi(page) {
         esquema_campos_json: [
           { key: 'ubicacion_fisica', label: 'Ubicación física', type: 'text', required: true, placeholder: 'Planta Línea 2' }
         ]
+      },
+      {
+        id: 6,
+        codigo: 'TAREA',
+        nombre: 'Tarea Técnica / Operativa',
+        categoria: 'proyecto',
+        workflow_id: 1,
+        sla_horas_objetivo: 48,
+        requiere_aprobacion_default: false,
+        esquema_campos_json: []
+      },
+      {
+        id: 7,
+        codigo: 'SUBTAREA',
+        nombre: 'Subtarea',
+        categoria: 'proyecto',
+        workflow_id: 1,
+        sla_horas_objetivo: 24,
+        requiere_aprobacion_default: false,
+        esquema_campos_json: []
       }
     ],
     workflow_estados: [
@@ -62,17 +95,19 @@ export async function setupMockApi(page) {
     sprints: [
       { id: 1, codigo: 'SPR-2026-12', nombre: 'Sprint 12 · Cierre Diciembre', objetivo_sprint: 'Estabilizar portal', fecha_inicio: '2026-12-07', fecha_fin: '2026-12-20', estado: 'activo', total_items: 2, completadas: 0 }
     ],
-    tecnicos: [user]
+    objetivo_estados: ['Pendiente', 'En Progreso', 'Standby', 'Bloqueado', 'En Pruebas', 'Completado', 'Descartado'],
+    tecnicos: [user, user2],
+    usuarios_basicos: [user, user2]
   };
 
   const solicitudes = [
     {
       id: 1,
       codigo: 'DY-0001',
-      nivel_jerarquia: 'epica',
-      tipo_solicitud_id: 1,
-      tipo_nombre: 'Soporte de Software / ERP',
-      tipo_categoria: 'software',
+      nivel_jerarquia: 'tarea',
+      tipo_solicitud_id: 6,
+      tipo_nombre: 'Tarea Técnica / Operativa',
+      tipo_categoria: 'proyecto',
       area_id: 1,
       area_nombre: 'Sistemas y Tecnología',
       estado_id: 4,
@@ -91,6 +126,7 @@ export async function setupMockApi(page) {
       titulo: 'Implementación Portal DY Planner',
       descripcion: 'Portal unificado de soporte y proyectos.',
       horas_registradas: 12,
+      cantidad_novedades: 1,
       datos_dinamicos_json: { sistema_afectado: 'DY Shigma' },
       subtareas: [],
       relaciones: [],
@@ -101,22 +137,66 @@ export async function setupMockApi(page) {
       transiciones_permitidas: [
         { id: 7, nombre: 'Resuelta / Cerrada' }
       ]
+    },
+    {
+      id: 2,
+      codigo: 'DY-0002',
+      nivel_jerarquia: 'solicitud',
+      tipo_solicitud_id: 1,
+      tipo_nombre: 'Soporte de Software / ERP',
+      tipo_categoria: 'software',
+      area_id: 2,
+      area_nombre: 'Producción y Planta',
+      estado_id: 1,
+      estado_codigo: 'NUEVA',
+      estado_nombre: 'Nueva',
+      estado_color: '#64748b',
+      estado_es_final: false,
+      prioridad_usuario: 'media',
+      prioridad_sistemas: null,
+      estado_aprobacion: 'no_requerida',
+      solicitante_id: 1,
+      solicitante_nombre: 'Gabriel Tonelli',
+      asignado_a_id: null,
+      asignado_nombre: null,
+      sprint_id: 1,
+      titulo: 'Consulta permisos carpeta compartida',
+      descripcion: 'Sin asignar todavía para probar filtro.',
+      horas_registradas: 0,
+      cantidad_novedades: 0,
+      datos_dinamicos_json: {},
+      subtareas: [],
+      relaciones: [],
+      novedades: [],
+      adjuntos: [],
+      transiciones_permitidas: [{ id: 3, nombre: 'En Análisis' }]
     }
   ];
 
+  const today = new Date();
+  const inicioMes = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;
   const objetivos = [
     {
       id: 1,
       usuario_id: 1,
-      usuario_nombre: 'Gabriel Tonelli',
-      anio: 2027,
-      mes: 1,
+      usuario_nombre: 'Gabriel Tonelli, Martín Gómez',
+      propietarios: [
+        { id: 1, nombre: 'Gabriel Tonelli', email: 'gabriel@donyeyo.com.ar' },
+        { id: 2, nombre: 'Martín Gómez', email: 'dev@donyeyo.com.ar' }
+      ],
+      anio: today.getFullYear(),
+      mes: today.getMonth() + 1,
+      fecha_inicio: inicioMes,
+      fecha_fin: null,
       titulo: 'Lanzamiento integral DY Planner',
       descripcion: 'Centralizar tickets y proyectos',
       peso_porcentaje: 40,
-      estado: 'en_progreso',
+      estado: 'En Progreso',
       progreso_porcentaje: 65,
-      vinculadas: [solicitudes[0]]
+      vinculadas: [solicitudes[0]],
+      novedades: [
+        { id: 1, objetivo_id: 1, autor_nombre: 'Gabriel Tonelli', contenido: 'Primera iteración validada.', creado_en: '2026-12-17 11:00:00' }
+      ]
     }
   ];
 
@@ -135,7 +215,7 @@ export async function setupMockApi(page) {
           sprint_activo: catalogos.sprints[0],
           por_estado: [{ nombre: 'En Progreso', color: '#2563eb', cantidad: solicitudes.length }],
           por_categoria: [{ categoria: 'software', cantidad: solicitudes.length }],
-          carga_tecnicos: [{ tecnico: 'Gabriel Tonelli', activas: solicitudes.length }],
+          carga_tecnicos: [{ tecnico: 'Gabriel Tonelli', activas: 1 }],
           pendientes_aprobacion_lista: [],
           recientes: solicitudes,
           actividad_reciente: []
@@ -144,7 +224,13 @@ export async function setupMockApi(page) {
     }
 
     if (path === '/solicitudes' && method === 'GET') {
-      return route.fulfill({ json: { items: solicitudes } });
+      let filtered = [...solicitudes];
+      const nivelParam = url.searchParams.get('nivel_jerarquia');
+      const asigParam = url.searchParams.get('asignado_a_id');
+      if (nivelParam) filtered = filtered.filter((s) => s.nivel_jerarquia === nivelParam);
+      if (asigParam === 'none') filtered = filtered.filter((s) => !s.asignado_a_id);
+      else if (asigParam) filtered = filtered.filter((s) => String(s.asignado_a_id) === String(asigParam));
+      return route.fulfill({ json: { items: filtered } });
     }
 
     if (path === '/solicitudes' && method === 'POST') {
@@ -166,10 +252,12 @@ export async function setupMockApi(page) {
         estado_aprobacion: 'no_requerida',
         requiere_aprobacion: false,
         solicitante_nombre: 'Gabriel Tonelli',
+        asignado_a_id: null,
         asignado_nombre: null,
         titulo: body.titulo,
         descripcion: body.descripcion,
         horas_registradas: 0,
+        cantidad_novedades: 0,
         datos_dinamicos_json: body.datos_dinamicos_json || {},
         subtareas: [],
         relaciones: [],
@@ -186,14 +274,39 @@ export async function setupMockApi(page) {
       const found = solicitudes.find((s) => s.id === Number(solDetailMatch[1])) || solicitudes[0];
       return route.fulfill({ json: { solicitud: found } });
     }
+    if (solDetailMatch && method === 'PATCH') {
+      const body = req.postDataJSON();
+      const found = solicitudes.find((s) => s.id === Number(solDetailMatch[1]));
+      if (found) {
+        if (body.titulo !== undefined) found.titulo = body.titulo;
+        if (body.prioridad_sistemas !== undefined) found.prioridad_sistemas = body.prioridad_sistemas;
+        if (body.asignado_a_id !== undefined) {
+          found.asignado_a_id = body.asignado_a_id;
+          found.asignado_nombre = catalogos.tecnicos.find((t) => t.id === body.asignado_a_id)?.nombre || null;
+        }
+        if (body.estado_id !== undefined) {
+          const est = catalogos.workflow_estados.find((e) => e.id === Number(body.estado_id));
+          if (est) {
+            found.estado_id = est.id;
+            found.estado_nombre = est.nombre;
+            found.estado_color = est.color_hex;
+          }
+        }
+      }
+      return route.fulfill({ json: { solicitud: found || solicitudes[0] } });
+    }
 
     if (path === '/sprints') return route.fulfill({ json: { items: catalogos.sprints } });
     if (path === '/kanban') {
+      let cards = [...solicitudes];
+      const asigParam = url.searchParams.get('asignado_a_id');
+      if (asigParam === 'none') cards = cards.filter((s) => !s.asignado_a_id);
+      else if (asigParam) cards = cards.filter((s) => String(s.asignado_a_id) === String(asigParam));
       return route.fulfill({
         json: {
           columnas: catalogos.workflow_estados.map((col) => ({
             ...col,
-            items: solicitudes.filter((s) => s.estado_id === col.id)
+            items: cards.filter((s) => s.estado_id === col.id)
           }))
         }
       });
@@ -229,7 +342,7 @@ export async function setupMockApi(page) {
         }
       });
     }
-    if (path === '/usuarios') return route.fulfill({ json: { items: [user] } });
+    if (path === '/usuarios') return route.fulfill({ json: { items: [user, user2] } });
     if (path === '/notificadores') return route.fulfill({ json: { items: [] } });
     if (path === '/reglas-aprobacion') return route.fulfill({ json: { items: [] } });
     if (path === '/auditoria') return route.fulfill({ json: { items: [] } });

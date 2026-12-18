@@ -165,17 +165,20 @@ export function InformesPage() {
             </div>
             <div className="card">
               <h3 style={{ marginTop: 0 }}>Estado de Objetivos del Equipo</h3>
-              {gerencial.objetivos_equipo.map((o) => (
-                <div key={o.id} style={{ marginBottom: 10 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem' }}>
-                    <span><strong>{o.usuario_nombre}:</strong> {o.titulo}</span>
-                    <strong>{o.progreso_porcentaje}%</strong>
+              {gerencial.objetivos_equipo.map((o) => {
+                const ownersLabel = (o.propietarios?.length ? o.propietarios.map((p) => p.nombre).join(', ') : o.usuario_nombre) || 'Equipo';
+                return (
+                  <div key={o.id} style={{ marginBottom: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem' }}>
+                      <span><strong>{ownersLabel}:</strong> {o.titulo}</span>
+                      <strong>{o.progreso_porcentaje}%</strong>
+                    </div>
+                    <div className="progress-track">
+                      <div className="progress-fill" style={{ width: `${o.progreso_porcentaje}%` }} />
+                    </div>
                   </div>
-                  <div className="progress-track">
-                    <div className="progress-fill" style={{ width: `${o.progreso_porcentaje}%` }} />
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

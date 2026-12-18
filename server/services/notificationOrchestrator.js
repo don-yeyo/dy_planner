@@ -32,7 +32,7 @@ async function notifyOnSolicitudCreated({ repo, solicitud, notificadores = [] })
         <li><strong>Prioridad solicitada:</strong> ${escapeHtml(solicitud.prioridad_usuario)}</li>
         <li><strong>Estado:</strong> ${escapeHtml(solicitud.estado_nombre)}</li>
       </ul>
-      ${requiereAprob ? '<p style="color:#b45309;font-weight:600;">Esta solicitud requiere aprobación de un líder antes de avanzar en Sistemas.</p>' : ''}
+      ${requiereAprob ? '<p style="color:#b45309;font-weight:600;">Esta solicitud requiere aprobación de un líder antes de avanzar en su gestión.</p>' : ''}
       <p>${escapeHtml(solicitud.descripcion).slice(0, 400)}</p>
     `;
 
@@ -115,9 +115,9 @@ async function notifyOnRespuestaNovedad({ repo, solicitud, novedad, autor }) {
 
   const portalUrl = buildPortalUrl(solicitud.id);
   const bodyHtml = `
-    <p>El equipo de Sistemas registró una respuesta en la solicitud <strong>${escapeHtml(solicitud.codigo)}</strong>:</p>
+    <p>El equipo responsable registró una respuesta en la solicitud <strong>${escapeHtml(solicitud.codigo)}</strong>:</p>
     <div style="background:#f8fafc;border-left:4px solid #0d2c5c;padding:12px 16px;border-radius:8px;margin:14px 0;">
-      <div style="font-size:12px;color:#64748b;margin-bottom:6px;">Por ${escapeHtml(autor?.nombre || autor?.email || 'Sistemas')}</div>
+      <div style="font-size:12px;color:#64748b;margin-bottom:6px;">Por ${escapeHtml(autor?.nombre || autor?.email || 'Equipo responsable')}</div>
       <div style="white-space:pre-line;">${escapeHtml(novedad.contenido)}</div>
     </div>
     <p><strong>Estado actual:</strong> ${escapeHtml(solicitud.estado_nombre)}</p>

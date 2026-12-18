@@ -747,17 +747,50 @@ textarea.form-control {
   gap: 14px;
   overflow-x: auto;
   padding-bottom: 14px;
-  align-items: flex-start;
+  align-items: stretch;
+  scroll-behavior: auto;
 }
 
 .kanban-column {
   min-width: 280px;
   width: 295px;
+  min-height: 280px;
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
   background: var(--surface-hover);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 12px;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.kanban-column.drag-over {
+  border: 2px dashed var(--primary);
+  background: rgba(13, 44, 92, 0.06);
+}
+
+.dark-theme .kanban-column.drag-over {
+  background: rgba(96, 165, 250, 0.1);
+}
+
+.kanban-drop-placeholder {
+  border: 2px dashed var(--primary);
+  border-radius: 12px;
+  min-height: 74px;
+  margin-bottom: 10px;
+  background: rgba(13, 44, 92, 0.07);
+  color: var(--primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.dark-theme .kanban-drop-placeholder {
+  background: rgba(96, 165, 250, 0.12);
 }
 
 .kanban-col-header {
@@ -778,14 +811,137 @@ textarea.form-control {
   padding: 12px;
   margin-bottom: 10px;
   box-shadow: var(--shadow-sm);
-  cursor: grab;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
+}
+
+.kanban-card:hover {
+  box-shadow: var(--shadow-md);
+}
+
+.kanban-card.dragging {
+  opacity: 0.42;
+}
+
+/* Avatares y triggers inline */
+.user-avatar-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.user-avatar-circle {
+  border-radius: 50%;
+  border: 1px solid transparent;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.user-avatar-circle.unassigned {
+  background: var(--surface-hover);
+  color: var(--text-muted);
+  border: 1px dashed var(--border);
+}
+
+.user-avatar-name {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-avatar-name.muted {
+  color: var(--text-muted);
+}
+
+.inline-editable-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 8px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.inline-editable-trigger:hover {
+  background: var(--surface-hover);
+  border-color: var(--border);
+}
+
+/* Acordeón de tabla */
+.accordion-row-open {
+  background: var(--surface-hover);
+}
+
+.accordion-detail-row > td {
+  background: var(--surface-hover);
+  padding: 12px 16px;
+  border-bottom: 2px solid var(--border);
+}
+
+.accordion-novedades-box {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.kanban-card:active {
-  cursor: grabbing;
+.mobile-accordion-content {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+/* Chips de propietarios múltiples */
+.owner-chips-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.owner-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.owner-chip-btn.selected {
+  background: rgba(13, 44, 92, 0.1);
+  border-color: var(--dy-blue);
+  color: var(--dy-blue);
+  font-weight: 700;
+}
+
+.dark-theme .owner-chip-btn.selected {
+  background: rgba(96, 165, 250, 0.16);
+  border-color: #60a5fa;
+  color: #bfdbfe;
 }
 
 /* Modals (Portal + Backdrop Blur) */
@@ -895,8 +1051,160 @@ textarea.form-control {
   background: linear-gradient(90deg, var(--dy-blue), #3b82f6);
 }
 
+/* Desktop scale (80%) */
+@media (min-width: 769px) {
+  html {
+    font-size: 80%;
+  }
+
+  .app-header {
+    height: 52px;
+    padding: 0 16px;
+    gap: 10px;
+  }
+
+  .header-logo {
+    height: 28px;
+  }
+
+  .icon-btn,
+  .mode-toggle {
+    width: 32px;
+    height: 32px;
+  }
+
+  .avatar-btn {
+    padding: 3px 8px 3px 3px;
+    gap: 6px;
+  }
+
+  .avatar-circle {
+    width: 26px;
+    height: 26px;
+  }
+
+  .drawer,
+  .drawer-panel {
+    width: 245px;
+  }
+
+  .drawer-header {
+    padding: 12px 14px;
+  }
+
+  .drawer-link {
+    padding: 8px 10px;
+    border-radius: 10px;
+  }
+
+  .app-main {
+    max-width: 1480px;
+    padding: 16px 16px 48px;
+  }
+
+  .page-header {
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .card {
+    padding: 14px;
+    border-radius: 14px;
+  }
+
+  .kpi-grid {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .kpi-card {
+    padding: 12px 14px;
+    border-radius: 14px;
+    gap: 4px;
+  }
+
+  .grid-2 {
+    gap: 14px;
+  }
+
+  .grid-3 {
+    gap: 12px;
+  }
+
+  .form-grid {
+    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+    gap: 10px;
+  }
+
+  .btn {
+    min-height: 32px;
+    padding: 6px 13px;
+    gap: 6px;
+  }
+
+  .btn-sm {
+    min-height: 26px;
+    padding: 4px 10px;
+  }
+
+  .form-control {
+    min-height: 32px;
+    padding: 6px 10px;
+    border-radius: 10px;
+  }
+
+  textarea.form-control {
+    min-height: 74px;
+  }
+
+  .tab-btn {
+    padding: 6px 13px;
+  }
+
+  .data-table th {
+    padding: 8px 10px;
+  }
+
+  .data-table td {
+    padding: 9px 10px;
+  }
+
+  .kanban-board {
+    gap: 11px;
+  }
+
+  .kanban-column {
+    min-width: 230px;
+    width: 245px;
+    padding: 10px;
+    border-radius: 14px;
+  }
+
+  .kanban-card {
+    padding: 9px;
+    margin-bottom: 8px;
+    border-radius: 11px;
+    gap: 6px;
+  }
+
+  .modal-content {
+    max-width: 480px;
+    padding: 18px;
+    border-radius: 14px;
+  }
+
+  .modal-content.modal-lg {
+    max-width: 680px;
+  }
+}
+
 /* Mobile Breakpoints */
 @media (max-width: 768px) {
+  .header-title-wrap {
+    display: none;
+  }
+
   .app-main {
     padding: 14px 12px 72px;
   }

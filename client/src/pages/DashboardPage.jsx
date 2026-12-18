@@ -29,7 +29,7 @@ export function DashboardPage() {
         <div>
           <h1 className="page-title">Hola, {user?.nombre}</h1>
           <p className="page-subtitle">
-            Resumen integral de solicitudes de soporte y proyectos de Sistemas
+            Resumen integral de solicitudes, soporte y proyectos
           </p>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -126,7 +126,7 @@ export function DashboardPage() {
               </span>
             ))}
           </div>
-          <h4 style={{ marginBottom: 8, fontSize: '0.9rem' }}>Solicitudes activas por integrante de Sistemas</h4>
+          <h4 style={{ marginBottom: 8, fontSize: '0.9rem' }}>Solicitudes activas por integrante</h4>
           {(data.carga_tecnicos || []).length === 0 ? (
             <p style={{ color: 'var(--text-muted)', fontSize: '0.86rem' }}>Sin asignaciones activas visibles.</p>
           ) : (

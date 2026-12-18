@@ -2,6 +2,13 @@
 
 const { getPool, withActorConnection, pingDatabase } = require('../config/db');
 const { tbl } = require('../config/tables');
+const {
+  getObjetivoEstados,
+  normalizeLegacyEstado,
+  formatDateOnly,
+  getPeriodBounds,
+  resolveFechaInicioInput
+} = require('../config/objetivos');
 
 const RELATION_INVERSES = {
   bloquea: 'es_bloqueada_por',
@@ -179,7 +186,13 @@ class MysqlRepository {
        LEFT JOIN ${tbl('areas')} a ON a.id = un.area_id
        ORDER BY un.id DESC`
     );
-    return rows;
+    return rows.map((r) => ({
+      ...r,
+      requiere_aprobacion: Boolean(r.requiere_aprobacion),
+      notificar_creacion: Boolean(r.notificar_creacion),
+      notificar_respuestas: Boolean(r.notificar_respuestas),
+      activo: Boolean(r.activo)
+    }));
   }
 
   async upsertNotificador(data, actorEmail) {
@@ -229,7 +242,13 @@ class MysqlRepository {
        INNER JOIN ${tbl('usuarios')} ap ON ap.id = ra.aprobador_usuario_id
        ORDER BY ra.id DESC`
     );
-    return rows;
+    return rows.map((r) => ({
+      ...r,
+      requiere_aprobacion: Boolean(r.requiere_aprobacion),
+      notificar_creacion: Boolean(r.notificar_creacion),
+      notificar_respuestas: Boolean(r.notificar_respuestas),
+      activo: Boolean(r.activo)
+    }));
   }
 
   async createReglaAprobacion(data, actorEmail) {
@@ -333,11 +352,17 @@ class MysqlRepository {
       areas,
       roles,
       categorias,
-      tipos_solicitud: tipos.map((t) => ({ ...t, esquema_campos_json: parseJsonSafe(t.esquema_campos_json, []) })),
+      tipos_solicitud: tipos.map((t) => ({
+        ...t,
+        requiere_aprobacion_default: Boolean(t.requiere_aprobacion_default),
+        activo: Boolean(t.activo),
+        esquema_campos_json: parseJsonSafe(t.esquema_campos_json, [])
+      })),
       workflows,
       workflow_estados: estados,
       workflow_transiciones: transiciones,
       sprints,
+      objetivo_estados: getObjetivoEstados(),
       tecnicos: usuarios.filter((u) => u.activo && u.roles.some((r) => ['sysadmin', 'hardware', 'software', 'helpdesk', 'proyectos'].includes(r))),
       usuarios_basicos: usuarios.filter((u) => u.activo).map((u) => ({ id: u.id, nombre: u.nombre, email: u.email, area_id: u.area_id, roles: u.roles }))
     };
@@ -345,7 +370,13 @@ class MysqlRepository {
 
   async listAreas() {
     const [rows] = await getPool().query(`SELECT * FROM ${tbl('areas')} ORDER BY nombre ASC`);
-    return rows;
+    return rows.map((r) => ({
+      ...r,
+      requiere_aprobacion: Boolean(r.requiere_aprobacion),
+      notificar_creacion: Boolean(r.notificar_creacion),
+      notificar_respuestas: Boolean(r.notificar_respuestas),
+      activo: Boolean(r.activo)
+    }));
   }
 
   async createArea(data, actorEmail) {
@@ -530,7 +561,12 @@ class MysqlRepository {
     if (filters.estado_id) { clauses.push('s.estado_id = ?'); params.push(Number(filters.estado_id)); }
     if (filters.tipo_solicitud_id) { clauses.push('s.tipo_solicitud_id = ?'); params.push(Number(filters.tipo_solicitud_id)); }
     if (filters.area_id) { clauses.push('s.area_id = ?'); params.push(Number(filters.area_id)); }
-    if (filters.asignado_a_id) { clauses.push('s.asignado_a_id = ?'); params.push(Number(filters.asignado_a_id)); }
+    if (filters.asignado_a_id === 'none' || filters.asignado_a_id === 'unassigned') {
+      clauses.push('s.asignado_a_id IS NULL');
+    } else if (filters.asignado_a_id) {
+      clauses.push('s.asignado_a_id = ?');
+      params.push(Number(filters.asignado_a_id));
+    }
     if (filters.sprint_id === 'none') { clauses.push('s.sprint_id IS NULL'); }
     else if (filters.sprint_id) { clauses.push('s.sprint_id = ?'); params.push(Number(filters.sprint_id)); }
     if (filters.epica_id) { clauses.push('s.epica_id = ?'); params.push(Number(filters.epica_id)); }
@@ -543,6 +579,31 @@ class MysqlRepository {
   }
 
   async createSolicitud(data, currentUser) {
+    const nivel = data.nivel_jerarquia || 'solicitud';
+    let resolvedEpicaId = data.epica_id || null;
+
+    if (nivel === 'subtarea') {
+      if (!data.padre_id) {
+        const err = new Error('Para crear una subtarea debés asociarla a una tarea existente.');
+        err.statusCode = 400;
+        throw err;
+      }
+      const padre = await this.getSolicitudById(data.padre_id, currentUser);
+      if (!padre) {
+        const err = new Error('La tarea padre seleccionada no existe.');
+        err.statusCode = 404;
+        throw err;
+      }
+      if (padre.nivel_jerarquia !== 'tarea') {
+        const err = new Error('Una subtarea solo puede asociarse a una solicitud de nivel Tarea.');
+        err.statusCode = 400;
+        throw err;
+      }
+      if (!resolvedEpicaId && padre.epica_id) {
+        resolvedEpicaId = padre.epica_id;
+      }
+    }
+
     const pool = getPool();
     const [[tipo]] = await pool.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ? LIMIT 1`, [Number(data.tipo_solicitud_id)]);
     if (!tipo) {
@@ -588,9 +649,9 @@ class MysqlRepository {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           tempCode,
-          data.nivel_jerarquia || 'solicitud',
+          nivel,
           data.padre_id || null,
-          data.epica_id || null,
+          resolvedEpicaId,
           tipo.id,
           data.categoria_id || null,
           areaId,
@@ -736,7 +797,7 @@ class MysqlRepository {
       }
 
       if ((patch.prioridad_sistemas !== undefined || patch.justificacion_prioridad !== undefined) && !currentUser.es_equipo_sistemas) {
-        const err = new Error('Solo el equipo de Sistemas puede definir la prioridad de Sistemas.');
+        const err = new Error('Solo el equipo operativo puede definir la prioridad de gestión.');
         err.statusCode = 403;
         throw err;
       }
@@ -930,7 +991,13 @@ class MysqlRepository {
        WHERE ss.solicitud_id = ?`,
       [Number(solicitudId)]
     );
-    return rows;
+    return rows.map((r) => ({
+      ...r,
+      requiere_aprobacion: Boolean(r.requiere_aprobacion),
+      notificar_creacion: Boolean(r.notificar_creacion),
+      notificar_respuestas: Boolean(r.notificar_respuestas),
+      activo: Boolean(r.activo)
+    }));
   }
 
   async addAdjunto(data, currentUser) {
@@ -978,7 +1045,13 @@ class MysqlRepository {
        FROM ${tbl('sprints')} sp
        ORDER BY sp.id DESC`
     );
-    return rows;
+    return rows.map((r) => ({
+      ...r,
+      requiere_aprobacion: Boolean(r.requiere_aprobacion),
+      notificar_creacion: Boolean(r.notificar_creacion),
+      notificar_respuestas: Boolean(r.notificar_respuestas),
+      activo: Boolean(r.activo)
+    }));
   }
 
   async createSprint(data, currentUser) {
@@ -1023,59 +1096,295 @@ class MysqlRepository {
     };
   }
 
-  async listObjetivos(filters = {}) {
-    const clauses = ['1=1'];
-    const params = [];
-    if (filters.usuario_id) { clauses.push('o.usuario_id = ?'); params.push(Number(filters.usuario_id)); }
-    if (filters.anio) { clauses.push('o.anio = ?'); params.push(Number(filters.anio)); }
-    if (filters.mes) { clauses.push('o.mes = ?'); params.push(Number(filters.mes)); }
+  async _hydrateObjetivosRows(rows) {
+    if (!rows || rows.length === 0) return [];
+    const pool = getPool();
+    const objIds = rows.map((r) => r.id);
+    const placeholders = objIds.map(() => '?').join(',');
 
-    const [rows] = await getPool().query(
-      `SELECT o.*, u.nombre AS usuario_nombre, u.email AS usuario_email
-       FROM ${tbl('objetivos')} o
-       INNER JOIN ${tbl('usuarios')} u ON u.id = o.usuario_id
-       WHERE ${clauses.join(' AND ')}
-       ORDER BY o.anio DESC, o.mes DESC, o.id ASC`,
-      params
+    const [ownerRows] = await pool.query(
+      `SELECT op.objetivo_id, u.id, u.nombre, u.email
+       FROM ${tbl('objetivo_propietarios')} op
+       INNER JOIN ${tbl('usuarios')} u ON u.id = op.usuario_id
+       WHERE op.objetivo_id IN (${placeholders})
+       ORDER BY u.nombre ASC`,
+      objIds
+    );
+
+    const [novRows] = await pool.query(
+      `SELECT n.*, u.nombre AS autor_nombre
+       FROM ${tbl('objetivo_novedades')} n
+       INNER JOIN ${tbl('usuarios')} u ON u.id = n.autor_id
+       WHERE n.objetivo_id IN (${placeholders})
+       ORDER BY n.creado_en DESC, n.id DESC`,
+      objIds
     );
 
     const results = [];
     for (const obj of rows) {
+      const ownersList = ownerRows
+        .filter((r) => r.objetivo_id === obj.id)
+        .map((r) => ({ id: r.id, nombre: r.nombre, email: r.email }));
+      if (ownersList.length === 0 && obj.usuario_id && obj.usuario_nombre) {
+        ownersList.push({ id: obj.usuario_id, nombre: obj.usuario_nombre, email: obj.usuario_email });
+      }
+
       const vinculadas = await this._fetchHydratedSolicitudes(
         `s.objetivo_id = ? OR EXISTS(SELECT 1 FROM ${tbl('objetivo_solicitudes')} os WHERE os.objetivo_id = ? AND os.solicitud_id = s.id)`,
         [obj.id, obj.id]
       );
-      results.push({ ...obj, vinculadas });
+
+      results.push({
+        ...obj,
+        fecha_inicio: formatDateOnly(obj.fecha_inicio),
+        fecha_fin: formatDateOnly(obj.fecha_fin),
+        propietarios: ownersList,
+        usuario_id: ownersList[0]?.id || obj.usuario_id || null,
+        usuario_nombre: ownersList.map((p) => p.nombre).join(', ') || obj.usuario_nombre || null,
+        usuario_email: ownersList[0]?.email || obj.usuario_email || null,
+        vinculadas,
+        novedades: novRows.filter((n) => n.objetivo_id === obj.id)
+      });
     }
     return results;
   }
 
+  async listObjetivos(filters = {}) {
+    const clauses = ['1=1'];
+    const params = [];
+
+    const ownerFilter = filters.propietario_id || filters.usuario_id;
+    if (ownerFilter) {
+      const uid = Number(ownerFilter);
+      clauses.push(`(o.usuario_id = ? OR EXISTS(SELECT 1 FROM ${tbl('objetivo_propietarios')} op WHERE op.objetivo_id = o.id AND op.usuario_id = ?))`);
+      params.push(uid, uid);
+    }
+
+    if (filters.estado) {
+      clauses.push('LOWER(o.estado) = LOWER(?)');
+      params.push(String(filters.estado).trim());
+    }
+
+    if (filters.q) {
+      clauses.push('(o.titulo LIKE ? OR o.descripcion LIKE ?)');
+      const like = `%${String(filters.q).trim()}%`;
+      params.push(like, like);
+    }
+
+    const bounds = getPeriodBounds(filters.anio, filters.mes);
+    const cierre = filters.estado_cierre || 'todos';
+    if (bounds) {
+      if (cierre === 'no_finalizados') {
+        clauses.push('o.fecha_inicio <= ? AND (o.fecha_fin IS NULL OR o.fecha_fin > ?)');
+        params.push(bounds.finPeriodo, bounds.finPeriodo);
+      } else if (cierre === 'finalizados') {
+        clauses.push('o.fecha_fin IS NOT NULL AND o.fecha_fin >= ? AND o.fecha_fin <= ?');
+        params.push(bounds.inicioPeriodo, bounds.finPeriodo);
+      } else {
+        clauses.push('o.fecha_inicio <= ? AND (o.fecha_fin IS NULL OR o.fecha_fin >= ?)');
+        params.push(bounds.finPeriodo, bounds.inicioPeriodo);
+      }
+    } else if (cierre === 'no_finalizados') {
+      clauses.push('o.fecha_fin IS NULL');
+    } else if (cierre === 'finalizados') {
+      clauses.push('o.fecha_fin IS NOT NULL');
+    }
+
+    const [rows] = await getPool().query(
+      `SELECT o.*, u.nombre AS usuario_nombre, u.email AS usuario_email
+       FROM ${tbl('objetivos')} o
+       LEFT JOIN ${tbl('usuarios')} u ON u.id = o.usuario_id
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY o.fecha_inicio DESC, o.id DESC`,
+      params
+    );
+
+    return this._hydrateObjetivosRows(rows);
+  }
+
   async createObjetivo(data, currentUser) {
+    const estados = getObjetivoEstados();
+    const resolvedEstado = data.estado ? normalizeLegacyEstado(data.estado, estados) : estados[0];
+    if (!resolvedEstado) {
+      const err = new Error('Estado de objetivo no permitido.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const fechaInicio = resolveFechaInicioInput(data);
+    const dt = new Date(`${fechaInicio}T00:00:00`);
+    const rawOwners = Array.isArray(data.propietarios_ids) && data.propietarios_ids.length > 0
+      ? data.propietarios_ids.map(Number)
+      : (data.usuario_id ? [Number(data.usuario_id)] : [currentUser.id]);
+    const owners = Array.from(new Set(rawOwners.filter((n) => Number.isFinite(n) && n > 0)));
+    if (owners.length === 0) owners.push(currentUser.id);
+
     const id = await withActorConnection(currentUser.email, async (conn) => {
       const [res] = await conn.query(
-        `INSERT INTO ${tbl('objetivos')} (usuario_id, anio, mes, titulo, descripcion, peso_porcentaje, estado, progreso_porcentaje, creado_por_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [Number(data.usuario_id), Number(data.anio), Number(data.mes), data.titulo, data.descripcion || '', Number(data.peso_porcentaje || 25), data.estado || 'en_progreso', Number(data.progreso_porcentaje || 0), currentUser.id]
+        `INSERT INTO ${tbl('objetivos')}
+           (usuario_id, anio, mes, fecha_inicio, fecha_fin, titulo, descripcion, peso_porcentaje, estado, progreso_porcentaje, creado_por_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          owners[0],
+          dt.getFullYear(),
+          dt.getMonth() + 1,
+          fechaInicio,
+          formatDateOnly(data.fecha_fin) || null,
+          data.titulo,
+          data.descripcion || '',
+          Number(data.peso_porcentaje || 25),
+          resolvedEstado,
+          Number(data.progreso_porcentaje || 0),
+          currentUser.id
+        ]
       );
+      for (const uid of owners) {
+        await conn.query(`INSERT IGNORE INTO ${tbl('objetivo_propietarios')} (objetivo_id, usuario_id) VALUES (?, ?)`, [res.insertId, uid]);
+      }
       return res.insertId;
-    });
-    const list = await this.listObjetivos({});
-    return list.find((o) => o.id === id);
+    }, { transactional: true });
+
+    const [rows] = await getPool().query(
+      `SELECT o.*, u.nombre AS usuario_nombre, u.email AS usuario_email
+       FROM ${tbl('objetivos')} o
+       LEFT JOIN ${tbl('usuarios')} u ON u.id = o.usuario_id
+       WHERE o.id = ? LIMIT 1`,
+      [id]
+    );
+    const [hydrated] = await this._hydrateObjetivosRows(rows);
+    return hydrated;
   }
 
   async updateObjetivo(id, patch, currentUser) {
+    const estados = getObjetivoEstados();
+    let resolvedEstado;
+    if (patch.estado !== undefined) {
+      resolvedEstado = normalizeLegacyEstado(patch.estado, estados);
+      if (!resolvedEstado) {
+        const err = new Error('Estado de objetivo no permitido.');
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
     await withActorConnection(currentUser.email, async (conn) => {
       const fields = [];
       const values = [];
-      for (const k of ['usuario_id', 'anio', 'mes', 'titulo', 'descripcion', 'peso_porcentaje', 'estado', 'progreso_porcentaje']) {
-        if (patch[k] !== undefined) { fields.push(`${k} = ?`); values.push(patch[k]); }
+
+      if (patch.fecha_inicio !== undefined) {
+        const fIni = formatDateOnly(patch.fecha_inicio);
+        if (fIni) {
+          const dt = new Date(`${fIni}T00:00:00`);
+          fields.push('fecha_inicio = ?', 'anio = ?', 'mes = ?');
+          values.push(fIni, dt.getFullYear(), dt.getMonth() + 1);
+        }
       }
+      if (patch.fecha_fin !== undefined) {
+        fields.push('fecha_fin = ?');
+        values.push(patch.fecha_fin ? formatDateOnly(patch.fecha_fin) : null);
+      }
+      if (resolvedEstado !== undefined) {
+        fields.push('estado = ?');
+        values.push(resolvedEstado);
+      }
+      for (const k of ['titulo', 'descripcion', 'peso_porcentaje', 'progreso_porcentaje']) {
+        if (patch[k] !== undefined) {
+          fields.push(`${k} = ?`);
+          values.push(patch[k]);
+        }
+      }
+
+      if (Array.isArray(patch.propietarios_ids) && patch.propietarios_ids.length > 0) {
+        const owners = Array.from(new Set(patch.propietarios_ids.map(Number).filter((n) => n > 0)));
+        if (owners.length > 0) {
+          await conn.query(`DELETE FROM ${tbl('objetivo_propietarios')} WHERE objetivo_id = ?`, [Number(id)]);
+          for (const uid of owners) {
+            await conn.query(`INSERT IGNORE INTO ${tbl('objetivo_propietarios')} (objetivo_id, usuario_id) VALUES (?, ?)`, [Number(id), uid]);
+          }
+          fields.push('usuario_id = ?');
+          values.push(owners[0]);
+        }
+      } else if (patch.usuario_id !== undefined && patch.usuario_id !== null) {
+        await conn.query(`INSERT IGNORE INTO ${tbl('objetivo_propietarios')} (objetivo_id, usuario_id) VALUES (?, ?)`, [Number(id), Number(patch.usuario_id)]);
+        fields.push('usuario_id = ?');
+        values.push(Number(patch.usuario_id));
+      }
+
       if (fields.length > 0) {
         values.push(Number(id));
         await conn.query(`UPDATE ${tbl('objetivos')} SET ${fields.join(', ')} WHERE id = ?`, values);
       }
-    });
-    const list = await this.listObjetivos({});
-    return list.find((o) => o.id === Number(id)) || null;
+    }, { transactional: true });
+
+    const [rows] = await getPool().query(
+      `SELECT o.*, u.nombre AS usuario_nombre, u.email AS usuario_email
+       FROM ${tbl('objetivos')} o
+       LEFT JOIN ${tbl('usuarios')} u ON u.id = o.usuario_id
+       WHERE o.id = ? LIMIT 1`,
+      [Number(id)]
+    );
+    if (rows.length === 0) return null;
+    const [hydrated] = await this._hydrateObjetivosRows(rows);
+    return hydrated;
+  }
+
+  async addObjetivoNovedad(objetivoId, data, currentUser) {
+    const [existsRows] = await getPool().query(`SELECT id FROM ${tbl('objetivos')} WHERE id = ? LIMIT 1`, [Number(objetivoId)]);
+    if (existsRows.length === 0) return null;
+
+    let resolvedEstado = null;
+    if (data.estado_objetivo) {
+      resolvedEstado = normalizeLegacyEstado(data.estado_objetivo, getObjetivoEstados());
+      if (!resolvedEstado) {
+        const err = new Error('Estado de objetivo no permitido.');
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
+    const novId = await withActorConnection(currentUser.email, async (conn) => {
+      const [res] = await conn.query(
+        `INSERT INTO ${tbl('objetivo_novedades')} (objetivo_id, autor_id, contenido, progreso_porcentaje, estado_objetivo)
+         VALUES (?, ?, ?, ?, ?)`,
+        [Number(objetivoId), currentUser.id, data.contenido, data.progreso_porcentaje ?? null, resolvedEstado]
+      );
+
+      const objFields = [];
+      const objValues = [];
+      if (data.progreso_porcentaje !== undefined && data.progreso_porcentaje !== null) {
+        objFields.push('progreso_porcentaje = ?');
+        objValues.push(Number(data.progreso_porcentaje));
+      }
+      if (resolvedEstado) {
+        objFields.push('estado = ?');
+        objValues.push(resolvedEstado);
+      }
+      if (objFields.length > 0) {
+        objValues.push(Number(objetivoId));
+        await conn.query(`UPDATE ${tbl('objetivos')} SET ${objFields.join(', ')} WHERE id = ?`, objValues);
+      }
+      return res.insertId;
+    }, { transactional: true });
+
+    const [novRows] = await getPool().query(
+      `SELECT n.*, u.nombre AS autor_nombre
+       FROM ${tbl('objetivo_novedades')} n
+       INNER JOIN ${tbl('usuarios')} u ON u.id = n.autor_id
+       WHERE n.id = ? LIMIT 1`,
+      [novId]
+    );
+    const [objRows] = await getPool().query(
+      `SELECT o.*, u.nombre AS usuario_nombre, u.email AS usuario_email
+       FROM ${tbl('objetivos')} o
+       LEFT JOIN ${tbl('usuarios')} u ON u.id = o.usuario_id
+       WHERE o.id = ? LIMIT 1`,
+      [Number(objetivoId)]
+    );
+    const [hydratedObj] = await this._hydrateObjetivosRows(objRows);
+    return {
+      novedad: novRows[0],
+      objetivo: hydratedObj
+    };
   }
 
   async deleteObjetivo(id, currentUser) {
@@ -1172,7 +1481,13 @@ class MysqlRepository {
        ORDER BY n.creado_en ASC`,
       params
     );
-    return rows;
+    return rows.map((r) => ({
+      ...r,
+      requiere_aprobacion: Boolean(r.requiere_aprobacion),
+      notificar_creacion: Boolean(r.notificar_creacion),
+      notificar_respuestas: Boolean(r.notificar_respuestas),
+      activo: Boolean(r.activo)
+    }));
   }
 
   async getGerencialReportData({ desde, hasta }) {
@@ -1227,7 +1542,13 @@ class MysqlRepository {
 
   async listNotificationLogs() {
     const [rows] = await getPool().query(`SELECT * FROM ${tbl('notificaciones_log')} ORDER BY id DESC LIMIT 100`);
-    return rows;
+    return rows.map((r) => ({
+      ...r,
+      requiere_aprobacion: Boolean(r.requiere_aprobacion),
+      notificar_creacion: Boolean(r.notificar_creacion),
+      notificar_respuestas: Boolean(r.notificar_respuestas),
+      activo: Boolean(r.activo)
+    }));
   }
 
   async savePushSubscription(email, subscription) {

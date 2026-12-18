@@ -50,7 +50,7 @@ export function Drawer({ isOpen, onClose }) {
       items: [
         { to: '/kanban', label: 'Tablero Kanban', icon: Columns3, show: isSystemsTeam },
         { to: '/backlog', label: 'Backlog y Sprints', icon: Layers, show: isSystemsTeam },
-        { to: '/objetivos', label: 'Objetivos Mensuales', icon: Target, show: isSystemsTeam }
+        { to: '/objetivos', label: 'Objetivos', icon: Target, show: isSystemsTeam }
       ]
     },
     {

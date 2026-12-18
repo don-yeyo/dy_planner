@@ -65,7 +65,7 @@ router.patch('/:id', requireAuth, validateBody(updateSolicitudSchema), async (re
     if (!existing) return res.status(404).json({ error: 'Solicitud no encontrada.' });
 
     if (!req.currentUser.es_equipo_sistemas && existing.solicitante_id !== req.currentUser.id) {
-      return res.status(403).json({ error: 'Solo el equipo de Sistemas o el solicitante pueden editar la solicitud.' });
+      return res.status(403).json({ error: 'Solo el equipo responsable o el solicitante pueden editar la solicitud.' });
     }
 
     const updated = await repo.updateSolicitud(req.params.id, req.body, req.currentUser);
@@ -138,7 +138,7 @@ router.post('/:id/novedades', requireAuth, validateBody(createNovedadSchema), as
     if (!solicitud) return res.status(404).json({ error: 'Solicitud no encontrada.' });
 
     if (req.body.tipo_novedad === 'respuesta_sistemas' && !req.currentUser.es_equipo_sistemas) {
-      return res.status(403).json({ error: 'Solo el equipo de Sistemas puede registrar respuestas oficiales de Sistemas.' });
+      return res.status(403).json({ error: 'Solo el equipo responsable puede registrar respuestas oficiales del área.' });
     }
 
     const novedad = await repo.addNovedad(req.params.id, req.body, req.currentUser);

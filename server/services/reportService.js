@@ -100,8 +100,8 @@ async function dispatchReport({ repo, tipo, desde, hasta, solicitud_id, area_id,
     ];
   } else {
     const report = await generateGerencialReport(repo, { desde, hasta });
-    subject = `[DY Planner] Informe Gerencial de Sistemas (${desde} al ${hasta})`;
-    title = 'Informe Gerencial — Soporte y Proyectos de Sistemas';
+    subject = `[DY Planner] Informe Gerencial (${desde} al ${hasta})`;
+    title = 'Informe Gerencial — Solicitudes y Proyectos';
     bodyHtml = `
       <p>Período ejecutivo: <strong>${escapeHtml(desde)}</strong> al <strong>${escapeHtml(hasta)}</strong></p>
       <ul>

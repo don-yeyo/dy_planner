@@ -93,21 +93,74 @@ async function seedDemo() {
         sprintIdMap[cod] = res.insertId;
       }
 
-      // Objetivos Mensuales (incluyendo Enero 2027 para Gabriel)
+      // Objetivos con fechas de inicio, múltiples propietarios y log de novedades
+      const nowDate = new Date();
+      const anioActual = nowDate.getFullYear();
+      const mesActual = nowDate.getMonth() + 1;
+      const inicioMesActual = `${anioActual}-${String(mesActual).padStart(2, '0')}-01`;
+      const prevMonthDate = new Date(anioActual, mesActual - 2, 1);
+      const inicioMesPrev = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}-01`;
+
       const objetivos = [
-        [userIdMap['gabrielt@donyeyo.com.ar'], 2027, 1, 'Lanzamiento integral DY Planner en Don Yeyo', 'Unificar mesa de ayuda y gestión de proyectos con trazabilidad completa', 40, 'en_progreso', 70],
-        [userIdMap['gabrielt@donyeyo.com.ar'], 2027, 1, 'Modernización infraestructura y etiquetado Planta', 'Eliminar paradas de línea por fallas de etiquetadoras y red Wi-Fi', 35, 'en_progreso', 45],
-        [userIdMap['gabrielt@donyeyo.com.ar'], 2027, 1, 'Integración automática de conciliación Finnegans', 'Automatizar reportes semanales de tesorería y facturación', 25, 'pendiente', 15],
-        [userIdMap['martin.gomez@donyeyo.com.ar'], 2027, 1, 'Módulo API e integraciones SharePoint / Teams', 'Consolidar conectores Power Automate sin storage local', 50, 'en_progreso', 60],
-        [userIdMap['lucia.fernandez@donyeyo.com.ar'], 2027, 1, 'Cumplimiento SLA > 95% en Helpdesk & Hardware', 'Reducir tiempo de primera respuesta a menos de 2 horas', 50, 'en_progreso', 80]
+        [
+          [userIdMap['gabrielt@donyeyo.com.ar'], userIdMap['martin.gomez@donyeyo.com.ar']],
+          inicioMesPrev, null,
+          'Lanzamiento integral DY Planner en Don Yeyo',
+          'Unificar mesa de ayuda y gestión de proyectos con trazabilidad completa',
+          40, 'En Progreso', 70,
+          'Plataforma desplegada en Netlify y RDS. Restan ajustes de UX solicitados por gerencia.'
+        ],
+        [
+          [userIdMap['gabrielt@donyeyo.com.ar'], userIdMap['lucia.fernandez@donyeyo.com.ar']],
+          inicioMesActual, null,
+          'Modernización infraestructura y etiquetado Planta',
+          'Eliminar paradas de línea por fallas de etiquetadoras y red Wi-Fi',
+          35, 'En Progreso', 45,
+          'Relevamiento en Empaque Línea 2 y medición Wi-Fi en Portón 3 completados.'
+        ],
+        [
+          [userIdMap['gabrielt@donyeyo.com.ar']],
+          inicioMesActual, null,
+          'Integración automática de conciliación Finnegans',
+          'Automatizar reportes semanales de tesorería y facturación',
+          25, 'Pendiente', 15,
+          'Pendiente de aprobación del requerimiento DY-0006 por Administración.'
+        ],
+        [
+          [userIdMap['martin.gomez@donyeyo.com.ar'], userIdMap['gabrielt@donyeyo.com.ar']],
+          inicioMesPrev, null,
+          'Módulo API e integraciones SharePoint / Teams',
+          'Consolidar conectores Power Automate sin storage local',
+          50, 'En Pruebas', 85,
+          'Flows de subida y descarga probados con éxito.'
+        ],
+        [
+          [userIdMap['lucia.fernandez@donyeyo.com.ar']],
+          inicioMesActual, null,
+          'Cumplimiento SLA > 95% en Mesa de Ayuda & Hardware',
+          'Reducir tiempo de primera respuesta a menos de 2 horas',
+          50, 'En Progreso', 80,
+          'Promedio de primera respuesta en 1h 20m durante las últimas 2 semanas.'
+        ]
       ];
       const objIds = [];
-      for (const [uid, anio, mes, tit, desc, peso, est, prog] of objetivos) {
+      for (const [owners, fInicio, fFin, tit, desc, peso, est, prog, novInicial] of objetivos) {
+        const dt = new Date(`${fInicio}T00:00:00`);
         const [res] = await conn.query(
-          `INSERT INTO ${tbl('objetivos')} (usuario_id, anio, mes, titulo, descripcion, peso_porcentaje, estado, progreso_porcentaje, creado_por_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [uid, anio, mes, tit, desc, peso, est, prog, userIdMap['gabrielt@donyeyo.com.ar']]
+          `INSERT INTO ${tbl('objetivos')} (usuario_id, anio, mes, fecha_inicio, fecha_fin, titulo, descripcion, peso_porcentaje, estado, progreso_porcentaje, creado_por_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [owners[0], dt.getFullYear(), dt.getMonth() + 1, fInicio, fFin, tit, desc, peso, est, prog, userIdMap['gabrielt@donyeyo.com.ar']]
         );
-        objIds.push(res.insertId);
+        const objId = res.insertId;
+        objIds.push(objId);
+        for (const uid of owners) {
+          await conn.query(`INSERT IGNORE INTO ${tbl('objetivo_propietarios')} (objetivo_id, usuario_id) VALUES (?, ?)`, [objId, uid]);
+        }
+        if (novInicial) {
+          await conn.query(
+            `INSERT INTO ${tbl('objetivo_novedades')} (objetivo_id, autor_id, contenido, progreso_porcentaje, estado_objetivo) VALUES (?, ?, ?, ?, ?)`,
+            [objId, owners[0], novInicial, prog, est]
+          );
+        }
       }
 
       // Solicitudes, Épicas, Tareas y Subtareas realistas

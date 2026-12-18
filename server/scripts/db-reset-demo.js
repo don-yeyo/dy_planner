@@ -27,6 +27,8 @@ async function resetDemo() {
       'solicitud_seguidores',
       'solicitud_relaciones',
       'objetivo_solicitudes',
+      'objetivo_novedades',
+      'objetivo_propietarios',
       'solicitudes',
       'objetivos',
       'sprints',

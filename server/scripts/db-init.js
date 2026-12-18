@@ -175,23 +175,48 @@ function buildCreateTablesDdl(p) {
 
     `CREATE TABLE IF NOT EXISTS \`${p}objetivos\` (
       \`id\` INT NOT NULL AUTO_INCREMENT,
-      \`usuario_id\` INT NOT NULL,
-      \`anio\` SMALLINT NOT NULL,
-      \`mes\` TINYINT NOT NULL,
+      \`usuario_id\` INT DEFAULT NULL,
+      \`anio\` SMALLINT DEFAULT NULL,
+      \`mes\` TINYINT DEFAULT NULL,
+      \`fecha_inicio\` DATE NOT NULL,
+      \`fecha_fin\` DATE DEFAULT NULL,
       \`titulo\` VARCHAR(180) NOT NULL,
       \`descripcion\` TEXT DEFAULT NULL,
       \`peso_porcentaje\` TINYINT UNSIGNED NOT NULL DEFAULT 25,
-      \`estado\` ENUM('pendiente','en_progreso','cumplido','cancelado') NOT NULL DEFAULT 'en_progreso',
+      \`estado\` VARCHAR(60) NOT NULL DEFAULT 'Pendiente',
       \`progreso_porcentaje\` TINYINT UNSIGNED NOT NULL DEFAULT 0,
       \`creado_por_id\` INT DEFAULT NULL,
       \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       \`actualizado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (\`id\`),
       KEY \`idx_${p}obj_usuario_periodo\` (\`usuario_id\`, \`anio\`, \`mes\`),
-      CONSTRAINT \`chk_${p}obj_mes\` CHECK (\`mes\` BETWEEN 1 AND 12),
+      KEY \`idx_${p}obj_fechas\` (\`fecha_inicio\`, \`fecha_fin\`),
       CONSTRAINT \`chk_${p}obj_progreso\` CHECK (\`progreso_porcentaje\` BETWEEN 0 AND 100),
-      CONSTRAINT \`fk_${p}obj_usuario\` FOREIGN KEY (\`usuario_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}obj_usuario\` FOREIGN KEY (\`usuario_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE,
       CONSTRAINT \`fk_${p}obj_creador\` FOREIGN KEY (\`creado_por_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}objetivo_propietarios\` (
+      \`objetivo_id\` INT NOT NULL,
+      \`usuario_id\` INT NOT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`objetivo_id\`, \`usuario_id\`),
+      CONSTRAINT \`fk_${p}op_objetivo\` FOREIGN KEY (\`objetivo_id\`) REFERENCES \`${p}objetivos\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}op_usuario\` FOREIGN KEY (\`usuario_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}objetivo_novedades\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`objetivo_id\` INT NOT NULL,
+      \`autor_id\` INT NOT NULL,
+      \`contenido\` MEDIUMTEXT NOT NULL,
+      \`progreso_porcentaje\` TINYINT UNSIGNED DEFAULT NULL,
+      \`estado_objetivo\` VARCHAR(60) DEFAULT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_${p}objnov_obj_fecha\` (\`objetivo_id\`, \`creado_en\`),
+      CONSTRAINT \`fk_${p}objnov_objetivo\` FOREIGN KEY (\`objetivo_id\`) REFERENCES \`${p}objetivos\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}objnov_autor\` FOREIGN KEY (\`autor_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE RESTRICT ON UPDATE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
     `CREATE TABLE IF NOT EXISTS \`${p}solicitudes\` (
@@ -419,7 +444,7 @@ function buildTriggers(p) {
       create: `CREATE TRIGGER \`trg_${p}objetivos_after_insert\` AFTER INSERT ON \`${p}objetivos\` FOR EACH ROW BEGIN
         INSERT INTO \`${p}auditoria\` (tabla_nombre, registro_id, operacion, usuario_actor, datos_nuevos_json)
         VALUES ('${p}objetivos', CAST(NEW.id AS CHAR), 'INSERT', COALESCE(@app_current_user, CURRENT_USER()),
-          JSON_OBJECT('usuario_id', NEW.usuario_id, 'anio', NEW.anio, 'mes', NEW.mes, 'titulo', NEW.titulo));
+          JSON_OBJECT('usuario_id', NEW.usuario_id, 'fecha_inicio', NEW.fecha_inicio, 'fecha_fin', NEW.fecha_fin, 'estado', NEW.estado, 'titulo', NEW.titulo));
       END`
     },
     {
@@ -597,6 +622,58 @@ async function seedMasters(conn) {
   }
 }
 
+async function migrateObjetivosSchema(conn, p) {
+  const tableName = `${p}objetivos`;
+  const [cols] = await conn.query(
+    `SELECT COLUMN_NAME, DATA_TYPE
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`,
+    [tableName]
+  );
+  const colMap = new Map(cols.map((c) => [c.COLUMN_NAME, c]));
+
+  if (!colMap.has('fecha_inicio')) {
+    await conn.query(`ALTER TABLE \`${tableName}\` ADD COLUMN \`fecha_inicio\` DATE NULL AFTER \`mes\``);
+    await conn.query(
+      `UPDATE \`${tableName}\`
+       SET \`fecha_inicio\` = STR_TO_DATE(CONCAT(COALESCE(\`anio\`, YEAR(CURDATE())), '-', LPAD(COALESCE(\`mes\`, MONTH(CURDATE())), 2, '0'), '-01'), '%Y-%m-%d')
+       WHERE \`fecha_inicio\` IS NULL`
+    );
+    await conn.query(`ALTER TABLE \`${tableName}\` MODIFY COLUMN \`fecha_inicio\` DATE NOT NULL`);
+  }
+
+  if (!colMap.has('fecha_fin')) {
+    await conn.query(`ALTER TABLE \`${tableName}\` ADD COLUMN \`fecha_fin\` DATE DEFAULT NULL AFTER \`fecha_inicio\``);
+  }
+
+  await conn.query(`ALTER TABLE \`${tableName}\` MODIFY COLUMN \`usuario_id\` INT DEFAULT NULL`);
+  await conn.query(`ALTER TABLE \`${tableName}\` MODIFY COLUMN \`anio\` SMALLINT DEFAULT NULL`);
+  await conn.query(`ALTER TABLE \`${tableName}\` MODIFY COLUMN \`mes\` TINYINT DEFAULT NULL`);
+
+  const estadoCol = colMap.get('estado');
+  if (!estadoCol || estadoCol.DATA_TYPE !== 'varchar') {
+    await conn.query(`ALTER TABLE \`${tableName}\` MODIFY COLUMN \`estado\` VARCHAR(60) NOT NULL DEFAULT 'Pendiente'`);
+  }
+
+  await conn.query(`UPDATE \`${tableName}\` SET \`estado\` = 'Pendiente' WHERE LOWER(\`estado\`) = 'pendiente'`);
+  await conn.query(`UPDATE \`${tableName}\` SET \`estado\` = 'En Progreso' WHERE LOWER(\`estado\`) IN ('en_progreso', 'en progreso')`);
+  await conn.query(`UPDATE \`${tableName}\` SET \`estado\` = 'Completado' WHERE LOWER(\`estado\`) IN ('cumplido', 'completado')`);
+  await conn.query(`UPDATE \`${tableName}\` SET \`estado\` = 'Descartado' WHERE LOWER(\`estado\`) IN ('cancelado', 'descartado')`);
+
+  const [idxRows] = await conn.query(
+    `SELECT 1 FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1`,
+    [tableName, `idx_${p}obj_fechas`]
+  );
+  if (idxRows.length === 0) {
+    await conn.query(`ALTER TABLE \`${tableName}\` ADD KEY \`idx_${p}obj_fechas\` (\`fecha_inicio\`, \`fecha_fin\`)`);
+  }
+
+  await conn.query(
+    `INSERT IGNORE INTO \`${p}objetivo_propietarios\` (objetivo_id, usuario_id)
+     SELECT id, usuario_id FROM \`${tableName}\` WHERE usuario_id IS NOT NULL`
+  );
+}
+
 async function runInit() {
   const prefix = getTablePrefix();
   const pool = getPool();
@@ -608,6 +685,7 @@ async function runInit() {
     for (const ddl of buildCreateTablesDdl(prefix)) {
       await conn.query(ddl);
     }
+    await migrateObjetivosSchema(conn, prefix);
     await conn.query('SET FOREIGN_KEY_CHECKS = 1');
 
     for (const trg of buildTriggers(prefix)) {
@@ -616,7 +694,7 @@ async function runInit() {
     }
 
     await seedMasters(conn);
-    console.log(`[db:init] OK — 23 tablas "${prefix}*", triggers y maestros listos.`);
+    console.log(`[db:init] OK — 25 tablas "${prefix}*", migración de objetivos, triggers y maestros listos.`);
   } finally {
     conn.release();
     await pool.end();

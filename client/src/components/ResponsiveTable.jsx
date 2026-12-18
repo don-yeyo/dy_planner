@@ -1,8 +1,8 @@
-import { useState, useMemo } from 'react';
-import { ArrowUpDown } from 'lucide-react';
+import { Fragment, useState, useMemo } from 'react';
+import { ArrowUpDown, ChevronRight, ChevronDown } from 'lucide-react';
 
 /**
- * Grilla responsiva con filtros configurables, ordenamiento y
+ * Grilla responsiva con filtros configurables, ordenamiento, acordeón opcional y
  * conversión automática a tarjetas apilables (label + valor) en mobile <= 768px.
  */
 export function ResponsiveTable({
@@ -11,7 +11,11 @@ export function ResponsiveTable({
   filters = null,
   onRowClick = null,
   emptyMessage = 'No hay registros para mostrar.',
-  keyField = 'id'
+  keyField = 'id',
+  expandable = false,
+  expandedIds = null,
+  onToggleExpand = null,
+  renderExpandedRow = null
 }) {
   const [sortConfig, setSortConfig] = useState({ key: null, dir: 'asc' });
 
@@ -39,6 +43,16 @@ export function ResponsiveTable({
     );
   };
 
+  const handleRowInteraction = (row) => {
+    if (expandable && onToggleExpand) {
+      onToggleExpand(row);
+    } else if (onRowClick) {
+      onRowClick(row);
+    }
+  };
+
+  const isClickable = Boolean((expandable && onToggleExpand) || onRowClick);
+
   return (
     <div>
       {filters && <div className="filter-bar">{filters}</div>}
@@ -53,6 +67,7 @@ export function ResponsiveTable({
             <table className="data-table">
               <thead>
                 <tr>
+                  {expandable && <th style={{ width: 34 }} aria-label="Expandir" />}
                   {columns.map((col) => (
                     <th key={col.key} className={col.hideMobile ? 'hide-mobile' : ''}>
                       {col.sortable ? (
@@ -83,41 +98,95 @@ export function ResponsiveTable({
                 </tr>
               </thead>
               <tbody>
-                {sortedData.map((row) => (
-                  <tr
-                    key={row[keyField]}
-                    onClick={onRowClick ? () => onRowClick(row) : undefined}
-                    style={onRowClick ? { cursor: 'pointer' } : undefined}
-                  >
-                    {columns.map((col) => (
-                      <td key={col.key} className={col.hideMobile ? 'hide-mobile' : ''}>
-                        {col.render ? col.render(row) : row[col.key]}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+                {sortedData.map((row) => {
+                  const rowKey = row[keyField];
+                  const isExpanded = Boolean(expandable && expandedIds?.has?.(rowKey));
+                  return (
+                    <Fragment key={rowKey}>
+                      <tr
+                        onClick={isClickable ? () => handleRowInteraction(row) : undefined}
+                        style={isClickable ? { cursor: 'pointer' } : undefined}
+                        className={isExpanded ? 'accordion-row-open' : undefined}
+                      >
+                        {expandable && (
+                          <td style={{ width: 34, paddingRight: 4 }}>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ width: 26, height: 26, borderRadius: 8 }}
+                              aria-label={isExpanded ? 'Contraer novedades' : 'Expandir novedades'}
+                              aria-expanded={isExpanded}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleExpand?.(row);
+                              }}
+                            >
+                              {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                            </button>
+                          </td>
+                        )}
+                        {columns.map((col) => (
+                          <td key={col.key} className={col.hideMobile ? 'hide-mobile' : ''}>
+                            {col.render ? col.render(row) : row[col.key]}
+                          </td>
+                        ))}
+                      </tr>
+                      {isExpanded && renderExpandedRow && (
+                        <tr className="accordion-detail-row" data-testid={`accordion-detail-${rowKey}`}>
+                          <td colSpan={columns.length + 1}>
+                            {renderExpandedRow(row)}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
           <div className="mobile-cards-list" data-testid="responsive-mobile-cards">
-            {sortedData.map((row) => (
-              <div
-                key={row[keyField]}
-                className="mobile-data-card"
-                onClick={onRowClick ? () => onRowClick(row) : undefined}
-                style={onRowClick ? { cursor: 'pointer' } : undefined}
-              >
-                {columns.map((col) => (
-                  <div key={col.key} className="mobile-card-row">
-                    <span className="mobile-card-label">{col.label}</span>
-                    <div className="mobile-card-value">
-                      {col.render ? col.render(row) : (row[col.key] ?? '-')}
+            {sortedData.map((row) => {
+              const rowKey = row[keyField];
+              const isExpanded = Boolean(expandable && expandedIds?.has?.(rowKey));
+              return (
+                <div
+                  key={rowKey}
+                  className="mobile-data-card"
+                  onClick={isClickable ? () => handleRowInteraction(row) : undefined}
+                  style={isClickable ? { cursor: 'pointer' } : undefined}
+                >
+                  {columns.map((col) => (
+                    <div key={col.key} className="mobile-card-row">
+                      <span className="mobile-card-label">{col.label}</span>
+                      <div className="mobile-card-value">
+                        {col.render ? col.render(row) : (row[col.key] ?? '-')}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            ))}
+                  ))}
+                  {expandable && (
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 4 }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleExpand?.(row);
+                        }}
+                      >
+                        {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        {isExpanded ? 'Ocultar novedades' : 'Ver novedades'}
+                      </button>
+                    </div>
+                  )}
+                  {isExpanded && renderExpandedRow && (
+                    <div className="mobile-accordion-content" onClick={(e) => e.stopPropagation()}>
+                      {renderExpandedRow(row)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </>
       )}

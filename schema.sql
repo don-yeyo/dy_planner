@@ -206,23 +206,48 @@ CREATE TABLE `pl_sprints` (
 
 CREATE TABLE `pl_objetivos` (
   `id` INT NOT NULL AUTO_INCREMENT,
-  `usuario_id` INT NOT NULL,
-  `anio` SMALLINT NOT NULL,
-  `mes` TINYINT NOT NULL,
+  `usuario_id` INT DEFAULT NULL,
+  `anio` SMALLINT DEFAULT NULL,
+  `mes` TINYINT DEFAULT NULL,
+  `fecha_inicio` DATE NOT NULL,
+  `fecha_fin` DATE DEFAULT NULL,
   `titulo` VARCHAR(180) NOT NULL,
   `descripcion` TEXT DEFAULT NULL,
   `peso_porcentaje` TINYINT UNSIGNED NOT NULL DEFAULT 25,
-  `estado` ENUM('pendiente','en_progreso','cumplido','cancelado') NOT NULL DEFAULT 'en_progreso',
+  `estado` VARCHAR(60) NOT NULL DEFAULT 'Pendiente',
   `progreso_porcentaje` TINYINT UNSIGNED NOT NULL DEFAULT 0,
   `creado_por_id` INT DEFAULT NULL,
   `creado_en` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `actualizado_en` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_pl_obj_usuario_periodo` (`usuario_id`, `anio`, `mes`),
-  CONSTRAINT `chk_pl_obj_mes` CHECK (`mes` BETWEEN 1 AND 12),
+  KEY `idx_pl_obj_fechas` (`fecha_inicio`, `fecha_fin`),
   CONSTRAINT `chk_pl_obj_progreso` CHECK (`progreso_porcentaje` BETWEEN 0 AND 100),
-  CONSTRAINT `fk_pl_obj_usuario` FOREIGN KEY (`usuario_id`) REFERENCES `pl_usuarios` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_pl_obj_usuario` FOREIGN KEY (`usuario_id`) REFERENCES `pl_usuarios` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
   CONSTRAINT `fk_pl_obj_creador` FOREIGN KEY (`creado_por_id`) REFERENCES `pl_usuarios` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `pl_objetivo_propietarios` (
+  `objetivo_id` INT NOT NULL,
+  `usuario_id` INT NOT NULL,
+  `creado_en` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`objetivo_id`, `usuario_id`),
+  CONSTRAINT `fk_pl_op_objetivo` FOREIGN KEY (`objetivo_id`) REFERENCES `pl_objetivos` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_pl_op_usuario` FOREIGN KEY (`usuario_id`) REFERENCES `pl_usuarios` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `pl_objetivo_novedades` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `objetivo_id` INT NOT NULL,
+  `autor_id` INT NOT NULL,
+  `contenido` MEDIUMTEXT NOT NULL,
+  `progreso_porcentaje` TINYINT UNSIGNED DEFAULT NULL,
+  `estado_objetivo` VARCHAR(60) DEFAULT NULL,
+  `creado_en` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_pl_objnov_obj_fecha` (`objetivo_id`, `creado_en`),
+  CONSTRAINT `fk_pl_objnov_objetivo` FOREIGN KEY (`objetivo_id`) REFERENCES `pl_objetivos` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_pl_objnov_autor` FOREIGN KEY (`autor_id`) REFERENCES `pl_usuarios` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `pl_solicitudes` (
@@ -476,7 +501,7 @@ AFTER INSERT ON `pl_objetivos`
 FOR EACH ROW
 BEGIN
   INSERT INTO `pl_auditoria` (`tabla_nombre`, `registro_id`, `operacion`, `usuario_actor`, `datos_nuevos_json`)
-  VALUES ('pl_objetivos', CAST(NEW.id AS CHAR), 'INSERT', COALESCE(@app_current_user, CURRENT_USER()), JSON_OBJECT('usuario_id', NEW.usuario_id, 'anio', NEW.anio, 'mes', NEW.mes, 'titulo', NEW.titulo));
+  VALUES ('pl_objetivos', CAST(NEW.id AS CHAR), 'INSERT', COALESCE(@app_current_user, CURRENT_USER()), JSON_OBJECT('usuario_id', NEW.usuario_id, 'fecha_inicio', NEW.fecha_inicio, 'fecha_fin', NEW.fecha_fin, 'estado', NEW.estado, 'titulo', NEW.titulo));
 END$$
 
 DROP TRIGGER IF EXISTS `trg_pl_objetivos_after_update`$$

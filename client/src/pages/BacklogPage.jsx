@@ -6,15 +6,21 @@ import { useDialog } from '../config/DialogContext';
 import { ResponsiveTable } from '../components/ResponsiveTable';
 import { EstadoBadge, PriorityBadge, NivelBadge } from '../components/Badges';
 import { Modal } from '../components/Modal';
+import { UserAvatar } from '../components/UserAvatar';
 
 export function BacklogPage() {
   const navigate = useNavigate();
   const { showAlert } = useDialog();
   const [sprints, setSprints] = useState([]);
   const [items, setItems] = useState([]);
+  const [tareasAccesibles, setTareasAccesibles] = useState([]);
   const [catalogos, setCatalogos] = useState(null);
   const [filtroNivel, setFiltroNivel] = useState('');
   const [filtroSprint, setFiltroSprint] = useState('');
+  const [filtroAsignado, setFiltroAsignado] = useState('');
+
+  // Edición inline en tabla: { id, field: 'estado' | 'prioridad' | 'asignado' }
+  const [editingCell, setEditingCell] = useState(null);
 
   const [sprintModal, setSprintModal] = useState(false);
   const [spNombre, setSpNombre] = useState('');
@@ -27,24 +33,32 @@ export function BacklogPage() {
   const [newTitulo, setNewTitulo] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newEpicaId, setNewEpicaId] = useState('');
+  const [newPadreId, setNewPadreId] = useState('');
   const [newSprintId, setNewSprintId] = useState('');
 
   const loadData = useCallback(async () => {
-    const [spList, solList, cats] = await Promise.all([
+    const [spList, solList, tareaList, cats] = await Promise.all([
       plannerApi.listSprints(),
-      plannerApi.listSolicitudes({ nivel_jerarquia: filtroNivel, sprint_id: filtroSprint }),
+      plannerApi.listSolicitudes({
+        nivel_jerarquia: filtroNivel,
+        sprint_id: filtroSprint,
+        asignado_a_id: filtroAsignado
+      }),
+      plannerApi.listSolicitudes({ nivel_jerarquia: 'tarea' }),
       catalogos ? Promise.resolve(catalogos) : plannerApi.getCatalogos()
     ]);
     setSprints(spList);
     setItems(solList);
+    setTareasAccesibles(tareaList || []);
     if (!catalogos) setCatalogos(cats);
-  }, [filtroNivel, filtroSprint, catalogos]);
+  }, [filtroNivel, filtroSprint, filtroAsignado, catalogos]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   const epicas = items.filter((i) => i.nivel_jerarquia === 'epica');
+  const assignees = catalogos?.tecnicos || catalogos?.usuarios_basicos || [];
 
   const handleCreateSprint = async (e) => {
     e.preventDefault();
@@ -66,6 +80,14 @@ export function BacklogPage() {
 
   const handleCreateItem = async (e) => {
     e.preventDefault();
+    if (newNivel === 'subtarea' && !newPadreId) {
+      await showAlert({
+        title: 'Tarea padre requerida',
+        message: 'Debés asociar la subtarea a una tarea existente.',
+        variant: 'warning'
+      });
+      return;
+    }
     try {
       const tipoCode = newNivel === 'epica' ? 'EPICA' : newNivel === 'subtarea' ? 'SUBTAREA' : 'TAREA';
       const tipoObj = catalogos.tipos_solicitud.find((t) => t.codigo === tipoCode) || catalogos.tipos_solicitud[0];
@@ -74,22 +96,32 @@ export function BacklogPage() {
         descripcion: newDesc,
         nivel_jerarquia: newNivel,
         tipo_solicitud_id: tipoObj.id,
+        padre_id: newNivel === 'subtarea' && newPadreId ? Number(newPadreId) : null,
         epica_id: newEpicaId ? Number(newEpicaId) : null,
         sprint_id: newSprintId ? Number(newSprintId) : null
       });
       setItemModal(false);
       setNewTitulo('');
       setNewDesc('');
+      setNewPadreId('');
       await loadData();
     } catch (err) {
       await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
     }
   };
 
-  const handleAssignSprint = async (e, row, sprintVal) => {
-    e.stopPropagation();
-    await plannerApi.updateSolicitud(row.id, { sprint_id: sprintVal ? Number(sprintVal) : null });
-    await loadData();
+  const handleInlinePatch = async (rowId, patch) => {
+    setEditingCell(null);
+    try {
+      await plannerApi.updateSolicitud(rowId, patch);
+      await loadData();
+    } catch (err) {
+      await showAlert({
+        title: 'No se pudo actualizar',
+        message: err?.response?.data?.error || err.message,
+        variant: 'warning'
+      });
+    }
   };
 
   const columns = [
@@ -102,12 +134,127 @@ export function BacklogPage() {
         <div>
           <div style={{ fontWeight: 600 }}>{r.titulo}</div>
           {r.epica_codigo && <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Épica: {r.epica_codigo}</div>}
+          {r.padre_codigo && r.nivel_jerarquia === 'subtarea' && (
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Tarea padre: {r.padre_codigo}</div>
+          )}
         </div>
       )
     },
     { key: 'nivel_jerarquia', label: 'Nivel', render: (r) => <NivelBadge nivel={r.nivel_jerarquia} /> },
-    { key: 'estado_nombre', label: 'Estado', render: (r) => <EstadoBadge nombre={r.estado_nombre} color={r.estado_color} /> },
-    { key: 'prioridad', label: 'Prioridad IT', render: (r) => <PriorityBadge value={r.prioridad_sistemas || r.prioridad_usuario} /> },
+    {
+      key: 'estado_nombre',
+      label: 'Estado',
+      render: (r) => {
+        const isEditing = editingCell?.id === r.id && editingCell?.field === 'estado';
+        if (isEditing) {
+          return (
+            <select
+              className="form-control"
+              style={{ minHeight: 30, padding: '2px 8px', fontSize: '0.8rem', minWidth: 140 }}
+              value={r.estado_id}
+              autoFocus
+              onClick={(e) => e.stopPropagation()}
+              onBlur={() => setEditingCell(null)}
+              onChange={(e) => handleInlinePatch(r.id, { estado_id: Number(e.target.value) })}
+            >
+              {(catalogos?.workflow_estados || []).map((est) => (
+                <option key={est.id} value={est.id}>{est.nombre}</option>
+              ))}
+            </select>
+          );
+        }
+        return (
+          <button
+            type="button"
+            className="inline-editable-trigger"
+            title="Clic para cambiar estado"
+            onClick={(e) => {
+              e.stopPropagation();
+              setEditingCell({ id: r.id, field: 'estado' });
+            }}
+          >
+            <EstadoBadge nombre={r.estado_nombre} color={r.estado_color} />
+          </button>
+        );
+      }
+    },
+    {
+      key: 'prioridad',
+      label: 'Prioridad',
+      render: (r) => {
+        const isEditing = editingCell?.id === r.id && editingCell?.field === 'prioridad';
+        if (isEditing) {
+          return (
+            <select
+              className="form-control"
+              style={{ minHeight: 30, padding: '2px 8px', fontSize: '0.8rem', minWidth: 115 }}
+              value={r.prioridad_sistemas || r.prioridad_usuario || ''}
+              autoFocus
+              onClick={(e) => e.stopPropagation()}
+              onBlur={() => setEditingCell(null)}
+              onChange={(e) => handleInlinePatch(r.id, { prioridad_sistemas: e.target.value || null })}
+            >
+              <option value="baja">Baja</option>
+              <option value="media">Media</option>
+              <option value="alta">Alta</option>
+              <option value="critica">Crítica</option>
+            </select>
+          );
+        }
+        return (
+          <button
+            type="button"
+            className="inline-editable-trigger"
+            title="Clic para cambiar prioridad"
+            onClick={(e) => {
+              e.stopPropagation();
+              setEditingCell({ id: r.id, field: 'prioridad' });
+            }}
+          >
+            <PriorityBadge value={r.prioridad_sistemas || r.prioridad_usuario} />
+          </button>
+        );
+      }
+    },
+    {
+      key: 'asignado_nombre',
+      label: 'Asignado',
+      sortable: true,
+      render: (r) => {
+        const isEditing = editingCell?.id === r.id && editingCell?.field === 'asignado';
+        if (isEditing) {
+          return (
+            <select
+              className="form-control"
+              style={{ minHeight: 30, padding: '2px 8px', fontSize: '0.8rem', minWidth: 150 }}
+              value={r.asignado_a_id || ''}
+              autoFocus
+              onClick={(e) => e.stopPropagation()}
+              onBlur={() => setEditingCell(null)}
+              onChange={(e) => handleInlinePatch(r.id, { asignado_a_id: e.target.value ? Number(e.target.value) : null })}
+            >
+              <option value="">Sin asignar</option>
+              {assignees.map((t) => (
+                <option key={t.id} value={t.id}>{t.nombre}</option>
+              ))}
+            </select>
+          );
+        }
+        return (
+          <button
+            type="button"
+            className="inline-editable-trigger"
+            title="Clic para cambiar asignación"
+            onClick={(e) => {
+              e.stopPropagation();
+              setEditingCell({ id: r.id, field: 'asignado' });
+            }}
+          >
+            <UserAvatar name={r.asignado_nombre} size={22} />
+          </button>
+        );
+      }
+    },
     {
       key: 'sprint_id',
       label: 'Sprint asignado',
@@ -117,7 +264,7 @@ export function BacklogPage() {
           style={{ minHeight: 34, padding: '4px 8px', fontSize: '0.82rem' }}
           value={r.sprint_id || ''}
           onClick={(e) => e.stopPropagation()}
-          onChange={(e) => handleAssignSprint(e, r, e.target.value)}
+          onChange={(e) => handleInlinePatch(r.id, { sprint_id: e.target.value ? Number(e.target.value) : null })}
         >
           <option value="">Backlog</option>
           {sprints.map((sp) => (
@@ -193,6 +340,19 @@ export function BacklogPage() {
                   <option key={sp.id} value={sp.id}>{sp.nombre}</option>
                 ))}
               </select>
+              <select
+                className="form-control"
+                style={{ maxWidth: 230 }}
+                value={filtroAsignado}
+                onChange={(e) => setFiltroAsignado(e.target.value)}
+                aria-label="Filtrar por asignado"
+              >
+                <option value="">Todos los asignados</option>
+                <option value="none">Sin asignar</option>
+                {assignees.map((t) => (
+                  <option key={t.id} value={t.id}>{t.nombre}</option>
+                ))}
+              </select>
             </>
           }
         />
@@ -230,10 +390,22 @@ export function BacklogPage() {
           <div className="form-grid" style={{ marginBottom: 10 }}>
             <div className="form-field">
               <label className="form-label">Nivel</label>
-              <select className="form-control" value={newNivel} onChange={(e) => setNewNivel(e.target.value)}>
+              <select
+                className="form-control"
+                value={newNivel}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNewNivel(val);
+                  if (val === 'subtarea' && !newPadreId && tareasAccesibles[0]) {
+                    setNewPadreId(String(tareasAccesibles[0].id));
+                  } else if (val !== 'subtarea') {
+                    setNewPadreId('');
+                  }
+                }}
+              >
                 <option value="epica">Épica</option>
                 <option value="tarea">Tarea</option>
-                <option value="subtarea">Subtarea</option>
+                {tareasAccesibles.length > 0 && <option value="subtarea">Subtarea</option>}
               </select>
             </div>
             <div className="form-field">
@@ -244,6 +416,19 @@ export function BacklogPage() {
               </select>
             </div>
           </div>
+
+          {newNivel === 'subtarea' && tareasAccesibles.length > 0 && (
+            <div className="form-field" style={{ marginBottom: 10 }}>
+              <label className="form-label">Tarea padre asociada *</label>
+              <select className="form-control" value={newPadreId} onChange={(e) => setNewPadreId(e.target.value)} required>
+                <option value="">Seleccionar tarea...</option>
+                {tareasAccesibles.map((tar) => (
+                  <option key={tar.id} value={tar.id}>{tar.codigo} · {tar.titulo}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {newNivel !== 'epica' && (
             <div className="form-field" style={{ marginBottom: 10 }}>
               <label className="form-label">Épica asociada</label>
@@ -253,6 +438,7 @@ export function BacklogPage() {
               </select>
             </div>
           )}
+
           <div className="form-field" style={{ marginBottom: 10 }}>
             <label className="form-label">Título *</label>
             <input type="text" className="form-control" value={newTitulo} onChange={(e) => setNewTitulo(e.target.value)} required />

@@ -1,6 +1,7 @@
 'use strict';
 
 const { z } = require('zod');
+const { getObjetivoEstados, normalizeLegacyEstado } = require('../config/objetivos');
 
 const NIVELES = ['solicitud', 'epica', 'tarea', 'subtarea'];
 const PRIORIDADES = ['baja', 'media', 'alta', 'critica'];
@@ -126,18 +127,58 @@ const moverKanbanSchema = z.object({
   orden_kanban: z.coerce.number().int().min(0).optional().default(0)
 });
 
+const nullableDate = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato de fecha inválido (YYYY-MM-DD)')
+  .nullable()
+  .optional()
+  .or(z.literal('').transform(() => null));
+
 const createObjetivoSchema = z.object({
-  usuario_id: z.coerce.number().int().positive(),
-  anio: z.coerce.number().int().min(2024).max(2035),
-  mes: z.coerce.number().int().min(1).max(12),
-  titulo: z.string().trim().min(3).max(180),
+  usuario_id: optionalNullableInt,
+  propietarios_ids: z.array(z.coerce.number().int().positive()).optional(),
+  anio: z.coerce.number().int().min(2020).max(2040).optional(),
+  mes: z.coerce.number().int().min(1).max(12).optional(),
+  fecha_inicio: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha de inicio inválida (YYYY-MM-DD)').optional(),
+  fecha_fin: nullableDate,
+  titulo: z.string().trim().min(3, 'El título debe tener al menos 3 caracteres.').max(180),
   descripcion: z.string().trim().max(2000).optional().default(''),
   peso_porcentaje: z.coerce.number().int().min(1).max(100).optional().default(25),
-  estado: z.enum(['pendiente', 'en_progreso', 'cumplido', 'cancelado']).optional().default('en_progreso'),
+  estado: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .optional()
+    .refine((val) => {
+      if (val === undefined) return true;
+      const estados = getObjetivoEstados();
+      return Boolean(normalizeLegacyEstado(val, estados));
+    }, 'Estado de objetivo no permitido según OBJETIVOS_ESTADOS.'),
   progreso_porcentaje: z.coerce.number().int().min(0).max(100).optional().default(0)
 });
 
 const updateObjetivoSchema = createObjetivoSchema.partial();
+
+const createObjetivoNovedadSchema = z.object({
+  contenido: z.string().trim().min(1, 'El contenido de la novedad es obligatorio.').max(20000),
+  progreso_porcentaje: z.preprocess(
+    (v) => (v === '' || v === null || v === undefined ? null : Number(v)),
+    z.number().int().min(0).max(100).nullable().optional()
+  ),
+  estado_objetivo: z
+    .string()
+    .trim()
+    .max(60)
+    .nullable()
+    .optional()
+    .refine((val) => {
+      if (!val) return true;
+      const estados = getObjetivoEstados();
+      return Boolean(normalizeLegacyEstado(val, estados));
+    }, 'Estado de objetivo no permitido según OBJETIVOS_ESTADOS.')
+});
 
 const vincularObjetivoSchema = z.object({
   solicitud_id: z.coerce.number().int().positive()
@@ -197,6 +238,7 @@ module.exports = {
   moverKanbanSchema,
   createObjetivoSchema,
   updateObjetivoSchema,
+  createObjetivoNovedadSchema,
   vincularObjetivoSchema,
   updateUserAdminSchema,
   notificadorSchema,

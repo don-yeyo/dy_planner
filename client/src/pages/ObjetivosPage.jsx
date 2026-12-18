@@ -1,37 +1,85 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Link } from 'react-router-dom';
-import { Plus, Link2, Trash2 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  Plus,
+  Link2,
+  Trash2,
+  Pencil,
+  CheckCircle2,
+  RotateCcw,
+  MessageSquarePlus,
+  PlusCircle,
+  Calendar
+} from 'lucide-react';
 import { plannerApi } from '../services/api';
+import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { Modal } from '../components/Modal';
+import { EstadoBadge } from '../components/Badges';
+import { UserAvatar } from '../components/UserAvatar';
 
 const MESES = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
   'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
 ];
 
+const ANIOS = ['2025', '2026', '2027', '2028', '2029', '2030'];
+
+function todayIsoDate() {
+  return new Date().toISOString().slice(0, 10);
+}
+
 export function ObjetivosPage() {
+  const { user } = useAuth();
   const { showAlert, showConfirm } = useDialog();
+  const navigate = useNavigate();
+
+  const now = new Date();
   const [objetivos, setObjetivos] = useState([]);
   const [catalogos, setCatalogos] = useState(null);
   const [solicitudes, setSolicitudes] = useState([]);
 
-  const [anio, setAnio] = useState('2027');
-  const [mes, setMes] = useState('1');
-  const [usuarioId, setUsuarioId] = useState('');
+  // Filtros: por defecto objetivos no finalizados al mes y año actuales
+  const [anio, setAnio] = useState(String(now.getFullYear()));
+  const [mes, setMes] = useState(String(now.getMonth() + 1));
+  const [estadoCierre, setEstadoCierre] = useState('no_finalizados');
+  const [estadoFilter, setEstadoFilter] = useState('');
+  const [propietarioId, setPropietarioId] = useState('');
+  const [q, setQ] = useState('');
 
-  const [modalOpen, setModalOpen] = useState(false);
+  // Modal Crear / Editar Objetivo
+  const [formModalOpen, setFormModalOpen] = useState(false);
+  const [editingObj, setEditingObj] = useState(null);
   const [formTitulo, setFormTitulo] = useState('');
   const [formDesc, setFormDesc] = useState('');
-  const [formUsuarioId, setFormUsuarioId] = useState('');
+  const [formFechaInicio, setFormFechaInicio] = useState(todayIsoDate());
   const [formPeso, setFormPeso] = useState('25');
+  const [formEstado, setFormEstado] = useState('');
+  const [formOwnersIds, setFormOwnersIds] = useState([]);
 
+  // Modal Finalizar Objetivo
+  const [finishModalObj, setFinishModalObj] = useState(null);
+  const [finishDate, setFinishDate] = useState(todayIsoDate());
+  const [finishEstado, setFinishEstado] = useState('Completado');
+
+  // Modal Asociar Épica/Tarea existente
   const [linkModalObj, setLinkModalObj] = useState(null);
   const [linkSolId, setLinkSolId] = useState('');
 
+  // Log de novedades por objetivo
+  const [openLogs, setOpenLogs] = useState(() => new Set());
+  const [novDrafts, setNovDrafts] = useState({});
+
   const loadData = useCallback(async () => {
     const [objs, cats, sols] = await Promise.all([
-      plannerApi.listObjetivos({ anio, mes, usuario_id: usuarioId }),
+      plannerApi.listObjetivos({
+        anio,
+        mes,
+        estado_cierre: estadoCierre,
+        estado: estadoFilter,
+        propietario_id: propietarioId,
+        q
+      }),
       catalogos ? Promise.resolve(catalogos) : plannerApi.getCatalogos(),
       plannerApi.listSolicitudes({})
     ]);
@@ -39,28 +87,76 @@ export function ObjetivosPage() {
     setSolicitudes(sols);
     if (!catalogos) {
       setCatalogos(cats);
-      if (cats.tecnicos?.[0]) setFormUsuarioId(String(cats.tecnicos[0].id));
     }
-  }, [anio, mes, usuarioId, catalogos]);
+  }, [anio, mes, estadoCierre, estadoFilter, propietarioId, q, catalogos]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
-  const handleCreate = async (e) => {
+  const objetivoEstados = catalogos?.objetivo_estados || [
+    'Pendiente', 'En Progreso', 'Standby', 'Bloqueado', 'En Pruebas', 'Completado', 'Descartado'
+  ];
+  const tecnicos = catalogos?.tecnicos || [];
+
+  const openCreateModal = () => {
+    setEditingObj(null);
+    setFormTitulo('');
+    setFormDesc('');
+    setFormFechaInicio(todayIsoDate());
+    setFormPeso('25');
+    setFormEstado(objetivoEstados[0] || 'Pendiente');
+    const defaultOwner = user?.id || tecnicos[0]?.id;
+    setFormOwnersIds(defaultOwner ? [Number(defaultOwner)] : []);
+    setFormModalOpen(true);
+  };
+
+  const openEditModal = (obj) => {
+    setEditingObj(obj);
+    setFormTitulo(obj.titulo || '');
+    setFormDesc(obj.descripcion || '');
+    setFormFechaInicio(obj.fecha_inicio || todayIsoDate());
+    setFormPeso(String(obj.peso_porcentaje || 25));
+    setFormEstado(obj.estado || objetivoEstados[0] || 'Pendiente');
+    const owners = (obj.propietarios || []).map((p) => Number(p.id));
+    setFormOwnersIds(owners.length > 0 ? owners : (obj.usuario_id ? [Number(obj.usuario_id)] : []));
+    setFormModalOpen(true);
+  };
+
+  const toggleOwnerSelection = (uid) => {
+    const idNum = Number(uid);
+    setFormOwnersIds((prev) =>
+      prev.includes(idNum) ? prev.filter((id) => id !== idNum) : [...prev, idNum]
+    );
+  };
+
+  const handleSaveObjetivo = async (e) => {
     e.preventDefault();
-    try {
-      await plannerApi.createObjetivo({
-        usuario_id: Number(formUsuarioId),
-        anio: Number(anio),
-        mes: Number(mes),
-        titulo: formTitulo,
-        descripcion: formDesc,
-        peso_porcentaje: Number(formPeso)
+    if (formOwnersIds.length === 0) {
+      await showAlert({
+        title: 'Propietario requerido',
+        message: 'Seleccioná al menos un propietario responsable para el objetivo.',
+        variant: 'warning'
       });
-      setModalOpen(false);
-      setFormTitulo('');
-      setFormDesc('');
+      return;
+    }
+
+    const payload = {
+      titulo: formTitulo.trim(),
+      descripcion: formDesc,
+      fecha_inicio: formFechaInicio,
+      peso_porcentaje: Number(formPeso || 25),
+      estado: formEstado || objetivoEstados[0],
+      propietarios_ids: formOwnersIds
+    };
+
+    try {
+      if (editingObj) {
+        await plannerApi.updateObjetivo(editingObj.id, payload);
+      } else {
+        await plannerApi.createObjetivo(payload);
+      }
+      setFormModalOpen(false);
       await loadData();
     } catch (err) {
       await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
@@ -68,11 +164,58 @@ export function ObjetivosPage() {
   };
 
   const handleProgressChange = async (obj, progreso) => {
-    await plannerApi.updateObjetivo(obj.id, {
-      progreso_porcentaje: Number(progreso),
-      estado: Number(progreso) >= 100 ? 'cumplido' : 'en_progreso'
-    });
-    await loadData();
+    try {
+      await plannerApi.updateObjetivo(obj.id, { progreso_porcentaje: Number(progreso) });
+      await loadData();
+    } catch (err) {
+      await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
+  };
+
+  const handleEstadoChange = async (obj, nextEstado) => {
+    try {
+      await plannerApi.updateObjetivo(obj.id, { estado: nextEstado });
+      await loadData();
+    } catch (err) {
+      await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
+  };
+
+  const openFinishModal = (obj) => {
+    setFinishModalObj(obj);
+    setFinishDate(obj.fecha_fin || todayIsoDate());
+    const completedCandidate =
+      objetivoEstados.find((e) => e.toLowerCase() === 'completado') ||
+      objetivoEstados[objetivoEstados.length - 1] ||
+      'Completado';
+    setFinishEstado(completedCandidate);
+  };
+
+  const handleConfirmFinish = async (e) => {
+    e.preventDefault();
+    if (!finishModalObj) return;
+    try {
+      await plannerApi.updateObjetivo(finishModalObj.id, {
+        fecha_fin: finishDate || todayIsoDate(),
+        estado: finishEstado,
+        progreso_porcentaje: finishEstado.toLowerCase() === 'completado' ? 100 : finishModalObj.progreso_porcentaje
+      });
+      setFinishModalObj(null);
+      await loadData();
+    } catch (err) {
+      await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
+  };
+
+  const handleReopenObjetivo = async (obj) => {
+    const reopenEstado =
+      objetivoEstados.find((e) => e.toLowerCase() === 'en progreso') || objetivoEstados[0] || 'En Progreso';
+    try {
+      await plannerApi.updateObjetivo(obj.id, { fecha_fin: null, estado: reopenEstado });
+      await loadData();
+    } catch (err) {
+      await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
   };
 
   const handleVincular = async (e) => {
@@ -94,36 +237,104 @@ export function ObjetivosPage() {
     await loadData();
   };
 
+  const toggleLog = (objId) => {
+    setOpenLogs((prev) => {
+      const next = new Set(prev);
+      if (next.has(objId)) next.delete(objId);
+      else next.add(objId);
+      return next;
+    });
+  };
+
+  const handleAddNovedad = async (e, obj) => {
+    e.preventDefault();
+    const text = (novDrafts[obj.id] || '').trim();
+    if (!text) return;
+    try {
+      await plannerApi.addObjetivoNovedad(obj.id, { contenido: text });
+      setNovDrafts((prev) => ({ ...prev, [obj.id]: '' }));
+      setOpenLogs((prev) => new Set(prev).add(obj.id));
+      await loadData();
+    } catch (err) {
+      await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
+  };
+
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Objetivos Mensuales del Equipo</h1>
+          <h1 className="page-title">Objetivos</h1>
           <p className="page-subtitle">
-            Definición de objetivos mensuales por integrante de Sistemas y vinculación con Épicas y Tareas
+            Seguimiento continuo de objetivos, múltiples propietarios, log de novedades y vinculación con Épicas y Tareas
           </p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => setModalOpen(true)}>
+        <button type="button" className="btn btn-primary" onClick={openCreateModal}>
           <Plus size={16} /> Nuevo Objetivo
         </button>
       </div>
 
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="filter-bar" style={{ marginBottom: 0 }}>
-          <select className="form-control" style={{ maxWidth: 140 }} value={anio} onChange={(e) => setAnio(e.target.value)}>
-            <option value="2026">2026</option>
-            <option value="2027">2027</option>
-            <option value="2028">2028</option>
+          <input
+            type="search"
+            className="form-control"
+            style={{ maxWidth: 220 }}
+            placeholder="Buscar objetivo..."
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          <select className="form-control" style={{ maxWidth: 130 }} value={anio} onChange={(e) => setAnio(e.target.value)} aria-label="Año">
+            <option value="">Todos los años</option>
+            {ANIOS.map((y) => (
+              <option key={y} value={y}>{y}</option>
+            ))}
           </select>
-          <select className="form-control" style={{ maxWidth: 180 }} value={mes} onChange={(e) => setMes(e.target.value)}>
+          <select
+            className="form-control"
+            style={{ maxWidth: 165 }}
+            value={mes}
+            onChange={(e) => setMes(e.target.value)}
+            disabled={!anio}
+            aria-label="Mes"
+          >
             <option value="">Todos los meses</option>
             {MESES.map((m, idx) => (
               <option key={m} value={idx + 1}>{m}</option>
             ))}
           </select>
-          <select className="form-control" style={{ maxWidth: 230 }} value={usuarioId} onChange={(e) => setUsuarioId(e.target.value)}>
-            <option value="">Todo el equipo de Sistemas</option>
-            {(catalogos?.tecnicos || []).map((t) => (
+          <select
+            className="form-control"
+            style={{ maxWidth: 215 }}
+            value={estadoCierre}
+            onChange={(e) => setEstadoCierre(e.target.value)}
+            aria-label="Vigencia de finalización"
+          >
+            <option value="no_finalizados">No finalizados al período</option>
+            <option value="finalizados">Finalizados en el período</option>
+            <option value="todos">Todos (activos y finalizados)</option>
+          </select>
+          <select
+            className="form-control"
+            style={{ maxWidth: 175 }}
+            value={estadoFilter}
+            onChange={(e) => setEstadoFilter(e.target.value)}
+            aria-label="Estado del objetivo"
+          >
+            <option value="">Todos los estados</option>
+            {objetivoEstados.map((est) => (
+              <option key={est} value={est}>{est}</option>
+            ))}
+          </select>
+          <select
+            className="form-control"
+            style={{ maxWidth: 210 }}
+            value={propietarioId}
+            onChange={(e) => setPropietarioId(e.target.value)}
+            aria-label="Propietario"
+          >
+            <option value="">Todos los propietarios</option>
+            {tecnicos.map((t) => (
               <option key={t.id} value={t.id}>{t.nombre}</option>
             ))}
           </select>
@@ -132,76 +343,247 @@ export function ObjetivosPage() {
 
       {objetivos.length === 0 ? (
         <div className="card" style={{ color: 'var(--text-muted)' }}>
-          No hay objetivos cargados para el período seleccionado.
+          No hay objetivos que coincidan con los filtros seleccionados.
         </div>
       ) : (
         <div className="grid-2">
-          {objetivos.map((obj) => (
-            <div key={obj.id} className="card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-                <div>
-                  <span className="badge badge-media" style={{ marginBottom: 6 }}>
-                    {obj.usuario_nombre} · {MESES[obj.mes - 1]} {obj.anio} · Peso {obj.peso_porcentaje}%
-                  </span>
-                  <h3 style={{ margin: '4px 0' }}>{obj.titulo}</h3>
-                </div>
-                <button type="button" className="icon-btn" onClick={() => handleDelete(obj)} aria-label="Eliminar objetivo">
-                  <Trash2 size={15} />
-                </button>
-              </div>
-              <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem', marginTop: 4 }}>{obj.descripcion}</p>
+          {objetivos.map((obj) => {
+            const owners = obj.propietarios?.length
+              ? obj.propietarios
+              : (obj.usuario_nombre ? [{ id: obj.usuario_id, nombre: obj.usuario_nombre }] : []);
+            const novedades = obj.novedades || [];
+            const logExpanded = openLogs.has(obj.id);
 
-              <div style={{ marginBottom: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', marginBottom: 4 }}>
-                  <span>Avance ({obj.estado})</span>
-                  <strong>{obj.progreso_porcentaje}%</strong>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="5"
-                  value={obj.progreso_porcentaje}
-                  onChange={(e) => handleProgressChange(obj, e.target.value)}
-                  style={{ width: '100%' }}
-                />
-              </div>
+            return (
+              <div key={obj.id} className="card" data-testid={`objetivo-card-${obj.id}`}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginBottom: 6 }}>
+                      <span className="badge badge-muted">
+                        <Calendar size={11} /> Inicio: {obj.fecha_inicio || `${obj.anio}-${String(obj.mes).padStart(2, '0')}-01`}
+                      </span>
+                      {obj.fecha_fin && (
+                        <span className="badge badge-baja">Finalizado: {obj.fecha_fin}</span>
+                      )}
+                      <span className="badge badge-media">Peso {obj.peso_porcentaje}%</span>
+                    </div>
+                    <h3 style={{ margin: '4px 0' }}>{obj.titulo}</h3>
+                  </div>
 
-              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <strong style={{ fontSize: '0.84rem' }}>Épicas y Tareas asociadas ({obj.vinculadas?.length || 0})</strong>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLinkModalObj(obj)}>
-                    <Link2 size={13} /> Asociar Épica/Tarea
-                  </button>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => openEditModal(obj)}
+                      title="Editar objetivo"
+                      aria-label="Editar objetivo"
+                    >
+                      <Pencil size={14} />
+                    </button>
+                    {!obj.fecha_fin ? (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => openFinishModal(obj)}
+                        title="Finalizar objetivo"
+                        aria-label="Finalizar objetivo"
+                      >
+                        <CheckCircle2 size={15} />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => handleReopenObjetivo(obj)}
+                        title="Reabrir objetivo"
+                        aria-label="Reabrir objetivo"
+                      >
+                        <RotateCcw size={14} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => handleDelete(obj)}
+                      title="Eliminar objetivo"
+                      aria-label="Eliminar objetivo"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
                 </div>
-                {(obj.vinculadas || []).map((v) => (
-                  <div key={v.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 8px', borderRadius: 8, background: 'var(--surface-hover)', marginBottom: 4, fontSize: '0.82rem' }}>
-                    <Link to={`/solicitudes/${v.id}`} style={{ fontWeight: 600 }}>
-                      {v.codigo} ({v.nivel_jerarquia}) · {v.titulo}
-                    </Link>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', margin: '8px 0' }}>
+                  <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)', fontWeight: 600 }}>Propietarios:</span>
+                  {owners.map((p) => (
+                    <span key={p.id || p.nombre} className="badge badge-muted" style={{ padding: '2px 8px' }}>
+                      <UserAvatar name={p.nombre} size={18} />
+                    </span>
+                  ))}
+                </div>
+
+                {obj.descripcion && (
+                  <p style={{ color: 'var(--text-muted)', fontSize: '0.86rem', marginTop: 4 }}>{obj.descripcion}</p>
+                )}
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                  <div style={{ flex: 1, minWidth: 160 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', marginBottom: 4 }}>
+                      <span>Avance</span>
+                      <strong>{obj.progreso_porcentaje}%</strong>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="5"
+                      value={obj.progreso_porcentaje}
+                      onChange={(e) => handleProgressChange(obj, e.target.value)}
+                      style={{ width: '100%' }}
+                    />
+                  </div>
+                  <div style={{ minWidth: 150 }}>
+                    <div className="form-label" style={{ fontSize: '0.72rem', marginBottom: 2 }}>Estado del objetivo</div>
+                    <select
+                      className="form-control"
+                      style={{ minHeight: 32, padding: '4px 8px', fontSize: '0.8rem' }}
+                      value={obj.estado}
+                      onChange={(e) => handleEstadoChange(obj, e.target.value)}
+                    >
+                      {objetivoEstados.map((est) => (
+                        <option key={est} value={est}>{est}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginBottom: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                    <strong style={{ fontSize: '0.84rem' }}>
+                      Épicas y Tareas asociadas ({obj.vinculadas?.length || 0})
+                    </strong>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLinkModalObj(obj)}>
+                        <Link2 size={13} /> Asociar
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => navigate(`/nueva-solicitud?objetivo_id=${obj.id}&nivel=tarea`)}
+                      >
+                        <PlusCircle size={13} /> Crear Épica / Tarea
+                      </button>
+                    </div>
+                  </div>
+                  {(obj.vinculadas || []).map((v) => (
+                    <div
+                      key={v.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                        padding: '6px 8px',
+                        borderRadius: 8,
+                        background: 'var(--surface-hover)',
+                        marginBottom: 4,
+                        fontSize: '0.8rem'
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <Link to={`/solicitudes/${v.id}`} style={{ fontWeight: 600 }}>
+                          {v.codigo} ({v.nivel_jerarquia}) · {v.titulo}
+                        </Link>
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 3, flexWrap: 'wrap' }}>
+                          <EstadoBadge nombre={v.estado_nombre} color={v.estado_color} />
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                            Ejecutor: <UserAvatar name={v.asignado_nombre} size={18} />
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => plannerApi.desvincularObjetivo(obj.id, v.id).then(loadData)}
+                      >
+                        Quitar
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      onClick={() => plannerApi.desvincularObjetivo(obj.id, v.id).then(loadData)}
+                      onClick={() => toggleLog(obj.id)}
                     >
-                      Quitar
+                      <MessageSquarePlus size={13} /> Log de novedades ({novedades.length})
                     </button>
                   </div>
-                ))}
+
+                  {logExpanded && (
+                    <div style={{ marginBottom: 8, maxHeight: 190, overflowY: 'auto' }}>
+                      {novedades.length === 0 ? (
+                        <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', paddingBottom: 6 }}>
+                          Aún no hay anotaciones registradas en este objetivo.
+                        </div>
+                      ) : (
+                        novedades.map((nov) => (
+                          <div key={nov.id} className="timeline-item" style={{ marginBottom: 6, padding: '8px 10px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', marginBottom: 2 }}>
+                              <strong>{nov.autor_nombre}</strong>
+                              <span style={{ color: 'var(--text-muted)' }}>{nov.creado_en}</span>
+                            </div>
+                            <div style={{ fontSize: '0.82rem', whiteSpace: 'pre-line' }}>{nov.contenido}</div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  <form onSubmit={(e) => handleAddNovedad(e, obj)} style={{ display: 'flex', gap: 6 }}>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="Registrar anotación o progreso del objetivo..."
+                      value={novDrafts[obj.id] || ''}
+                      onChange={(e) => setNovDrafts((prev) => ({ ...prev, [obj.id]: e.target.value }))}
+                    />
+                    <button type="submit" className="btn btn-secondary btn-sm">
+                      Anotar
+                    </button>
+                  </form>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
-      <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Nuevo Objetivo Mensual">
-        <form onSubmit={handleCreate}>
+      <Modal
+        isOpen={formModalOpen}
+        onClose={() => setFormModalOpen(false)}
+        title={editingObj ? 'Editar Objetivo' : 'Nuevo Objetivo'}
+      >
+        <form onSubmit={handleSaveObjetivo}>
+          <div className="form-field" style={{ marginBottom: 10 }}>
+            <label className="form-label">Título del Objetivo *</label>
+            <input type="text" className="form-control" value={formTitulo} onChange={(e) => setFormTitulo(e.target.value)} required />
+          </div>
+
           <div className="form-grid" style={{ marginBottom: 10 }}>
             <div className="form-field">
-              <label className="form-label">Integrante de Sistemas</label>
-              <select className="form-control" value={formUsuarioId} onChange={(e) => setFormUsuarioId(e.target.value)} required>
-                {(catalogos?.tecnicos || []).map((t) => (
-                  <option key={t.id} value={t.id}>{t.nombre}</option>
+              <label className="form-label">Fecha de inicio *</label>
+              <input type="date" className="form-control" value={formFechaInicio} onChange={(e) => setFormFechaInicio(e.target.value)} required />
+            </div>
+            <div className="form-field">
+              <label className="form-label">Estado</label>
+              <select className="form-control" value={formEstado} onChange={(e) => setFormEstado(e.target.value)}>
+                {objetivoEstados.map((est) => (
+                  <option key={est} value={est}>{est}</option>
                 ))}
               </select>
             </div>
@@ -210,17 +592,66 @@ export function ObjetivosPage() {
               <input type="number" min="1" max="100" className="form-control" value={formPeso} onChange={(e) => setFormPeso(e.target.value)} required />
             </div>
           </div>
+
           <div className="form-field" style={{ marginBottom: 10 }}>
-            <label className="form-label">Título del Objetivo *</label>
-            <input type="text" className="form-control" value={formTitulo} onChange={(e) => setFormTitulo(e.target.value)} required />
+            <label className="form-label">Propietarios responsables (podés elegir más de uno) *</label>
+            <div className="owner-chips-grid">
+              {tecnicos.map((t) => {
+                const selected = formOwnersIds.includes(Number(t.id));
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`owner-chip-btn ${selected ? 'selected' : ''}`}
+                    onClick={() => toggleOwnerSelection(t.id)}
+                  >
+                    <UserAvatar name={t.nombre} size={18} />
+                  </button>
+                );
+              })}
+            </div>
           </div>
+
           <div className="form-field">
             <label className="form-label">Descripción / Criterio de éxito</label>
             <textarea className="form-control" value={formDesc} onChange={(e) => setFormDesc(e.target.value)} />
           </div>
           <div className="modal-actions">
-            <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>Cancelar</button>
-            <button type="submit" className="btn btn-primary">Guardar Objetivo</button>
+            <button type="button" className="btn btn-secondary" onClick={() => setFormModalOpen(false)}>Cancelar</button>
+            <button type="submit" className="btn btn-primary">{editingObj ? 'Guardar cambios' : 'Crear Objetivo'}</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(finishModalObj)}
+        onClose={() => setFinishModalObj(null)}
+        title={`Finalizar objetivo: ${finishModalObj?.titulo || ''}`}
+      >
+        <form onSubmit={handleConfirmFinish}>
+          <div className="form-grid" style={{ marginBottom: 10 }}>
+            <div className="form-field">
+              <label className="form-label">Fecha de finalización *</label>
+              <input
+                type="date"
+                className="form-control"
+                value={finishDate}
+                onChange={(e) => setFinishDate(e.target.value)}
+                required
+              />
+            </div>
+            <div className="form-field">
+              <label className="form-label">Estado final</label>
+              <select className="form-control" value={finishEstado} onChange={(e) => setFinishEstado(e.target.value)}>
+                {objetivoEstados.map((est) => (
+                  <option key={est} value={est}>{est}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="modal-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => setFinishModalObj(null)}>Cancelar</button>
+            <button type="submit" className="btn btn-primary">Confirmar finalización</button>
           </div>
         </form>
       </Modal>

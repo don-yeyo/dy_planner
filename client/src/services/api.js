@@ -43,6 +43,7 @@ export const plannerApi = {
   createObjetivo: (payload) => api.post('/objetivos', payload).then((r) => r.data.objetivo),
   updateObjetivo: (id, payload) => api.patch(`/objetivos/${id}`, payload).then((r) => r.data.objetivo),
   deleteObjetivo: (id) => api.delete(`/objetivos/${id}`).then((r) => r.data),
+  addObjetivoNovedad: (id, payload) => api.post(`/objetivos/${id}/novedades`, payload).then((r) => r.data),
   vincularObjetivo: (id, solicitudId) => api.post(`/objetivos/${id}/vincular`, { solicitud_id: solicitudId }).then((r) => r.data),
   desvincularObjetivo: (id, solicitudId) => api.delete(`/objetivos/${id}/vincular/${solicitudId}`).then((r) => r.data),
 

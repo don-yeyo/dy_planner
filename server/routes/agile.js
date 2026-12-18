@@ -9,6 +9,7 @@ const {
   moverKanbanSchema,
   createObjetivoSchema,
   updateObjetivoSchema,
+  createObjetivoNovedadSchema,
   vincularObjetivoSchema
 } = require('../validations/schemas');
 const { getRepository } = require('../repositories');
@@ -93,13 +94,17 @@ router.patch('/kanban/mover', requireAuth, requireSystemsTeam, validateBody(move
   }
 });
 
-// --- Objetivos Mensuales ---
+// --- Objetivos ---
 router.get('/objetivos', requireAuth, requireSystemsTeam, async (req, res, next) => {
   try {
     const items = await getRepository().listObjetivos({
       usuario_id: req.query.usuario_id || null,
+      propietario_id: req.query.propietario_id || null,
       anio: req.query.anio || null,
-      mes: req.query.mes || null
+      mes: req.query.mes || null,
+      estado: req.query.estado || null,
+      estado_cierre: req.query.estado_cierre || null,
+      q: req.query.q || ''
     });
     res.json({ items });
   } catch (err) {
@@ -121,6 +126,16 @@ router.patch('/objetivos/:id', requireAuth, requireSystemsTeam, validateBody(upd
     const objetivo = await getRepository().updateObjetivo(req.params.id, req.body, req.currentUser);
     if (!objetivo) return res.status(404).json({ error: 'Objetivo no encontrado.' });
     res.json({ objetivo });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/objetivos/:id/novedades', requireAuth, requireSystemsTeam, validateBody(createObjetivoNovedadSchema), async (req, res, next) => {
+  try {
+    const result = await getRepository().addObjetivoNovedad(req.params.id, req.body, req.currentUser);
+    if (!result) return res.status(404).json({ error: 'Objetivo no encontrado.' });
+    res.status(201).json(result);
   } catch (err) {
     next(err);
   }

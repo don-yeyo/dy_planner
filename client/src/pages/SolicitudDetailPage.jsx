@@ -98,7 +98,7 @@ export function SolicitudDetailPage() {
         asignado_a_id: asignadoId ? Number(asignadoId) : null,
         sprint_id: sprintId ? Number(sprintId) : null
       });
-      await showAlert({ title: 'Guardado', message: 'Prioridad de Sistemas y asignación actualizadas.', variant: 'success' });
+      await showAlert({ title: 'Guardado', message: 'Prioridad y asignación actualizadas.', variant: 'success' });
       await loadDetail();
     } catch (err) {
       await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
@@ -257,19 +257,19 @@ export function SolicitudDetailPage() {
             )}
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }}>
-              <PriorityBadge value={sol.prioridad_usuario} prefix="Prioridad Usuario" />
-              <PriorityBadge value={sol.prioridad_sistemas} prefix="Prioridad Sistemas" />
+              <PriorityBadge value={sol.prioridad_usuario} prefix="Prioridad Solicitante" />
+              <PriorityBadge value={sol.prioridad_sistemas} prefix="Prioridad Equipo" />
             </div>
             {sol.justificacion_prioridad && (
               <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: 0 }}>
-                Justificación Sistemas: {sol.justificacion_prioridad}
+                Justificación de prioridad: {sol.justificacion_prioridad}
               </p>
             )}
           </div>
 
           {isSystemsTeam && (
             <div className="card">
-              <h3 style={{ marginTop: 0 }}>Gestión de Sistemas & Workflow</h3>
+              <h3 style={{ marginTop: 0 }}>Gestión & Workflow</h3>
               <div style={{ marginBottom: 12 }}>
                 <div className="form-label" style={{ marginBottom: 6 }}>Mover estado en Workflow:</div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -288,7 +288,7 @@ export function SolicitudDetailPage() {
 
               <div className="form-grid">
                 <div className="form-field">
-                  <label className="form-label">Prioridad Sistemas (según objetivos)</label>
+                  <label className="form-label">Prioridad de gestión (según objetivos)</label>
                   <select className="form-control" value={prioSistemas} onChange={(e) => setPrioSistemas(e.target.value)}>
                     <option value="">Sin definir</option>
                     <option value="baja">Baja</option>
@@ -436,8 +436,8 @@ export function SolicitudDetailPage() {
                   {isSystemsTeam ? (
                     <>
                       <option value="respuesta_sistemas">Respuesta al usuario (envía Email)</option>
-                      <option value="avance">Avance técnico</option>
-                      <option value="nota_interna">Nota privada equipo Sistemas</option>
+                      <option value="avance">Avance operativo</option>
+                      <option value="nota_interna">Nota privada del equipo</option>
                     </>
                   ) : (
                     <option value="mensaje_usuario">Mensaje / Consulta del solicitante</option>

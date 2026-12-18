@@ -1,9 +1,12 @@
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../config/AuthContext';
 import { Layout } from './Layout';
 
+export const POST_LOGIN_REDIRECT_KEY = 'dy_post_login_redirect';
+
 export function ProtectedRoute({ children, requireSystems = false, requiredRoles = [] }) {
   const { isAuthenticated, loading, isSystemsTeam, hasAnyRole } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -14,6 +17,14 @@ export function ProtectedRoute({ children, requireSystems = false, requiredRoles
   }
 
   if (!isAuthenticated) {
+    const target = `${location.pathname}${location.search || ''}`;
+    if (target && target !== '/login') {
+      try {
+        sessionStorage.setItem(POST_LOGIN_REDIRECT_KEY, target);
+      } catch {
+        // Ignorar errores de almacenamiento en navegadores restringidos
+      }
+    }
     return <Navigate to="/login" replace />;
   }
 
@@ -21,8 +32,8 @@ export function ProtectedRoute({ children, requireSystems = false, requiredRoles
     return (
       <Layout>
         <div className="card">
-          <h2>Acceso restringido al equipo de Sistemas</h2>
-          <p>Tu usuario no posee roles operativos de Sistemas asignados.</p>
+          <h2>Acceso restringido al equipo operativo</h2>
+          <p>Tu usuario no posee roles de gestión operativa asignados.</p>
         </div>
       </Layout>
     );

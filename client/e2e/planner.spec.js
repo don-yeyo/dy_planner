@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { setupMockApi } from './fixtures/mockApi';
 
 test.describe('DY Planner E2E — Desktop y Mobile', () => {
-  test('Navegación, versión, tema claro/oscuro, formulario inteligente, modal propio y grilla mobile sin scroll horizontal', async ({ page, isMobile }) => {
+  test('Navegación, header mobile compacto, tema claro/oscuro, acordeón, Kanban modal, Objetivos y cero "0" sueltos', async ({ page, isMobile }) => {
     let nativeDialogFired = false;
     page.on('dialog', async (dialog) => {
       nativeDialogFired = true;
@@ -12,8 +12,13 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await setupMockApi(page);
     await page.goto('/');
 
-    // 1. Verificar Header con versión y dashboard cargado
-    await expect(page.getByTestId('header-version')).toContainText('v1.0.0');
+    // 1. Verificar Header: en desktop muestra versión; en mobile oculta título y versión para ganar espacio
+    if (isMobile) {
+      await expect(page.getByTestId('header-version')).toBeHidden();
+      await expect(page.locator('.header-title')).toBeHidden();
+    } else {
+      await expect(page.getByTestId('header-version')).toContainText('v1.0.0');
+    }
     await expect(page.getByText('Hola, Gabriel Tonelli')).toBeVisible();
 
     // 2. Toggle tema oscuro y persistencia tras recarga
@@ -39,16 +44,38 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await page.getByTestId('drawer-toggle-btn').click();
     await page.getByRole('link', { name: 'Mis Solicitudes' }).click();
 
-    // 4. En mobile (Pixel 5), verificar cards apilables y cero desbordamiento horizontal
+    // 4. En mobile (Pixel 5), verificar cards apilables y cero desbordamiento horizontal; en desktop verificar acordeón de novedades
     if (isMobile) {
       await expect(page.getByTestId('responsive-mobile-cards')).toBeVisible();
       const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
       expect(hasOverflow).toBe(false);
+    } else {
+      await page.getByRole('button', { name: 'Expandir novedades' }).first().click();
+      await expect(page.getByTestId('accordion-detail-1')).toContainText('Avance inicial OK');
     }
 
-    // 5. Navegar a Nueva Solicitud y validar formulario inteligente dinámico
+    // 5. Navegar a Nueva Solicitud, validar que no haya "0" debajo de form-grid y validar subtarea + campos dinámicos
     await page.getByRole('link', { name: 'Nueva Solicitud' }).click();
     await expect(page.getByTestId('smart-dynamic-fields')).toBeVisible();
+
+    const strayZeroAfterGrid = await page.evaluate(() => {
+      const grid = document.querySelector('form .form-grid');
+      if (!grid) return null;
+      let next = grid.nextSibling;
+      while (next && next.nodeType === Node.TEXT_NODE) {
+        if (next.textContent.trim() === '0') return '0';
+        next = next.nextSibling;
+      }
+      return null;
+    });
+    expect(strayZeroAfterGrid).toBeNull();
+
+    // Verificar selector de tarea padre al elegir subtarea
+    await page.locator('#nivel-jerarquia').selectOption('subtarea');
+    await expect(page.locator('#padre-solicitud')).toBeVisible();
+    await page.locator('#nivel-jerarquia').selectOption('solicitud');
+    await expect(page.locator('#padre-solicitud')).toHaveCount(0);
+
     await page.locator('#tipo-solicitud').selectOption('2');
     await expect(page.locator('#dyn-ubicacion_fisica')).toBeVisible();
 
@@ -71,13 +98,21 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     );
     expect(overflowUnlocked).toBe(true);
 
-    // 7. Recorrer Kanban, Backlog, Objetivos, Informes y Configuraciones
+    // 7. Recorrer Kanban (verificar filtro asignado + modal detalle al hacer clic en card), Backlog, Objetivos, Informes y Configuraciones
     await page.getByTestId('drawer-toggle-btn').click();
     await page.getByRole('link', { name: 'Tablero Kanban' }).click();
     await expect(page.getByTestId('kanban-board')).toBeVisible();
+    await expect(page.getByLabel('Filtrar por asignado')).toBeVisible();
+    await page.getByTestId('kanban-card-1').click();
+    await expect(page.getByTestId('solicitud-detail-modal')).toBeVisible();
+    await page.getByRole('button', { name: 'Cerrar diálogo' }).click();
 
     await page.getByTestId('drawer-toggle-btn').click();
-    await page.getByRole('link', { name: 'Objetivos Mensuales' }).click();
+    await page.getByRole('link', { name: 'Backlog y Sprints' }).click();
+    await expect(page.getByLabel('Filtrar por asignado')).toBeVisible();
+
+    await page.getByTestId('drawer-toggle-btn').click();
+    await page.getByRole('link', { name: 'Objetivos' }).click();
     await expect(page.getByText('Lanzamiento integral DY Planner')).toBeVisible();
 
     await page.getByTestId('drawer-toggle-btn').click();

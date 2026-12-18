@@ -1,6 +1,10 @@
 # DY Planner (`dy_planner`)
 
-Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitudes de servicio, mesa de ayuda (soporte software, hardware e infraestructura) y planificación ágil de proyectos del equipo de Sistemas (backlog, sprints, épicas, tareas, subtareas, tablero Kanban y objetivos mensuales).
+Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitudes de servicio, mesa de ayuda y planificación ágil de proyectos para cualquier área operativa (backlog, sprints, épicas, tareas, subtareas, tablero Kanban y objetivos con seguimiento continuo).
+
+### Acceso para usuarios corporativos
+- **Crear una nueva solicitud directo:** [`https://dy-planner.netlify.app/nueva-solicitud`](https://dy-planner.netlify.app/nueva-solicitud) *(si el colaborador aún no inició sesión, el portal preserva el enlace y lo redirige automáticamente al formulario tras autenticarse con Microsoft 365).*
+- **Portal de seguimiento y solicitudes:** [`https://dy-planner.netlify.app/portal`](https://dy-planner.netlify.app/portal) (o [`https://dy-planner.netlify.app`](https://dy-planner.netlify.app)).
 
 ---
 
@@ -9,15 +13,17 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 - **Autenticación Corporativa Microsoft 365 (Entra ID)**: SSO mediante `@azure/msal-react` en frontend y validación criptográfica JWKS RS256 en backend usando `@don-yeyo/security-kit`.
 - **RBAC Multi-Rol**: Un usuario puede combinar múltiples roles (`solicitante`, `responsable`, `sysadmin`, `hardware`, `software`, `helpdesk`, `proyectos`).
 - **Notificadores y Reglas de Aprobación**: Asociación de colaboradores con líderes/supervisores notificados ante nuevas solicitudes y respuestas, con aprobación obligatoria configurable por usuario, área o tipo de solicitud.
-- **Formulario Inteligente**: Campos dinámicos definidos en `esquema_campos_json` que se adaptan automáticamente al tipo de solicitud seleccionado (Soporte Software, Hardware, Infraestructura/Accesos, Nuevo Proyecto, Épica, Tarea, Subtarea).
-- **Adjuntos Seguros**: Carga múltiple de archivos con lista blanca/negra de extensiones (bloqueo estricto de `.exe`, scripts y dobles extensiones), verificación de firmas binarias ejecutables (`MZ`/`ELF`) y almacenamiento configurable (`local` o `db`).
-- **Prioridad Dual**: El solicitante indica la prioridad percibida y el equipo de Sistemas define la prioridad definitiva en función de los objetivos de la empresa.
-- **Novedades Cronológicas + Notificaciones**: Historial completo con mensajes de usuario, respuestas de Sistemas (disparo automático de Email a solicitante y líderes + tarjeta Microsoft Teams opcional) y notas privadas exclusivas de Sistemas.
-- **Gestión Ágil (Backlog, Sprints, Kanban, Clonado y Bloqueos)**: Épicas, tareas y subtareas, tablero Kanban por workflow con transiciones validadas, clonado de solicitudes y relaciones (`bloquea`, `es_bloqueada_por`, `depende_de`, `relacionada_con`, `duplica`).
-- **Objetivos Mensuales**: Definición de objetivos por integrante de Sistemas y mes/año (ej. Enero 2027 para Gabriel) asociados directamente a épicas y tareas.
+- **Formulario Inteligente y Subtareas Condicionadas**: Campos dinámicos definidos en `esquema_campos_json` adaptados al tipo de solicitud. Las **subtareas** solo se ofrecen si el usuario tiene acceso al menos a una Tarea existente y exigen asociar su tarea padre.
+- **Adjuntos Seguros**: Carga múltiple de archivos con lista blanca/negra de extensiones (bloqueo estricto de `.exe`, scripts y dobles extensiones), verificación de firmas binarias ejecutables (`MZ`/`ELF`) y almacenamiento en SharePoint vía Power Automate (`STORAGE_DRIVER=sharepoint`), `db` o `local`.
+- **Prioridad Dual**: El solicitante indica la prioridad percibida y el equipo operativo define la prioridad definitiva en función de los objetivos de la empresa.
+- **Grilla Acordeón y Novedades Cronológicas**: En el Portal de Solicitudes cada fila es un acordeón desplegable para consultar el encadenado completo de novedades sin salir de la grilla. Soporta mensajes de usuario, respuestas oficiales (con envío de Email/Push/Teams) y notas privadas del equipo.
+- **Gestión Ágil (Backlog y Kanban Interactivo)**:
+  - **Kanban**: Zona punteada al arrastrar tarjetas, auto-scroll vertical y horizontal al acercarse a los bordes, clic en tarjeta para abrir modal de detalle completo, edición inline de título/prioridad/asignado directo sobre la card, avatar y filtro por persona asignada (incluyendo *Sin asignar*).
+  - **Backlog y Sprints**: Edición inline de estado, prioridad, sprint y persona asignada (con avatar) y filtro por asignado.
+- **Objetivos Continuos**: Seguimiento con fecha de inicio editable, finalización con fecha de fin configurable (por defecto la fecha actual), filtro por objetivos no finalizados al mes/año seleccionado, múltiples propietarios, log cronológico de novedades, estados configurables por variable de entorno (`OBJETIVOS_ESTADOS`), diferenciación visual respecto al ejecutor de cada tarea asociada y creación directa de Épicas/Tareas ya vinculadas.
 - **Informes y Gerencia**: Reporte de avances por rango de fechas basado en novedades, tablero gerencial, exportación CSV, impresión PDF y envío por email/Teams a destinatarios configurados.
 - **Auditoría por Triggers SQL**: Trazabilidad de inserciones, actualizaciones y eliminaciones en la tabla `auditoria`.
-- **UX Corporativa + Mobile Cards + PWA**: Modo claro/oscuro persistido (`dy_theme`), modales con `backdrop-filter: blur`, cero diálogos nativos, grillas que se convierten en tarjetas apilables en mobile (`<= 768px`) y soporte PWA instalable.
+- **UX Corporativa + Desktop 80% + Mobile Compacto + PWA**: Modo claro/oscuro persistido (`dy_theme`), escala proporcional optimizada al 80% en desktop, header compacto en mobile (sin texto ni badge de versión para liberar espacio), grillas convertibles en tarjetas en mobile (`<= 768px`) y PWA instalable.
 
 ---
 
@@ -112,6 +118,7 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 | `VAPID_PUBLIC_KEY` | Clave pública VAPID | *(opcional)* |
 | `VAPID_PRIVATE_KEY` | Clave privada VAPID | *(secreto)* |
 | `APP_PUBLIC_URL` | URL pública del portal para enlaces en emails/Teams | `http://localhost:5173` |
+| `OBJETIVOS_ESTADOS` | Estados posibles para Objetivos separados por comas | `Pendiente, En Progreso, Standby, Bloqueado, En Pruebas, Completado, Descartado` |
 
 ### Frontend (`client/.env` — Solo variables públicas `VITE_*`)
 
@@ -145,8 +152,10 @@ npm run test:ci         # Pipeline completo de validación
 
 ## Despliegue
 
-### Netlify Functions + SPA
-El archivo `netlify.toml` publica `client/dist` y enruta `/api/*` hacia `netlify/functions/api.js` (usando `serverless-http`). Para entorno serverless se recomienda `STORAGE_DRIVER=db` para persistir los adjuntos en MySQL.
+### Repositorio GitHub y Continuous Deployment en Netlify
+- **Repositorio**: `https://github.com/don-yeyo/dy_planner` (privado, rama principal **`main`**).
+- **Netlify (`https://dy-planner.netlify.app`)**: El archivo `netlify.toml` publica `client/dist`, compila con Node 20 y enruta `/api/*` hacia `netlify/functions/api.js` (usando `serverless-http` y bundler `esbuild`). Con Continuous Deployment conectado a `don-yeyo/dy_planner` (rama `main`), cada `push` o `merge` a `main` dispara automáticamente el build y despliegue en producción.
+- Para adjuntos en entorno serverless se recomienda `STORAGE_DRIVER=sharepoint` (vía Power Automate) o `db`.
 
 ### Docker / Express Standalone
 ```bash

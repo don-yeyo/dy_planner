@@ -1,6 +1,14 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const {
+  getObjetivoEstados,
+  normalizeLegacyEstado,
+  todayDateOnly,
+  formatDateOnly,
+  getPeriodBounds,
+  resolveFechaInicioInput
+} = require('../config/objetivos');
 
 function clone(obj) {
   return obj === undefined ? undefined : JSON.parse(JSON.stringify(obj));
@@ -39,6 +47,7 @@ class MemoryRepository {
       notificaciones_log: 10,
       push: 10,
       auditoria: 100,
+      objetivo_novedades: 20,
       tipos: 20,
       categorias: 20
     };
@@ -239,9 +248,77 @@ class MemoryRepository {
     ];
 
     this.objetivos = [
-      { id: 1, usuario_id: 1, anio: 2027, mes: 1, titulo: 'Lanzamiento integral DY Planner y portal de autoservicio', descripcion: 'Centralizar 100% de tickets y proyectos IT con métricas de SLA', peso_porcentaje: 40, estado: 'en_progreso', progreso_porcentaje: 65, creado_por_id: 1 },
-      { id: 2, usuario_id: 1, anio: 2027, mes: 1, titulo: 'Automatización de trazabilidad en Planta Empaque', descripcion: 'Reducir tiempos muertos de etiquetadoras y balanzas', peso_porcentaje: 35, estado: 'en_progreso', progreso_porcentaje: 40, creado_por_id: 1 },
-      { id: 3, usuario_id: 3, anio: 2027, mes: 1, titulo: 'Integración API Finnegans Facturación', descripcion: 'Eliminar carga manual de comprobantes', peso_porcentaje: 50, estado: 'en_progreso', progreso_porcentaje: 50, creado_por_id: 1 }
+      {
+        id: 1,
+        usuario_id: 1,
+        anio: 2026,
+        mes: 12,
+        fecha_inicio: '2026-12-01',
+        fecha_fin: null,
+        titulo: 'Lanzamiento integral DY Planner y portal de autoservicio',
+        descripcion: 'Centralizar 100% de tickets y proyectos con métricas de SLA',
+        peso_porcentaje: 40,
+        estado: 'En Progreso',
+        progreso_porcentaje: 65,
+        creado_por_id: 1
+      },
+      {
+        id: 2,
+        usuario_id: 1,
+        anio: 2026,
+        mes: 12,
+        fecha_inicio: '2026-12-05',
+        fecha_fin: null,
+        titulo: 'Automatización de trazabilidad en Planta Empaque',
+        descripcion: 'Reducir tiempos muertos de etiquetadoras y balanzas',
+        peso_porcentaje: 35,
+        estado: 'En Progreso',
+        progreso_porcentaje: 40,
+        creado_por_id: 1
+      },
+      {
+        id: 3,
+        usuario_id: 3,
+        anio: 2026,
+        mes: 12,
+        fecha_inicio: '2026-12-10',
+        fecha_fin: null,
+        titulo: 'Integración API Finnegans Facturación',
+        descripcion: 'Eliminar carga manual de comprobantes',
+        peso_porcentaje: 50,
+        estado: 'En Pruebas',
+        progreso_porcentaje: 50,
+        creado_por_id: 1
+      }
+    ];
+
+    this.objetivo_propietarios = [
+      { objetivo_id: 1, usuario_id: 1 },
+      { objetivo_id: 1, usuario_id: 3 },
+      { objetivo_id: 2, usuario_id: 1 },
+      { objetivo_id: 2, usuario_id: 2 },
+      { objetivo_id: 3, usuario_id: 3 }
+    ];
+
+    this.objetivo_novedades = [
+      {
+        id: 1,
+        objetivo_id: 1,
+        autor_id: 1,
+        contenido: 'Tableros principales y autenticación Entra ID operativos en producción.',
+        progreso_porcentaje: 65,
+        estado_objetivo: 'En Progreso',
+        creado_en: '2026-12-15 10:30:00'
+      },
+      {
+        id: 2,
+        objetivo_id: 2,
+        autor_id: 2,
+        contenido: 'Relevamiento inicial de impresoras Zebra y balanzas en Línea 2.',
+        progreso_porcentaje: 40,
+        estado_objetivo: 'En Progreso',
+        creado_en: '2026-12-16 14:15:00'
+      }
     ];
 
     const tNow = nowIso();
@@ -837,6 +914,7 @@ class MemoryRepository {
       workflow_estados: clone(this.workflow_estados).sort((a, b) => a.orden - b.orden),
       workflow_transiciones: clone(this.workflow_transiciones),
       sprints: clone(this.sprints),
+      objetivo_estados: getObjetivoEstados(),
       tecnicos: this.usuarios
         .filter((u) => u.activo && u.roles.some((r) => ['sysadmin', 'hardware', 'software', 'helpdesk', 'proyectos'].includes(r)))
         .map((u) => this._hydrateUser(u)),
@@ -966,7 +1044,11 @@ class MemoryRepository {
     if (filters.estado_id) items = items.filter((s) => s.estado_id === Number(filters.estado_id));
     if (filters.tipo_solicitud_id) items = items.filter((s) => s.tipo_solicitud_id === Number(filters.tipo_solicitud_id));
     if (filters.area_id) items = items.filter((s) => s.area_id === Number(filters.area_id));
-    if (filters.asignado_a_id) items = items.filter((s) => s.asignado_a_id === Number(filters.asignado_a_id));
+    if (filters.asignado_a_id === 'none' || filters.asignado_a_id === 'unassigned') {
+      items = items.filter((s) => !s.asignado_a_id);
+    } else if (filters.asignado_a_id) {
+      items = items.filter((s) => s.asignado_a_id === Number(filters.asignado_a_id));
+    }
     if (filters.sprint_id === 'none') items = items.filter((s) => !s.sprint_id);
     else if (filters.sprint_id) items = items.filter((s) => s.sprint_id === Number(filters.sprint_id));
     if (filters.epica_id) items = items.filter((s) => s.epica_id === Number(filters.epica_id));
@@ -988,6 +1070,31 @@ class MemoryRepository {
   }
 
   async createSolicitud(data, currentUser) {
+    const nivel = data.nivel_jerarquia || 'solicitud';
+    let resolvedEpicaId = data.epica_id || null;
+
+    if (nivel === 'subtarea') {
+      if (!data.padre_id) {
+        const err = new Error('Para crear una subtarea debés asociarla a una tarea existente.');
+        err.statusCode = 400;
+        throw err;
+      }
+      const padre = await this.getSolicitudById(data.padre_id, currentUser);
+      if (!padre) {
+        const err = new Error('La tarea padre seleccionada no existe.');
+        err.statusCode = 404;
+        throw err;
+      }
+      if (padre.nivel_jerarquia !== 'tarea') {
+        const err = new Error('Una subtarea solo puede asociarse a una solicitud de nivel Tarea.');
+        err.statusCode = 400;
+        throw err;
+      }
+      if (!resolvedEpicaId && padre.epica_id) {
+        resolvedEpicaId = padre.epica_id;
+      }
+    }
+
     const tipo = this.tipos_solicitud.find((t) => t.id === Number(data.tipo_solicitud_id));
     if (!tipo) {
       const err = new Error('Tipo de solicitud inválido.');
@@ -1026,9 +1133,9 @@ class MemoryRepository {
     const nueva = {
       id: nextId,
       codigo,
-      nivel_jerarquia: data.nivel_jerarquia || 'solicitud',
+      nivel_jerarquia: nivel,
       padre_id: data.padre_id || null,
-      epica_id: data.epica_id || null,
+      epica_id: resolvedEpicaId,
       tipo_solicitud_id: tipo.id,
       categoria_id: data.categoria_id || cat?.id || null,
       area_id: areaId,
@@ -1213,7 +1320,7 @@ class MemoryRepository {
 
     if (patch.prioridad_sistemas !== undefined || patch.justificacion_prioridad !== undefined) {
       if (!currentUser.es_equipo_sistemas) {
-        const err = new Error('Solo el equipo de Sistemas puede definir la prioridad de Sistemas.');
+        const err = new Error('Solo el equipo operativo puede definir la prioridad de gestión.');
         err.statusCode = 403;
         throw err;
       }
@@ -1529,7 +1636,11 @@ class MemoryRepository {
 
     if (sprint_id) cards = cards.filter((s) => s.sprint_id === Number(sprint_id));
     if (tipo_solicitud_id) cards = cards.filter((s) => s.tipo_solicitud_id === Number(tipo_solicitud_id));
-    if (asignado_a_id) cards = cards.filter((s) => s.asignado_a_id === Number(asignado_a_id));
+    if (asignado_a_id === 'none' || asignado_a_id === 'unassigned') {
+      cards = cards.filter((s) => !s.asignado_a_id);
+    } else if (asignado_a_id) {
+      cards = cards.filter((s) => s.asignado_a_id === Number(asignado_a_id));
+    }
     if (q) {
       const cleanQ = String(q).toLowerCase();
       cards = cards.filter((s) => s.codigo.toLowerCase().includes(cleanQ) || s.titulo.toLowerCase().includes(cleanQ));
@@ -1546,53 +1657,182 @@ class MemoryRepository {
     };
   }
 
-  async listObjetivos(filters = {}) {
-    let items = [...this.objetivos];
-    if (filters.usuario_id) items = items.filter((o) => o.usuario_id === Number(filters.usuario_id));
-    if (filters.anio) items = items.filter((o) => o.anio === Number(filters.anio));
-    if (filters.mes) items = items.filter((o) => o.mes === Number(filters.mes));
+  _hydrateObjetivo(o) {
+    const ownerIds = new Set(
+      this.objetivo_propietarios.filter((op) => op.objetivo_id === o.id).map((op) => op.usuario_id)
+    );
+    if (o.usuario_id) ownerIds.add(o.usuario_id);
 
-    return items.map((o) => {
-      const user = this.usuarios.find((u) => u.id === o.usuario_id);
-      const linkedIds = new Set([
-        ...this.objetivo_solicitudes.filter((os) => os.objetivo_id === o.id).map((os) => os.solicitud_id),
-        ...this.solicitudes.filter((s) => s.objetivo_id === o.id).map((s) => s.id)
-      ]);
-      const vinculadas = this.solicitudes.filter((s) => linkedIds.has(s.id)).map((s) => this._hydrateSolicitud(s));
-      return {
-        ...clone(o),
-        usuario_nombre: user?.nombre || null,
-        usuario_email: user?.email || null,
-        vinculadas
-      };
-    });
+    const propietarios = Array.from(ownerIds)
+      .map((uid) => this.usuarios.find((u) => u.id === uid))
+      .filter(Boolean)
+      .map((u) => ({ id: u.id, nombre: u.nombre, email: u.email }));
+
+    const linkedIds = new Set([
+      ...this.objetivo_solicitudes.filter((os) => os.objetivo_id === o.id).map((os) => os.solicitud_id),
+      ...this.solicitudes.filter((s) => s.objetivo_id === o.id).map((s) => s.id)
+    ]);
+    const vinculadas = this.solicitudes.filter((s) => linkedIds.has(s.id)).map((s) => this._hydrateSolicitud(s));
+
+    const novedades = this.objetivo_novedades
+      .filter((n) => n.objetivo_id === o.id)
+      .map((n) => {
+        const autor = this.usuarios.find((u) => u.id === n.autor_id);
+        return {
+          ...clone(n),
+          autor_nombre: autor?.nombre || 'Equipo'
+        };
+      })
+      .sort((a, b) => new Date(b.creado_en) - new Date(a.creado_en) || b.id - a.id);
+
+    return {
+      ...clone(o),
+      fecha_inicio: formatDateOnly(o.fecha_inicio),
+      fecha_fin: formatDateOnly(o.fecha_fin),
+      propietarios,
+      usuario_id: propietarios[0]?.id || o.usuario_id || null,
+      usuario_nombre: propietarios.map((p) => p.nombre).join(', ') || null,
+      usuario_email: propietarios[0]?.email || null,
+      vinculadas,
+      novedades
+    };
+  }
+
+  async listObjetivos(filters = {}) {
+    let hydrated = this.objetivos.map((o) => this._hydrateObjetivo(o));
+
+    const ownerFilter = filters.propietario_id || filters.usuario_id;
+    if (ownerFilter) {
+      const uid = Number(ownerFilter);
+      hydrated = hydrated.filter((o) => o.propietarios.some((p) => p.id === uid));
+    }
+
+    if (filters.estado) {
+      const target = String(filters.estado).trim().toLowerCase();
+      hydrated = hydrated.filter((o) => String(o.estado || '').toLowerCase() === target);
+    }
+
+    if (filters.q) {
+      const q = String(filters.q).trim().toLowerCase();
+      hydrated = hydrated.filter(
+        (o) => String(o.titulo || '').toLowerCase().includes(q) || String(o.descripcion || '').toLowerCase().includes(q)
+      );
+    }
+
+    const bounds = getPeriodBounds(filters.anio, filters.mes);
+    const cierre = filters.estado_cierre || 'todos';
+    if (bounds) {
+      hydrated = hydrated.filter((o) => {
+        const fIni = o.fecha_inicio || '1900-01-01';
+        const fFin = o.fecha_fin;
+        if (cierre === 'no_finalizados') {
+          return fIni <= bounds.finPeriodo && (!fFin || fFin > bounds.finPeriodo);
+        }
+        if (cierre === 'finalizados') {
+          return Boolean(fFin) && fFin >= bounds.inicioPeriodo && fFin <= bounds.finPeriodo;
+        }
+        return fIni <= bounds.finPeriodo && (!fFin || fFin >= bounds.inicioPeriodo);
+      });
+    } else if (cierre === 'no_finalizados') {
+      hydrated = hydrated.filter((o) => !o.fecha_fin);
+    } else if (cierre === 'finalizados') {
+      hydrated = hydrated.filter((o) => Boolean(o.fecha_fin));
+    }
+
+    hydrated.sort((a, b) => String(b.fecha_inicio || '').localeCompare(String(a.fecha_inicio || '')) || b.id - a.id);
+    return hydrated;
   }
 
   async createObjetivo(data, currentUser) {
+    const estados = getObjetivoEstados();
+    const resolvedEstado = data.estado ? normalizeLegacyEstado(data.estado, estados) : estados[0];
+    if (!resolvedEstado) {
+      const err = new Error('Estado de objetivo no permitido.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const fechaInicio = resolveFechaInicioInput(data);
+    const dt = new Date(`${fechaInicio}T00:00:00`);
+    const rawOwners = Array.isArray(data.propietarios_ids) && data.propietarios_ids.length > 0
+      ? data.propietarios_ids.map(Number)
+      : (data.usuario_id ? [Number(data.usuario_id)] : [currentUser.id]);
+    const owners = Array.from(new Set(rawOwners.filter((n) => Number.isFinite(n) && n > 0)));
+    if (owners.length === 0) owners.push(currentUser.id);
+
     const obj = {
       id: ++this.seq.objetivos,
-      usuario_id: Number(data.usuario_id),
-      anio: Number(data.anio),
-      mes: Number(data.mes),
+      usuario_id: owners[0],
+      anio: dt.getFullYear(),
+      mes: dt.getMonth() + 1,
+      fecha_inicio: fechaInicio,
+      fecha_fin: formatDateOnly(data.fecha_fin) || null,
       titulo: data.titulo,
       descripcion: data.descripcion || '',
       peso_porcentaje: Number(data.peso_porcentaje || 25),
-      estado: data.estado || 'en_progreso',
+      estado: resolvedEstado,
       progreso_porcentaje: Number(data.progreso_porcentaje || 0),
       creado_por_id: currentUser.id
     };
     this.objetivos.push(obj);
+    for (const uid of owners) {
+      this.objetivo_propietarios.push({ objetivo_id: obj.id, usuario_id: uid });
+    }
     this._audit('objetivos', obj.id, 'INSERT', currentUser.email, null, obj);
-    return (await this.listObjetivos({})).find((o) => o.id === obj.id);
+    return this._hydrateObjetivo(obj);
   }
 
   async updateObjetivo(id, patch, currentUser) {
     const obj = this.objetivos.find((o) => o.id === Number(id));
     if (!obj) return null;
     const before = clone(obj);
-    Object.assign(obj, patch);
+
+    const estados = getObjetivoEstados();
+    if (patch.estado !== undefined) {
+      const resolved = normalizeLegacyEstado(patch.estado, estados);
+      if (!resolved) {
+        const err = new Error('Estado de objetivo no permitido.');
+        err.statusCode = 400;
+        throw err;
+      }
+      obj.estado = resolved;
+    }
+
+    if (patch.fecha_inicio !== undefined) {
+      const fIni = formatDateOnly(patch.fecha_inicio);
+      if (fIni) {
+        obj.fecha_inicio = fIni;
+        const dt = new Date(`${fIni}T00:00:00`);
+        obj.anio = dt.getFullYear();
+        obj.mes = dt.getMonth() + 1;
+      }
+    }
+    if (patch.fecha_fin !== undefined) {
+      obj.fecha_fin = patch.fecha_fin ? formatDateOnly(patch.fecha_fin) : null;
+    }
+
+    for (const key of ['titulo', 'descripcion', 'peso_porcentaje', 'progreso_porcentaje']) {
+      if (patch[key] !== undefined) obj[key] = patch[key];
+    }
+
+    if (Array.isArray(patch.propietarios_ids) && patch.propietarios_ids.length > 0) {
+      const owners = Array.from(new Set(patch.propietarios_ids.map(Number).filter((n) => n > 0)));
+      if (owners.length > 0) {
+        this.objetivo_propietarios = this.objetivo_propietarios.filter((op) => op.objetivo_id !== obj.id);
+        for (const uid of owners) {
+          this.objetivo_propietarios.push({ objetivo_id: obj.id, usuario_id: uid });
+        }
+        obj.usuario_id = owners[0];
+      }
+    } else if (patch.usuario_id !== undefined && patch.usuario_id !== null) {
+      obj.usuario_id = Number(patch.usuario_id);
+      if (!this.objetivo_propietarios.some((op) => op.objetivo_id === obj.id && op.usuario_id === obj.usuario_id)) {
+        this.objetivo_propietarios.push({ objetivo_id: obj.id, usuario_id: obj.usuario_id });
+      }
+    }
+
     this._audit('objetivos', id, 'UPDATE', currentUser.email, before, obj);
-    return (await this.listObjetivos({})).find((o) => o.id === obj.id);
+    return this._hydrateObjetivo(obj);
   }
 
   async deleteObjetivo(id, currentUser) {
@@ -1600,8 +1840,56 @@ class MemoryRepository {
     if (idx === -1) return false;
     const [removed] = this.objetivos.splice(idx, 1);
     this.objetivo_solicitudes = this.objetivo_solicitudes.filter((os) => os.objetivo_id !== Number(id));
+    this.objetivo_propietarios = this.objetivo_propietarios.filter((op) => op.objetivo_id !== Number(id));
+    this.objetivo_novedades = this.objetivo_novedades.filter((on) => on.objetivo_id !== Number(id));
     this._audit('objetivos', id, 'DELETE', currentUser.email, removed, null);
     return true;
+  }
+
+  async addObjetivoNovedad(objetivoId, data, currentUser) {
+    const obj = this.objetivos.find((o) => o.id === Number(objetivoId));
+    if (!obj) return null;
+
+    let resolvedEstado = null;
+    if (data.estado_objetivo) {
+      resolvedEstado = normalizeLegacyEstado(data.estado_objetivo, getObjetivoEstados());
+      if (!resolvedEstado) {
+        const err = new Error('Estado de objetivo no permitido.');
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
+    const nov = {
+      id: ++this.seq.objetivo_novedades,
+      objetivo_id: obj.id,
+      autor_id: currentUser.id,
+      contenido: data.contenido,
+      progreso_porcentaje: data.progreso_porcentaje ?? null,
+      estado_objetivo: resolvedEstado,
+      creado_en: nowIso()
+    };
+    this.objetivo_novedades.push(nov);
+
+    const beforeObj = clone(obj);
+    let objUpdated = false;
+    if (data.progreso_porcentaje !== undefined && data.progreso_porcentaje !== null) {
+      obj.progreso_porcentaje = Number(data.progreso_porcentaje);
+      objUpdated = true;
+    }
+    if (resolvedEstado) {
+      obj.estado = resolvedEstado;
+      objUpdated = true;
+    }
+    if (objUpdated) {
+      this._audit('objetivos', obj.id, 'UPDATE', currentUser.email, beforeObj, obj);
+    }
+
+    this._audit('objetivo_novedades', nov.id, 'INSERT', currentUser.email, null, nov);
+    return {
+      novedad: { ...clone(nov), autor_nombre: currentUser.nombre || currentUser.email },
+      objetivo: this._hydrateObjetivo(obj)
+    };
   }
 
   async linkSolicitudToObjetivo(objetivoId, solicitudId) {
