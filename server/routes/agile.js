@@ -1,0 +1,158 @@
+'use strict';
+
+const express = require('express');
+const { requireAuth, requireSystemsTeam } = require('../middleware/auth');
+const { validateBody } = require('../middleware/validate');
+const {
+  createSprintSchema,
+  updateSprintSchema,
+  moverKanbanSchema,
+  createObjetivoSchema,
+  updateObjetivoSchema,
+  vincularObjetivoSchema
+} = require('../validations/schemas');
+const { getRepository } = require('../repositories');
+
+const router = express.Router();
+
+// --- Sprints ---
+router.get('/sprints', requireAuth, async (_req, res, next) => {
+  try {
+    const sprints = await getRepository().listSprints();
+    res.json({ items: sprints });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/sprints', requireAuth, requireSystemsTeam, validateBody(createSprintSchema), async (req, res, next) => {
+  try {
+    const sprint = await getRepository().createSprint(req.body, req.currentUser);
+    res.status(201).json({ sprint });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/sprints/:id', requireAuth, requireSystemsTeam, validateBody(updateSprintSchema), async (req, res, next) => {
+  try {
+    const sprint = await getRepository().updateSprint(req.params.id, req.body, req.currentUser);
+    if (!sprint) return res.status(404).json({ error: 'Sprint no encontrado.' });
+    res.json({ sprint });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/sprints/:id/iniciar', requireAuth, requireSystemsTeam, async (req, res, next) => {
+  try {
+    const sprint = await getRepository().updateSprint(req.params.id, { estado: 'activo' }, req.currentUser);
+    if (!sprint) return res.status(404).json({ error: 'Sprint no encontrado.' });
+    res.json({ sprint });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/sprints/:id/cerrar', requireAuth, requireSystemsTeam, async (req, res, next) => {
+  try {
+    const sprint = await getRepository().updateSprint(req.params.id, { estado: 'cerrado' }, req.currentUser);
+    if (!sprint) return res.status(404).json({ error: 'Sprint no encontrado.' });
+    res.json({ sprint });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// --- Kanban ---
+router.get('/kanban', requireAuth, requireSystemsTeam, async (req, res, next) => {
+  try {
+    const board = await getRepository().getKanbanData({
+      sprint_id: req.query.sprint_id || null,
+      tipo_solicitud_id: req.query.tipo_solicitud_id || null,
+      asignado_a_id: req.query.asignado_a_id || null,
+      q: req.query.q || ''
+    });
+    res.json(board);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/kanban/mover', requireAuth, requireSystemsTeam, validateBody(moverKanbanSchema), async (req, res, next) => {
+  try {
+    const updated = await getRepository().updateSolicitud(
+      req.body.solicitud_id,
+      { estado_id: req.body.estado_destino_id, orden_kanban: req.body.orden_kanban },
+      req.currentUser
+    );
+    if (!updated) return res.status(404).json({ error: 'Tarjeta no encontrada.' });
+    res.json({ solicitud: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// --- Objetivos Mensuales ---
+router.get('/objetivos', requireAuth, requireSystemsTeam, async (req, res, next) => {
+  try {
+    const items = await getRepository().listObjetivos({
+      usuario_id: req.query.usuario_id || null,
+      anio: req.query.anio || null,
+      mes: req.query.mes || null
+    });
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/objetivos', requireAuth, requireSystemsTeam, validateBody(createObjetivoSchema), async (req, res, next) => {
+  try {
+    const objetivo = await getRepository().createObjetivo(req.body, req.currentUser);
+    res.status(201).json({ objetivo });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/objetivos/:id', requireAuth, requireSystemsTeam, validateBody(updateObjetivoSchema), async (req, res, next) => {
+  try {
+    const objetivo = await getRepository().updateObjetivo(req.params.id, req.body, req.currentUser);
+    if (!objetivo) return res.status(404).json({ error: 'Objetivo no encontrado.' });
+    res.json({ objetivo });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/objetivos/:id', requireAuth, requireSystemsTeam, async (req, res, next) => {
+  try {
+    const ok = await getRepository().deleteObjetivo(req.params.id, req.currentUser);
+    if (!ok) return res.status(404).json({ error: 'Objetivo no encontrado.' });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/objetivos/:id/vincular', requireAuth, requireSystemsTeam, validateBody(vincularObjetivoSchema), async (req, res, next) => {
+  try {
+    const ok = await getRepository().linkSolicitudToObjetivo(req.params.id, req.body.solicitud_id);
+    if (!ok) return res.status(404).json({ error: 'Objetivo o solicitud no encontrada.' });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/objetivos/:id/vincular/:solicitudId', requireAuth, requireSystemsTeam, async (req, res, next) => {
+  try {
+    await getRepository().unlinkSolicitudFromObjetivo(req.params.id, req.params.solicitudId);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;

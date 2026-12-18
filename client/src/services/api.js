@@ -1,0 +1,71 @@
+import axios from 'axios';
+
+const baseURL =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD ? '/api' : 'http://localhost:5000/api');
+
+export const api = axios.create({
+  baseURL,
+  timeout: 25000
+});
+
+export const plannerApi = {
+  getMe: () => api.get('/me').then((r) => r.data.user),
+  getDashboard: () => api.get('/dashboard').then((r) => r.data),
+  getCatalogos: () => api.get('/catalogos').then((r) => r.data),
+
+  listSolicitudes: (params = {}) => api.get('/solicitudes', { params }).then((r) => r.data.items),
+  getSolicitud: (id) => api.get(`/solicitudes/${id}`).then((r) => r.data.solicitud),
+  createSolicitud: (payload) => api.post('/solicitudes', payload).then((r) => r.data),
+  updateSolicitud: (id, payload) => api.patch(`/solicitudes/${id}`, payload).then((r) => r.data.solicitud),
+  aprobarSolicitud: (id, comentario) => api.post(`/solicitudes/${id}/aprobar`, { comentario }).then((r) => r.data.solicitud),
+  rechazarSolicitud: (id, comentario) => api.post(`/solicitudes/${id}/rechazar`, { comentario }).then((r) => r.data.solicitud),
+  clonarSolicitud: (id, payload) => api.post(`/solicitudes/${id}/clonar`, payload).then((r) => r.data.solicitud),
+  addRelacion: (id, payload) => api.post(`/solicitudes/${id}/relaciones`, payload).then((r) => r.data.relacion),
+  deleteRelacion: (id, relId) => api.delete(`/solicitudes/${id}/relaciones/${relId}`).then((r) => r.data),
+  addNovedad: (id, payload) => api.post(`/solicitudes/${id}/novedades`, payload).then((r) => r.data),
+  uploadAdjuntos: (id, formData) =>
+    api.post(`/solicitudes/${id}/adjuntos`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    }).then((r) => r.data.adjuntos),
+  downloadAdjunto: (adjuntoId) =>
+    api.get(`/solicitudes/adjuntos/${adjuntoId}/download`, { responseType: 'blob' }),
+
+  listSprints: () => api.get('/sprints').then((r) => r.data.items),
+  createSprint: (payload) => api.post('/sprints', payload).then((r) => r.data.sprint),
+  iniciarSprint: (id) => api.post(`/sprints/${id}/iniciar`).then((r) => r.data.sprint),
+  cerrarSprint: (id) => api.post(`/sprints/${id}/cerrar`).then((r) => r.data.sprint),
+
+  getKanban: (params = {}) => api.get('/kanban', { params }).then((r) => r.data),
+  moverKanban: (payload) => api.patch('/kanban/mover', payload).then((r) => r.data.solicitud),
+
+  listObjetivos: (params = {}) => api.get('/objetivos', { params }).then((r) => r.data.items),
+  createObjetivo: (payload) => api.post('/objetivos', payload).then((r) => r.data.objetivo),
+  updateObjetivo: (id, payload) => api.patch(`/objetivos/${id}`, payload).then((r) => r.data.objetivo),
+  deleteObjetivo: (id) => api.delete(`/objetivos/${id}`).then((r) => r.data),
+  vincularObjetivo: (id, solicitudId) => api.post(`/objetivos/${id}/vincular`, { solicitud_id: solicitudId }).then((r) => r.data),
+  desvincularObjetivo: (id, solicitudId) => api.delete(`/objetivos/${id}/vincular/${solicitudId}`).then((r) => r.data),
+
+  getInformeAvances: (params = {}) => api.get('/informes/avances', { params }).then((r) => r.data),
+  getInformeGerencial: (params = {}) => api.get('/informes/gerencial', { params }).then((r) => r.data),
+  exportInformeCsv: (params = {}) => api.get('/informes/export-csv', { params, responseType: 'blob' }),
+  enviarInforme: (payload) => api.post('/informes/enviar', payload).then((r) => r.data),
+
+  getConfiguraciones: () => api.get('/configuraciones').then((r) => r.data),
+  updateConfiguraciones: (configs) => api.put('/configuraciones', { configs }).then((r) => r.data),
+  testEmailConfig: (to) => api.post('/configuraciones/test-email', { to }).then((r) => r.data),
+  testTeamsConfig: (webhook_url) => api.post('/configuraciones/test-teams', { webhook_url }).then((r) => r.data),
+  testPush: () => api.post('/notifications/test-push').then((r) => r.data),
+
+  listUsuarios: () => api.get('/usuarios').then((r) => r.data.items),
+  updateUsuario: (id, payload) => api.patch(`/usuarios/${id}`, payload).then((r) => r.data.usuario),
+  listNotificadores: () => api.get('/notificadores').then((r) => r.data.items),
+  saveNotificador: (payload) => api.post('/notificadores', payload).then((r) => r.data.notificador),
+  deleteNotificador: (id) => api.delete(`/notificadores/${id}`).then((r) => r.data),
+  listReglasAprobacion: () => api.get('/reglas-aprobacion').then((r) => r.data.items),
+  createReglaAprobacion: (payload) => api.post('/reglas-aprobacion', payload).then((r) => r.data.regla),
+  deleteReglaAprobacion: (id) => api.delete(`/reglas-aprobacion/${id}`).then((r) => r.data),
+  createArea: (payload) => api.post('/areas', payload).then((r) => r.data.area),
+  createTipoSolicitud: (payload) => api.post('/tipos-solicitud', payload).then((r) => r.data.tipo),
+  listAuditoria: (params = {}) => api.get('/auditoria', { params }).then((r) => r.data.items)
+};

@@ -1,0 +1,33 @@
+{
+  "name": "dy-planner-server",
+  "version": "1.0.0",
+  "description": "API REST Express / Netlify Functions para DY Planner (Don Yeyo S.A.)",
+  "main": "index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js",
+    "test": "node --test test/*.test.js",
+    "db:init": "node scripts/db-init.js",
+    "db:seed-demo": "node scripts/db-seed-demo.js",
+    "db:reset-demo": "node scripts/db-reset-demo.js"
+  },
+  "dependencies": {
+    "@don-yeyo/security-kit": "https://github.com/don-yeyo/dy-security-kit/archive/refs/tags/v1.1.0.tar.gz",
+    "cors": "^2.8.6",
+    "dotenv": "^17.3.1",
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.3.1",
+    "helmet": "^8.1.0",
+    "morgan": "^1.10.1",
+    "multer": "^2.0.2",
+    "mysql2": "^3.18.2",
+    "nodemailer": "^7.0.3",
+    "serverless-http": "^4.0.0",
+    "web-push": "^3.6.7",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}

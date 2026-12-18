@@ -1,0 +1,17 @@
+node_modules/
+server/node_modules/
+client/node_modules/
+client/dist/
+playwright-report/
+test-results/
+docs/
+.git/
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.template
+!**/.env.template
+bridge.log
+uploads/
+server/uploads/

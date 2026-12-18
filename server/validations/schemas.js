@@ -1,0 +1,206 @@
+'use strict';
+
+const { z } = require('zod');
+
+const NIVELES = ['solicitud', 'epica', 'tarea', 'subtarea'];
+const PRIORIDADES = ['baja', 'media', 'alta', 'critica'];
+const TIPOS_NOVEDAD = [
+  'mensaje_usuario',
+  'respuesta_sistemas',
+  'nota_interna',
+  'avance',
+  'cambio_estado',
+  'aprobacion',
+  'sistema'
+];
+const TIPOS_RELACION = [
+  'bloquea',
+  'es_bloqueada_por',
+  'depende_de',
+  'relacionada_con',
+  'duplica',
+  'clonada_de'
+];
+
+const nullableInt = z.preprocess(
+  (v) => (v === '' || v === null || v === undefined ? null : Number(v)),
+  z.number().int().positive().nullable()
+);
+
+const optionalNullableInt = nullableInt.optional();
+
+const createSolicitudSchema = z.object({
+  titulo: z.string().trim().min(3, 'El título debe tener al menos 3 caracteres.').max(255),
+  descripcion: z.string().trim().min(5, 'La descripción es obligatoria.'),
+  nivel_jerarquia: z.enum(NIVELES).default('solicitud'),
+  tipo_solicitud_id: z.coerce.number().int().positive(),
+  categoria_id: optionalNullableInt,
+  area_id: optionalNullableInt,
+  padre_id: optionalNullableInt,
+  epica_id: optionalNullableInt,
+  sprint_id: optionalNullableInt,
+  objetivo_id: optionalNullableInt,
+  asignado_a_id: optionalNullableInt,
+  prioridad_usuario: z.enum(PRIORIDADES).default('media'),
+  prioridad_sistemas: z.enum(PRIORIDADES).nullable().optional(),
+  justificacion_prioridad: z.string().trim().max(2000).nullable().optional(),
+  fecha_necesidad: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal('').transform(() => null)),
+  estimacion_horas: z.preprocess(
+    (v) => (v === '' || v === null || v === undefined ? null : Number(v)),
+    z.number().min(0).max(5000).nullable().optional()
+  ),
+  solucion_propuesta: z.string().trim().max(10000).nullable().optional(),
+  datos_dinamicos_json: z.record(z.string(), z.any()).optional().default({}),
+  seguidores_ids: z.array(z.coerce.number().int().positive()).optional().default([])
+});
+
+const updateSolicitudSchema = z.object({
+  titulo: z.string().trim().min(3).max(255).optional(),
+  descripcion: z.string().trim().min(3).optional(),
+  tipo_solicitud_id: z.coerce.number().int().positive().optional(),
+  categoria_id: optionalNullableInt,
+  area_id: optionalNullableInt,
+  padre_id: optionalNullableInt,
+  epica_id: optionalNullableInt,
+  sprint_id: optionalNullableInt,
+  objetivo_id: optionalNullableInt,
+  asignado_a_id: optionalNullableInt,
+  estado_id: z.coerce.number().int().positive().optional(),
+  prioridad_usuario: z.enum(PRIORIDADES).optional(),
+  prioridad_sistemas: z.enum(PRIORIDADES).nullable().optional(),
+  justificacion_prioridad: z.string().trim().max(2000).nullable().optional(),
+  fecha_necesidad: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal('').transform(() => null)),
+  estimacion_horas: z.preprocess(
+    (v) => (v === '' || v === null || v === undefined ? null : Number(v)),
+    z.number().min(0).max(5000).nullable().optional()
+  ),
+  solucion_propuesta: z.string().trim().max(10000).nullable().optional(),
+  resumen_estado: z.string().trim().max(5000).nullable().optional(),
+  datos_dinamicos_json: z.record(z.string(), z.any()).optional()
+});
+
+const aprobacionSchema = z.object({
+  comentario: z.string().trim().max(500).optional().default('')
+});
+
+const clonarSchema = z.object({
+  titulo: z.string().trim().min(3).max(255).optional(),
+  incluir_subtareas: z.boolean().optional().default(true),
+  incluir_en_sprint_actual: z.boolean().optional().default(false)
+});
+
+const createRelacionSchema = z.object({
+  solicitud_destino_id: z.coerce.number().int().positive(),
+  tipo_relacion: z.enum(TIPOS_RELACION)
+});
+
+const createNovedadSchema = z.object({
+  tipo_novedad: z.enum(TIPOS_NOVEDAD),
+  visibilidad: z.enum(['publica', 'interna']).optional(),
+  contenido: z.string().trim().min(1, 'El contenido de la novedad es obligatorio.').max(20000),
+  horas_hombre: z.coerce.number().min(0).max(999.9).optional().default(0),
+  url_referencia: z.string().trim().url('URL inválida').max(1024).nullable().optional().or(z.literal('').transform(() => null)),
+  notificar_email: z.boolean().optional(),
+  notificar_teams: z.boolean().optional()
+});
+
+const createSprintSchema = z.object({
+  codigo: z.string().trim().min(2).max(40).optional(),
+  nombre: z.string().trim().min(3).max(120),
+  objetivo_sprint: z.string().trim().max(2000).optional().default(''),
+  fecha_inicio: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  fecha_fin: z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+});
+
+const updateSprintSchema = z.object({
+  nombre: z.string().trim().min(3).max(120).optional(),
+  objetivo_sprint: z.string().trim().max(2000).optional(),
+  fecha_inicio: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  fecha_fin: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  estado: z.enum(['planificado', 'activo', 'cerrado']).optional()
+});
+
+const moverKanbanSchema = z.object({
+  solicitud_id: z.coerce.number().int().positive(),
+  estado_destino_id: z.coerce.number().int().positive(),
+  orden_kanban: z.coerce.number().int().min(0).optional().default(0)
+});
+
+const createObjetivoSchema = z.object({
+  usuario_id: z.coerce.number().int().positive(),
+  anio: z.coerce.number().int().min(2024).max(2035),
+  mes: z.coerce.number().int().min(1).max(12),
+  titulo: z.string().trim().min(3).max(180),
+  descripcion: z.string().trim().max(2000).optional().default(''),
+  peso_porcentaje: z.coerce.number().int().min(1).max(100).optional().default(25),
+  estado: z.enum(['pendiente', 'en_progreso', 'cumplido', 'cancelado']).optional().default('en_progreso'),
+  progreso_porcentaje: z.coerce.number().int().min(0).max(100).optional().default(0)
+});
+
+const updateObjetivoSchema = createObjetivoSchema.partial();
+
+const vincularObjetivoSchema = z.object({
+  solicitud_id: z.coerce.number().int().positive()
+});
+
+const updateUserAdminSchema = z.object({
+  nombre: z.string().trim().min(2).max(160).optional(),
+  area_id: optionalNullableInt,
+  cargo: z.string().trim().max(120).nullable().optional(),
+  activo: z.boolean().optional(),
+  roles: z.array(z.string().trim().min(2).max(40)).min(1).optional()
+});
+
+const notificadorSchema = z.object({
+  usuario_id: z.coerce.number().int().positive(),
+  notificado_usuario_id: z.coerce.number().int().positive(),
+  area_id: optionalNullableInt,
+  requiere_aprobacion: z.boolean().optional().default(false),
+  notificar_creacion: z.boolean().optional().default(true),
+  notificar_respuestas: z.boolean().optional().default(true)
+});
+
+const reglaAprobacionSchema = z.object({
+  area_id: optionalNullableInt,
+  usuario_id: optionalNullableInt,
+  tipo_solicitud_id: optionalNullableInt,
+  aprobador_usuario_id: z.coerce.number().int().positive(),
+  requiere_aprobacion: z.boolean().default(true),
+  orden_aprobacion: z.coerce.number().int().min(1).max(10).optional().default(1),
+  activo: z.boolean().optional().default(true)
+});
+
+const updateConfigSchema = z.object({
+  configs: z.record(z.string(), z.any())
+});
+
+const enviarInformeSchema = z.object({
+  tipo: z.enum(['avances', 'gerencial']),
+  desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  hasta: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  solicitud_id: optionalNullableInt,
+  area_id: optionalNullableInt,
+  asignado_a_id: optionalNullableInt,
+  destinatarios: z.array(z.string().email()).optional(),
+  enviar_teams: z.boolean().optional().default(false)
+});
+
+module.exports = {
+  createSolicitudSchema,
+  updateSolicitudSchema,
+  aprobacionSchema,
+  clonarSchema,
+  createRelacionSchema,
+  createNovedadSchema,
+  createSprintSchema,
+  updateSprintSchema,
+  moverKanbanSchema,
+  createObjetivoSchema,
+  updateObjetivoSchema,
+  vincularObjetivoSchema,
+  updateUserAdminSchema,
+  notificadorSchema,
+  reglaAprobacionSchema,
+  updateConfigSchema,
+  enviarInformeSchema
+};

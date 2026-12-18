@@ -1,0 +1,1818 @@
+'use strict';
+
+const crypto = require('node:crypto');
+
+function clone(obj) {
+  return obj === undefined ? undefined : JSON.parse(JSON.stringify(obj));
+}
+
+function nowIso() {
+  return new Date().toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function addHoursIso(hours) {
+  return new Date(Date.now() + hours * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+const RELATION_INVERSES = {
+  bloquea: 'es_bloqueada_por',
+  es_bloqueada_por: 'bloquea'
+};
+
+class MemoryRepository {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this.seq = {
+      areas: 10,
+      usuarios: 20,
+      notificadores: 10,
+      reglas: 10,
+      sprints: 10,
+      objetivos: 10,
+      solicitudes: 100,
+      relaciones: 20,
+      novedades: 50,
+      adjuntos: 20,
+      notificaciones_log: 10,
+      push: 10,
+      auditoria: 100,
+      tipos: 20,
+      categorias: 20
+    };
+
+    this.areas = [
+      { id: 1, codigo: 'SISTEMAS', nombre: 'Sistemas y Tecnología', descripcion: 'Desarrollo, soporte, infraestructura y proyectos IT', requiere_aprobacion_default: false, activo: true },
+      { id: 2, codigo: 'PRODUCCION', nombre: 'Producción y Planta', descripcion: 'Operaciones industriales y líneas de elaboración', requiere_aprobacion_default: true, activo: true },
+      { id: 3, codigo: 'ADMINISTRACION', nombre: 'Administración y Finanzas', descripcion: 'Contabilidad, pagos, tesorería y facturación', requiere_aprobacion_default: true, activo: true },
+      { id: 4, codigo: 'COMERCIAL', nombre: 'Comercial y Ventas', descripcion: 'Preventa, facturación comercial y distribución', requiere_aprobacion_default: false, activo: true },
+      { id: 5, codigo: 'LOGISTICA', nombre: 'Logística y Depósito', descripcion: 'Control de stock, despachos y transporte', requiere_aprobacion_default: true, activo: true }
+    ];
+
+    this.roles = [
+      { id: 1, codigo: 'solicitante', nombre: 'Solicitante', descripcion: 'Usuario estándar que registra y sigue sus solicitudes', es_equipo_sistemas: false },
+      { id: 2, codigo: 'responsable', nombre: 'Responsable / Líder', descripcion: 'Jefe o líder de área notificado y aprobador de colaboradores', es_equipo_sistemas: false },
+      { id: 3, codigo: 'sysadmin', nombre: 'SysAdmin', descripcion: 'Control total del sistema, configuraciones y auditoría', es_equipo_sistemas: true },
+      { id: 4, codigo: 'hardware', nombre: 'Hardware', descripcion: 'Soporte y mantenimiento de equipamiento físico', es_equipo_sistemas: true },
+      { id: 5, codigo: 'software', nombre: 'Software', descripcion: 'Desarrollo, ERP y mantenimiento de aplicaciones', es_equipo_sistemas: true },
+      { id: 6, codigo: 'helpdesk', nombre: 'Helpdesk', descripcion: 'Mesa de ayuda de primer y segundo nivel', es_equipo_sistemas: true },
+      { id: 7, codigo: 'proyectos', nombre: 'Proyectos', descripcion: 'Gestión de backlog, sprints, épicas y objetivos', es_equipo_sistemas: true }
+    ];
+
+    this.usuarios = [
+      { id: 1, email: 'gabriel@donyeyo.com.ar', nombre: 'Gabriel Tonelli', area_id: 1, cargo: 'Gerente de Sistemas', teams_user_id: null, activo: true, roles: ['sysadmin', 'proyectos', 'software'] },
+      { id: 2, email: 'soporte@donyeyo.com.ar', nombre: 'Lucía Fernández', area_id: 1, cargo: 'Analista Helpdesk & Hardware', teams_user_id: null, activo: true, roles: ['helpdesk', 'hardware'] },
+      { id: 3, email: 'dev@donyeyo.com.ar', nombre: 'Martín Gómez', area_id: 1, cargo: 'Desarrollador Fullstack', teams_user_id: null, activo: true, roles: ['software', 'proyectos'] },
+      { id: 4, email: 'jefe.produccion@donyeyo.com.ar', nombre: 'Carlos Pereyra', area_id: 2, cargo: 'Jefe de Producción', teams_user_id: null, activo: true, roles: ['responsable', 'solicitante'] },
+      { id: 5, email: 'operario@donyeyo.com.ar', nombre: 'Ana Martínez', area_id: 2, cargo: 'Supervisora de Línea', teams_user_id: null, activo: true, roles: ['solicitante'] },
+      { id: 6, email: 'admin.finanzas@donyeyo.com.ar', nombre: 'Sofía Ruiz', area_id: 3, cargo: 'Analista Contable', teams_user_id: null, activo: true, roles: ['solicitante'] },
+      { id: 7, email: 'jefe.admin@donyeyo.com.ar', nombre: 'Roberto Díaz', area_id: 3, cargo: 'Gerente Administrativo', teams_user_id: null, activo: true, roles: ['responsable', 'solicitante'] }
+    ];
+
+    this.usuario_notificadores = [
+      { id: 1, usuario_id: 5, notificado_usuario_id: 4, area_id: 2, requiere_aprobacion: true, notificar_creacion: true, notificar_respuestas: true, activo: true },
+      { id: 2, usuario_id: 6, notificado_usuario_id: 7, area_id: 3, requiere_aprobacion: true, notificar_creacion: true, notificar_respuestas: true, activo: true }
+    ];
+
+    this.reglas_aprobacion = [
+      { id: 1, area_id: 2, usuario_id: null, tipo_solicitud_id: 4, aprobador_usuario_id: 4, requiere_aprobacion: true, orden_aprobacion: 1, activo: true },
+      { id: 2, area_id: 3, usuario_id: 6, tipo_solicitud_id: null, aprobador_usuario_id: 7, requiere_aprobacion: true, orden_aprobacion: 1, activo: true }
+    ];
+
+    this.workflows = [
+      { id: 1, codigo: 'WF_ESTANDAR', nombre: 'Workflow Estándar Sistemas', descripcion: 'Flujo ágil para soporte y proyectos', es_default: true, activo: true }
+    ];
+
+    this.workflow_estados = [
+      { id: 1, workflow_id: 1, codigo: 'NUEVA', nombre: 'Nueva', tipo_estado: 'pendiente', color_hex: '#64748b', orden: 1, es_inicial: true, es_final: false, visible_en_kanban: true },
+      { id: 2, workflow_id: 1, codigo: 'PEND_APROBACION', nombre: 'Pend. Aprobación', tipo_estado: 'pendiente', color_hex: '#f59e0b', orden: 2, es_inicial: false, es_final: false, visible_en_kanban: true },
+      { id: 3, workflow_id: 1, codigo: 'ANALISIS', nombre: 'En Análisis', tipo_estado: 'en_curso', color_hex: '#0284c7', orden: 3, es_inicial: false, es_final: false, visible_en_kanban: true },
+      { id: 4, workflow_id: 1, codigo: 'EN_PROGRESO', nombre: 'En Progreso', tipo_estado: 'en_curso', color_hex: '#2563eb', orden: 4, es_inicial: false, es_final: false, visible_en_kanban: true },
+      { id: 5, workflow_id: 1, codigo: 'BLOQUEADA', nombre: 'Bloqueada', tipo_estado: 'bloqueado', color_hex: '#e40521', orden: 5, es_inicial: false, es_final: false, visible_en_kanban: true },
+      { id: 6, workflow_id: 1, codigo: 'REVISION', nombre: 'En Revisión / UAT', tipo_estado: 'revision', color_hex: '#7c3aed', orden: 6, es_inicial: false, es_final: false, visible_en_kanban: true },
+      { id: 7, workflow_id: 1, codigo: 'RESUELTA', nombre: 'Resuelta / Cerrada', tipo_estado: 'completado', color_hex: '#10b981', orden: 7, es_inicial: false, es_final: true, visible_en_kanban: true },
+      { id: 8, workflow_id: 1, codigo: 'RECHAZADA', nombre: 'Rechazada / Cancelada', tipo_estado: 'cancelado', color_hex: '#ef4444', orden: 8, es_inicial: false, es_final: true, visible_en_kanban: false }
+    ];
+
+    this.workflow_transiciones = [
+      { id: 1, workflow_id: 1, estado_origen_id: 1, estado_destino_id: 2 },
+      { id: 2, workflow_id: 1, estado_origen_id: 1, estado_destino_id: 3 },
+      { id: 3, workflow_id: 1, estado_origen_id: 1, estado_destino_id: 4 },
+      { id: 4, workflow_id: 1, estado_origen_id: 1, estado_destino_id: 8 },
+      { id: 5, workflow_id: 1, estado_origen_id: 2, estado_destino_id: 3 },
+      { id: 6, workflow_id: 1, estado_origen_id: 2, estado_destino_id: 8 },
+      { id: 7, workflow_id: 1, estado_origen_id: 3, estado_destino_id: 4 },
+      { id: 8, workflow_id: 1, estado_origen_id: 3, estado_destino_id: 5 },
+      { id: 9, workflow_id: 1, estado_origen_id: 3, estado_destino_id: 8 },
+      { id: 10, workflow_id: 1, estado_origen_id: 4, estado_destino_id: 5 },
+      { id: 11, workflow_id: 1, estado_origen_id: 4, estado_destino_id: 6 },
+      { id: 12, workflow_id: 1, estado_origen_id: 4, estado_destino_id: 7 },
+      { id: 13, workflow_id: 1, estado_origen_id: 5, estado_destino_id: 3 },
+      { id: 14, workflow_id: 1, estado_origen_id: 5, estado_destino_id: 4 },
+      { id: 15, workflow_id: 1, estado_origen_id: 6, estado_destino_id: 4 },
+      { id: 16, workflow_id: 1, estado_origen_id: 6, estado_destino_id: 7 },
+      { id: 17, workflow_id: 1, estado_origen_id: 7, estado_destino_id: 4 }
+    ];
+
+    this.categorias_solicitud = [
+      { id: 1, codigo: 'SOPORTE_SW', nombre: 'Soporte sobre Sistemas Existentes', grupo: 'software', activo: true },
+      { id: 2, codigo: 'SOPORTE_HW', nombre: 'Mantenimiento y Reparación de Hardware', grupo: 'hardware', activo: true },
+      { id: 3, codigo: 'INFRA_RED', nombre: 'Infraestructura, Redes y Accesos', grupo: 'infraestructura', activo: true },
+      { id: 4, codigo: 'PROYECTO_NUEVO', nombre: 'Nuevos Proyectos y Mejoras Evolutivas', grupo: 'proyecto', activo: true }
+    ];
+
+    this.tipos_solicitud = [
+      {
+        id: 1,
+        codigo: 'SOPORTE_SOFTWARE',
+        nombre: 'Soporte de Software / ERP',
+        categoria: 'software',
+        descripcion: 'Incidencias o consultas sobre sistemas existentes',
+        workflow_id: 1,
+        sla_horas_objetivo: 16,
+        requiere_aprobacion_default: false,
+        activo: true,
+        esquema_campos_json: [
+          { key: 'sistema_afectado', label: 'Sistema / Aplicación afectada', type: 'select', required: true, options: ['ERP Finnegans', 'DY Shigma', 'DY Comex', 'Control Ingresos/Egresos', 'Office 365 / Email', 'Otro'] },
+          { key: 'modulo_pantalla', label: 'Módulo o pantalla', type: 'text', required: false, placeholder: 'Ej: Facturación / Remitos' },
+          { key: 'usuarios_impactados', label: 'Cantidad de usuarios impactados', type: 'select', required: true, options: ['Solo yo', 'Mi sector', 'Toda la empresa'] },
+          { key: 'pasos_reproducir', label: 'Pasos para reproducir el problema', type: 'textarea', required: false, placeholder: 'Describí qué estabas haciendo cuando ocurrió' }
+        ]
+      },
+      {
+        id: 2,
+        codigo: 'SOPORTE_HARDWARE',
+        nombre: 'Soporte y Mantenimiento de Hardware',
+        categoria: 'hardware',
+        descripcion: 'Fallas, mantenimiento o reemplazo de equipamiento físico',
+        workflow_id: 1,
+        sla_horas_objetivo: 24,
+        requiere_aprobacion_default: false,
+        activo: true,
+        esquema_campos_json: [
+          { key: 'tipo_equipo', label: 'Tipo de equipo', type: 'select', required: true, options: ['Notebook / PC', 'Impresora / Etiquetadora', 'Colector / Lector código barras', 'Teléfono IP / Celular', 'Balanza / Periférico planta'] },
+          { key: 'codigo_inventario', label: 'Nro. de inventario / serie', type: 'text', required: false, placeholder: 'Ej: DY-PC-042' },
+          { key: 'ubicacion_fisica', label: 'Ubicación física', type: 'text', required: true, placeholder: 'Ej: Planta - Sector Empaque' },
+          { key: 'equipo_operativo', label: '¿El equipo sigue operativo?', type: 'select', required: true, options: ['No, totalmente detenido', 'Funciona con fallas', 'Sí, preventivo'] }
+        ]
+      },
+      {
+        id: 3,
+        codigo: 'INFRAESTRUCTURA',
+        nombre: 'Infraestructura, Redes y Accesos',
+        categoria: 'infraestructura',
+        descripcion: 'Alta/baja de usuarios, VPN, permisos, Wi-Fi o servidores',
+        workflow_id: 1,
+        sla_horas_objetivo: 24,
+        requiere_aprobacion_default: true,
+        activo: true,
+        esquema_campos_json: [
+          { key: 'tipo_requerimiento', label: 'Tipo de gestión', type: 'select', required: true, options: ['Nuevo acceso / usuario', 'Permiso carpeta / SharePoint', 'VPN / Acceso remoto', 'Wi-Fi / Conectividad', 'Otro infraestructura'] },
+          { key: 'usuario_beneficiario', label: 'Usuario o puesto beneficiario', type: 'text', required: true, placeholder: 'Nombre completo o email' },
+          { key: 'alcance_temporal', label: '¿Es acceso permanente o temporal?', type: 'select', required: true, options: ['Permanente', 'Temporal'] }
+        ]
+      },
+      {
+        id: 4,
+        codigo: 'NUEVO_PROYECTO',
+        nombre: 'Nuevo Proyecto o Mejora Evolutiva',
+        categoria: 'proyecto',
+        descripcion: 'Requerimiento de nuevo desarrollo, automatización o integración',
+        workflow_id: 1,
+        sla_horas_objetivo: 120,
+        requiere_aprobacion_default: true,
+        activo: true,
+        esquema_campos_json: [
+          { key: 'objetivo_negocio', label: 'Objetivo de negocio esperado', type: 'textarea', required: true, placeholder: '¿Qué problema resuelve o qué ahorro genera?' },
+          { key: 'impacto_estimado', label: 'Impacto en el negocio', type: 'select', required: true, options: ['Alto - Estratégico / Regulatorio', 'Medio - Eficiencia operativa', 'Bajo - Mejora visual / menor'] },
+          { key: 'frecuencia_uso', label: 'Frecuencia de uso esperada', type: 'select', required: false, options: ['Diaria', 'Semanal', 'Mensual', 'Eventual'] }
+        ]
+      },
+      {
+        id: 5,
+        codigo: 'EPICA',
+        nombre: 'Épica de Proyecto',
+        categoria: 'proyecto',
+        descripcion: 'Iniciativa mayor que agrupa tareas y solicitudes',
+        workflow_id: 1,
+        sla_horas_objetivo: 240,
+        requiere_aprobacion_default: false,
+        activo: true,
+        esquema_campos_json: [
+          { key: 'sponsor_area', label: 'Sponsor / Líder de negocio', type: 'text', required: false, placeholder: 'Responsable del área' },
+          { key: 'hito_clave', label: 'Hito clave / Entregable', type: 'text', required: false, placeholder: 'Ej: Salida a producción Fase 1' }
+        ]
+      },
+      {
+        id: 6,
+        codigo: 'TAREA',
+        nombre: 'Tarea Técnica / Operativa',
+        categoria: 'proyecto',
+        descripcion: 'Unidad ejecutable en Sprint o Kanban',
+        workflow_id: 1,
+        sla_horas_objetivo: 48,
+        requiere_aprobacion_default: false,
+        activo: true,
+        esquema_campos_json: [
+          { key: 'componente', label: 'Componente / Repositorio', type: 'text', required: false, placeholder: 'Ej: API / Frontend' }
+        ]
+      },
+      {
+        id: 7,
+        codigo: 'SUBTAREA',
+        nombre: 'Subtarea',
+        categoria: 'proyecto',
+        descripcion: 'Desglose puntual dentro de una tarea o solicitud',
+        workflow_id: 1,
+        sla_horas_objetivo: 24,
+        requiere_aprobacion_default: false,
+        activo: true,
+        esquema_campos_json: []
+      }
+    ];
+
+    this.sprints = [
+      { id: 1, codigo: 'SPR-2026-12', nombre: 'Sprint 12 · Cierre Diciembre', objetivo_sprint: 'Estabilizar portal de solicitudes y cerrar pendientes de Planta', fecha_inicio: '2026-12-07', fecha_fin: '2026-12-20', estado: 'activo', creado_por_id: 1 },
+      { id: 2, codigo: 'SPR-2027-01', nombre: 'Sprint 13 · Arranque Enero 2027', objetivo_sprint: 'Integración ERP Finnegans y automatización de remitos', fecha_inicio: '2027-01-04', fecha_fin: '2027-01-17', estado: 'planificado', creado_por_id: 1 }
+    ];
+
+    this.objetivos = [
+      { id: 1, usuario_id: 1, anio: 2027, mes: 1, titulo: 'Lanzamiento integral DY Planner y portal de autoservicio', descripcion: 'Centralizar 100% de tickets y proyectos IT con métricas de SLA', peso_porcentaje: 40, estado: 'en_progreso', progreso_porcentaje: 65, creado_por_id: 1 },
+      { id: 2, usuario_id: 1, anio: 2027, mes: 1, titulo: 'Automatización de trazabilidad en Planta Empaque', descripcion: 'Reducir tiempos muertos de etiquetadoras y balanzas', peso_porcentaje: 35, estado: 'en_progreso', progreso_porcentaje: 40, creado_por_id: 1 },
+      { id: 3, usuario_id: 3, anio: 2027, mes: 1, titulo: 'Integración API Finnegans Facturación', descripcion: 'Eliminar carga manual de comprobantes', peso_porcentaje: 50, estado: 'en_progreso', progreso_porcentaje: 50, creado_por_id: 1 }
+    ];
+
+    const tNow = nowIso();
+    this.solicitudes = [
+      {
+        id: 1,
+        codigo: 'DY-0001',
+        nivel_jerarquia: 'epica',
+        padre_id: null,
+        epica_id: null,
+        tipo_solicitud_id: 5,
+        categoria_id: 4,
+        area_id: 1,
+        solicitante_id: 1,
+        asignado_a_id: 1,
+        creado_por_id: 1,
+        sprint_id: 1,
+        objetivo_id: 1,
+        workflow_id: 1,
+        estado_id: 4,
+        orden_kanban: 1,
+        titulo: 'Implementación Portal Unificado de Sistemas (DY Planner)',
+        descripcion: 'Unificar soporte técnico, mantenimiento de hardware y planificación ágil de proyectos en una sola plataforma corporativa.',
+        datos_dinamicos_json: { sponsor_area: 'Dirección / Sistemas', hito_clave: 'Go-live Enero 2027' },
+        prioridad_usuario: 'alta',
+        prioridad_sistemas: 'critica',
+        justificacion_prioridad: 'Objetivo estratégico Q1 2027 para trazabilidad de gerencia.',
+        requiere_aprobacion: false,
+        estado_aprobacion: 'no_requerida',
+        aprobado_por_id: null,
+        fecha_aprobacion: null,
+        comentario_aprobacion: null,
+        fecha_necesidad: '2027-01-15',
+        fecha_limite_sla: addHoursIso(240),
+        estimacion_horas: 80,
+        horas_registradas: 24,
+        solucion_propuesta: 'Despliegue progresivo por módulos con SSO Entra ID.',
+        resumen_estado: 'En desarrollo avanzado con pruebas E2E.',
+        clonada_desde_id: null,
+        creado_en: tNow,
+        actualizado_en: tNow,
+        cerrado_en: null
+      },
+      {
+        id: 2,
+        codigo: 'DY-0002',
+        nivel_jerarquia: 'tarea',
+        padre_id: 1,
+        epica_id: 1,
+        tipo_solicitud_id: 6,
+        categoria_id: 4,
+        area_id: 1,
+        solicitante_id: 1,
+        asignado_a_id: 3,
+        creado_por_id: 1,
+        sprint_id: 1,
+        objetivo_id: 1,
+        workflow_id: 1,
+        estado_id: 4,
+        orden_kanban: 1,
+        titulo: 'Configurar tablero Kanban y workflow de transiciones',
+        descripcion: 'Permitir movimiento de tarjetas entre estados respetando transiciones y roles permitidos.',
+        datos_dinamicos_json: { componente: 'Frontend + Backend Kanban' },
+        prioridad_usuario: 'alta',
+        prioridad_sistemas: 'alta',
+        justificacion_prioridad: 'Habilita seguimiento diario del Sprint 12.',
+        requiere_aprobacion: false,
+        estado_aprobacion: 'no_requerida',
+        aprobado_por_id: null,
+        fecha_aprobacion: null,
+        comentario_aprobacion: null,
+        fecha_necesidad: '2026-12-20',
+        fecha_limite_sla: addHoursIso(48),
+        estimacion_horas: 16,
+        horas_registradas: 6.5,
+        solucion_propuesta: null,
+        resumen_estado: 'En progreso en rama principal.',
+        clonada_desde_id: null,
+        creado_en: tNow,
+        actualizado_en: tNow,
+        cerrado_en: null
+      },
+      {
+        id: 3,
+        codigo: 'DY-0003',
+        nivel_jerarquia: 'solicitud',
+        padre_id: null,
+        epica_id: null,
+        tipo_solicitud_id: 2,
+        categoria_id: 2,
+        area_id: 2,
+        solicitante_id: 5,
+        asignado_a_id: 2,
+        creado_por_id: 5,
+        sprint_id: 1,
+        objetivo_id: 2,
+        workflow_id: 1,
+        estado_id: 3,
+        orden_kanban: 1,
+        titulo: 'Impresora Zebra de Línea 2 imprime etiquetas desalineadas',
+        descripcion: 'Desde esta mañana la etiquetadora térmica de línea 2 corta el código de barras en el margen derecho.',
+        datos_dinamicos_json: { tipo_equipo: 'Impresora / Etiquetadora', codigo_inventario: 'DY-ZEB-008', ubicacion_fisica: 'Planta - Empaque Línea 2', equipo_operativo: 'Funciona con fallas' },
+        prioridad_usuario: 'critica',
+        prioridad_sistemas: 'alta',
+        justificacion_prioridad: 'Afecta despacho de producción en línea 2.',
+        requiere_aprobacion: false,
+        estado_aprobacion: 'no_requerida',
+        aprobado_por_id: null,
+        fecha_aprobacion: null,
+        comentario_aprobacion: null,
+        fecha_necesidad: '2026-12-18',
+        fecha_limite_sla: addHoursIso(16),
+        estimacion_horas: 3,
+        horas_registradas: 1.5,
+        solucion_propuesta: 'Calibrar sensor de gap y actualizar driver térmico.',
+        resumen_estado: 'Helpdesk revisando calibración.',
+        clonada_desde_id: null,
+        creado_en: tNow,
+        actualizado_en: tNow,
+        cerrado_en: null
+      },
+      {
+        id: 4,
+        codigo: 'DY-0004',
+        nivel_jerarquia: 'solicitud',
+        padre_id: null,
+        epica_id: null,
+        tipo_solicitud_id: 4,
+        categoria_id: 4,
+        area_id: 3,
+        solicitante_id: 6,
+        asignado_a_id: null,
+        creado_por_id: 6,
+        sprint_id: null,
+        objetivo_id: null,
+        workflow_id: 1,
+        estado_id: 2,
+        orden_kanban: 1,
+        titulo: 'Reporte automático de conciliación bancaria semanal',
+        descripcion: 'Solicitamos automatizar el cruce de extractos bancarios contra cobranzas en Finnegans.',
+        datos_dinamicos_json: { objetivo_negocio: 'Ahorrar 6 horas semanales de conciliación manual', impacto_estimado: 'Alto - Estratégico / Regulatorio', frecuencia_uso: 'Semanal' },
+        prioridad_usuario: 'alta',
+        prioridad_sistemas: null,
+        justificacion_prioridad: null,
+        requiere_aprobacion: true,
+        estado_aprobacion: 'pendiente',
+        aprobado_por_id: null,
+        fecha_aprobacion: null,
+        comentario_aprobacion: null,
+        fecha_necesidad: '2027-01-30',
+        fecha_limite_sla: addHoursIso(120),
+        estimacion_horas: null,
+        horas_registradas: 0,
+        solucion_propuesta: null,
+        resumen_estado: 'Aguardando aprobación del Gerente Administrativo.',
+        clonada_desde_id: null,
+        creado_en: tNow,
+        actualizado_en: tNow,
+        cerrado_en: null
+      },
+      {
+        id: 5,
+        codigo: 'DY-0005',
+        nivel_jerarquia: 'subtarea',
+        padre_id: 2,
+        epica_id: 1,
+        tipo_solicitud_id: 7,
+        categoria_id: 4,
+        area_id: 1,
+        solicitante_id: 1,
+        asignado_a_id: 3,
+        creado_por_id: 1,
+        sprint_id: 1,
+        objetivo_id: 1,
+        workflow_id: 1,
+        estado_id: 7,
+        orden_kanban: 1,
+        titulo: 'Definir tabla de transiciones válidas en workflow',
+        descripcion: 'Implementar validación estricta de transiciones origen -> destino en backend.',
+        datos_dinamicos_json: {},
+        prioridad_usuario: 'media',
+        prioridad_sistemas: 'media',
+        justificacion_prioridad: null,
+        requiere_aprobacion: false,
+        estado_aprobacion: 'no_requerida',
+        aprobado_por_id: null,
+        fecha_aprobacion: null,
+        comentario_aprobacion: null,
+        fecha_necesidad: null,
+        fecha_limite_sla: addHoursIso(24),
+        estimacion_horas: 4,
+        horas_registradas: 3.5,
+        solucion_propuesta: 'Completado y verificado.',
+        resumen_estado: 'Cerrada',
+        clonada_desde_id: null,
+        creado_en: tNow,
+        actualizado_en: tNow,
+        cerrado_en: tNow
+      }
+    ];
+
+    this.objetivo_solicitudes = [
+      { objetivo_id: 1, solicitud_id: 1 },
+      { objetivo_id: 1, solicitud_id: 2 },
+      { objetivo_id: 2, solicitud_id: 3 }
+    ];
+
+    this.solicitud_relaciones = [
+      { id: 1, solicitud_origen_id: 5, solicitud_destino_id: 2, tipo_relacion: 'bloquea', creado_por_id: 1, creado_en: tNow },
+      { id: 2, solicitud_origen_id: 2, solicitud_destino_id: 5, tipo_relacion: 'es_bloqueada_por', creado_por_id: 1, creado_en: tNow }
+    ];
+
+    this.solicitud_seguidores = [
+      { solicitud_id: 3, usuario_id: 4, motivo: 'notificador_automatico', creado_en: tNow },
+      { solicitud_id: 4, usuario_id: 7, motivo: 'aprobador', creado_en: tNow }
+    ];
+
+    this.novedades = [
+      {
+        id: 1,
+        solicitud_id: 3,
+        tipo_novedad: 'respuesta_sistemas',
+        visibilidad: 'publica',
+        autor_id: 2,
+        contenido: 'Recibimos el reporte. Pasamos por Empaque Línea 2 a revisar la calibración del cabezal y el sensor de etiquetas.',
+        horas_hombre: 1.0,
+        url_referencia: null,
+        notificar_email: true,
+        email_enviado_en: tNow,
+        teams_enviado_en: null,
+        creado_en: tNow,
+        actualizado_en: tNow
+      },
+      {
+        id: 2,
+        solicitud_id: 3,
+        tipo_novedad: 'nota_interna',
+        visibilidad: 'interna',
+        autor_id: 2,
+        contenido: 'Nota interna IT: verificar si tenemos rodillo de repuesto Zebra ZT230 en pañol de sistemas.',
+        horas_hombre: 0.5,
+        url_referencia: null,
+        notificar_email: false,
+        email_enviado_en: null,
+        teams_enviado_en: null,
+        creado_en: tNow,
+        actualizado_en: tNow
+      },
+      {
+        id: 3,
+        solicitud_id: 2,
+        tipo_novedad: 'avance',
+        visibilidad: 'publica',
+        autor_id: 3,
+        contenido: 'Implementado modelo de columnas Kanban y validación de transiciones en API.',
+        horas_hombre: 6.5,
+        url_referencia: null,
+        notificar_email: false,
+        email_enviado_en: null,
+        teams_enviado_en: null,
+        creado_en: tNow,
+        actualizado_en: tNow
+      }
+    ];
+
+    this.adjuntos = [];
+    this.notificaciones_log = [];
+    this.push_subscriptions = [];
+    this.auditoria = [
+      {
+        id: 1,
+        tabla_nombre: 'solicitudes',
+        registro_id: '1',
+        operacion: 'INSERT',
+        usuario_actor: 'gabriel@donyeyo.com.ar',
+        datos_anteriores_json: null,
+        datos_nuevos_json: { codigo: 'DY-0001', titulo: 'Implementación Portal Unificado de Sistemas (DY Planner)' },
+        creado_en: tNow
+      }
+    ];
+
+    this.configuraciones = {
+      'general.nombre_sistema': { valor_json: { valor: 'DY Planner' }, categoria: 'general', descripcion: 'Nombre visible del portal', es_sensible: false },
+      'general.auto_asignar_codigo_prefijo': { valor_json: { valor: 'DY' }, categoria: 'general', descripcion: 'Prefijo de código de solicitud', es_sensible: false },
+      'sla.horas_por_prioridad': { valor_json: { critica: 4, alta: 16, media: 48, baja: 96 }, categoria: 'sla', descripcion: 'Horas SLA por prioridad Sistemas', es_sensible: false },
+      'adjuntos.extensiones_permitidas': { valor_json: ['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.txt', '.csv', '.xlsx', '.xls', '.docx', '.doc', '.pptx', '.zip', '.log'], categoria: 'adjuntos', descripcion: 'Extensiones permitidas', es_sensible: false },
+      'adjuntos.extensiones_bloqueadas': { valor_json: ['.exe', '.bat', '.cmd', '.msi', '.ps1', '.vbs', '.js', '.mjs', '.cjs', '.sh', '.dll', '.scr', '.jar', '.hta', '.com', '.pif', '.reg'], categoria: 'adjuntos', descripcion: 'Extensiones bloqueadas por seguridad', es_sensible: false },
+      'adjuntos.tamano_max_mb': { valor_json: { valor: 10 }, categoria: 'adjuntos', descripcion: 'Tamaño máximo de adjunto (MB)', es_sensible: false },
+      'notificaciones.email_al_responder': { valor_json: { habilitado: true, copiar_lideres: true }, categoria: 'notificaciones', descripcion: 'Email automático al responder una solicitud', es_sensible: false },
+      'notificaciones.teams_al_crear': { valor_json: { habilitado: true }, categoria: 'teams', descripcion: 'Enviar tarjeta Teams al crear solicitudes críticas', es_sensible: false },
+      'notificaciones.teams_al_responder': { valor_json: { habilitado: false }, categoria: 'teams', descripcion: 'Enviar tarjeta Teams en respuestas de Sistemas', es_sensible: false },
+      'informes.emails_destinatarios_periodicos': { valor_json: ['gerencia@donyeyo.com.ar', 'sistemas@donyeyo.com.ar'], categoria: 'informes', descripcion: 'Emails destinatarios de informes periódicos y gerenciales', es_sensible: false },
+      'informes.frecuencia_envio': { valor_json: { frecuencia: 'semanal', dia: 'lunes', hora: '08:30' }, categoria: 'informes', descripcion: 'Frecuencia de informes periódicos', es_sensible: false }
+    };
+  }
+
+  _audit(tabla, id, operacion, actor, antes = null, despues = null) {
+    this.auditoria.unshift({
+      id: ++this.seq.auditoria,
+      tabla_nombre: tabla,
+      registro_id: String(id),
+      operacion,
+      usuario_actor: actor || 'sistema@donyeyo.com.ar',
+      datos_anteriores_json: antes ? clone(antes) : null,
+      datos_nuevos_json: despues ? clone(despues) : null,
+      creado_en: nowIso()
+    });
+  }
+
+  _hydrateUser(u) {
+    if (!u) return null;
+    const area = this.areas.find((a) => a.id === u.area_id);
+    const es_lider = u.roles.includes('responsable') || this.usuario_notificadores.some((n) => n.notificado_usuario_id === u.id && n.activo);
+    return {
+      ...clone(u),
+      area_nombre: area ? area.nombre : null,
+      es_lider
+    };
+  }
+
+  _hydrateSolicitud(s) {
+    if (!s) return null;
+    const tipo = this.tipos_solicitud.find((t) => t.id === s.tipo_solicitud_id);
+    const cat = this.categorias_solicitud.find((c) => c.id === s.categoria_id);
+    const area = this.areas.find((a) => a.id === s.area_id);
+    const estado = this.workflow_estados.find((e) => e.id === s.estado_id);
+    const solicitante = this.usuarios.find((u) => u.id === s.solicitante_id);
+    const asignado = this.usuarios.find((u) => u.id === s.asignado_a_id);
+    const aprobador = this.usuarios.find((u) => u.id === s.aprobado_por_id);
+    const sprint = this.sprints.find((sp) => sp.id === s.sprint_id);
+    const objetivo = this.objetivos.find((o) => o.id === s.objetivo_id);
+    const epica = s.epica_id ? this.solicitudes.find((ep) => ep.id === s.epica_id) : null;
+    const padre = s.padre_id ? this.solicitudes.find((pa) => pa.id === s.padre_id) : null;
+    const bloqueadaPor = this.solicitud_relaciones.some(
+      (r) => r.solicitud_origen_id === s.id && r.tipo_relacion === 'es_bloqueada_por'
+    );
+
+    return {
+      ...clone(s),
+      tipo_codigo: tipo?.codigo || null,
+      tipo_nombre: tipo?.nombre || null,
+      tipo_categoria: tipo?.categoria || null,
+      categoria_nombre: cat?.nombre || null,
+      area_nombre: area?.nombre || null,
+      estado_codigo: estado?.codigo || null,
+      estado_nombre: estado?.nombre || null,
+      estado_tipo: estado?.tipo_estado || null,
+      estado_color: estado?.color_hex || '#64748b',
+      estado_es_final: Boolean(estado?.es_final),
+      solicitante_nombre: solicitante?.nombre || null,
+      solicitante_email: solicitante?.email || null,
+      asignado_nombre: asignado?.nombre || null,
+      asignado_email: asignado?.email || null,
+      aprobador_nombre: aprobador?.nombre || null,
+      sprint_nombre: sprint?.nombre || null,
+      objetivo_titulo: objetivo?.titulo || null,
+      epica_codigo: epica?.codigo || null,
+      epica_titulo: epica?.titulo || null,
+      padre_codigo: padre?.codigo || null,
+      esta_bloqueada: bloqueadaPor,
+      cantidad_subtareas: this.solicitudes.filter((sub) => sub.padre_id === s.id).length,
+      cantidad_adjuntos: this.adjuntos.filter((a) => a.solicitud_id === s.id).length,
+      cantidad_novedades: this.novedades.filter((n) => n.solicitud_id === s.id).length
+    };
+  }
+
+  async ping() {
+    return true;
+  }
+
+  async findUserByEmail(email) {
+    const clean = String(email || '').trim().toLowerCase();
+    const u = this.usuarios.find((item) => item.email.toLowerCase() === clean);
+    return this._hydrateUser(u);
+  }
+
+  async findUserById(id) {
+    const u = this.usuarios.find((item) => item.id === Number(id));
+    return this._hydrateUser(u);
+  }
+
+  async listUsers() {
+    return this.usuarios.map((u) => this._hydrateUser(u));
+  }
+
+  async createUser(data, actorEmail) {
+    const nuevo = {
+      id: ++this.seq.usuarios,
+      email: String(data.email).trim().toLowerCase(),
+      nombre: data.nombre,
+      area_id: data.area_id || null,
+      cargo: data.cargo || null,
+      teams_user_id: data.teams_user_id || null,
+      activo: data.activo !== false,
+      roles: Array.isArray(data.roles) && data.roles.length > 0 ? [...new Set(data.roles)] : ['solicitante']
+    };
+    this.usuarios.push(nuevo);
+    this._audit('usuarios', nuevo.id, 'INSERT', actorEmail, null, nuevo);
+    return this._hydrateUser(nuevo);
+  }
+
+  async updateUser(id, patch, actorEmail) {
+    const idx = this.usuarios.findIndex((u) => u.id === Number(id));
+    if (idx === -1) return null;
+    const before = clone(this.usuarios[idx]);
+    const current = this.usuarios[idx];
+    if (patch.nombre !== undefined) current.nombre = patch.nombre;
+    if (patch.area_id !== undefined) current.area_id = patch.area_id;
+    if (patch.cargo !== undefined) current.cargo = patch.cargo;
+    if (patch.activo !== undefined) current.activo = patch.activo;
+    if (Array.isArray(patch.roles) && patch.roles.length > 0) {
+      current.roles = [...new Set(patch.roles)];
+    }
+    this._audit('usuarios', id, 'UPDATE', actorEmail, before, current);
+    return this._hydrateUser(current);
+  }
+
+  async getNotificadoresForUser(usuarioId) {
+    const user = this.usuarios.find((u) => u.id === Number(usuarioId));
+    const matches = this.usuario_notificadores.filter(
+      (n) => n.activo && (n.usuario_id === Number(usuarioId) || (user?.area_id && n.area_id === user.area_id && n.usuario_id === Number(usuarioId)))
+    );
+    return matches.map((n) => {
+      const dest = this.usuarios.find((u) => u.id === n.notificado_usuario_id);
+      return {
+        ...clone(n),
+        email: dest?.email || null,
+        nombre: dest?.nombre || null
+      };
+    }).filter((n) => n.email);
+  }
+
+  async listNotificadores() {
+    return this.usuario_notificadores.map((n) => {
+      const colab = this.usuarios.find((u) => u.id === n.usuario_id);
+      const leader = this.usuarios.find((u) => u.id === n.notificado_usuario_id);
+      const area = this.areas.find((a) => a.id === n.area_id);
+      return {
+        ...clone(n),
+        usuario_nombre: colab?.nombre || null,
+        usuario_email: colab?.email || null,
+        notificado_nombre: leader?.nombre || null,
+        notificado_email: leader?.email || null,
+        area_nombre: area?.nombre || null
+      };
+    });
+  }
+
+  async upsertNotificador(data, actorEmail) {
+    const existing = this.usuario_notificadores.find(
+      (n) => n.usuario_id === Number(data.usuario_id) && n.notificado_usuario_id === Number(data.notificado_usuario_id)
+    );
+    if (existing) {
+      const before = clone(existing);
+      Object.assign(existing, {
+        area_id: data.area_id ?? existing.area_id,
+        requiere_aprobacion: Boolean(data.requiere_aprobacion),
+        notificar_creacion: data.notificar_creacion !== false,
+        notificar_respuestas: data.notificar_respuestas !== false,
+        activo: true
+      });
+      this._audit('usuario_notificadores', existing.id, 'UPDATE', actorEmail, before, existing);
+      return clone(existing);
+    }
+    const nuevo = {
+      id: ++this.seq.notificadores,
+      usuario_id: Number(data.usuario_id),
+      notificado_usuario_id: Number(data.notificado_usuario_id),
+      area_id: data.area_id || null,
+      requiere_aprobacion: Boolean(data.requiere_aprobacion),
+      notificar_creacion: data.notificar_creacion !== false,
+      notificar_respuestas: data.notificar_respuestas !== false,
+      activo: true
+    };
+    this.usuario_notificadores.push(nuevo);
+    this._audit('usuario_notificadores', nuevo.id, 'INSERT', actorEmail, null, nuevo);
+    return clone(nuevo);
+  }
+
+  async deleteNotificador(id, actorEmail) {
+    const idx = this.usuario_notificadores.findIndex((n) => n.id === Number(id));
+    if (idx === -1) return false;
+    const [removed] = this.usuario_notificadores.splice(idx, 1);
+    this._audit('usuario_notificadores', id, 'DELETE', actorEmail, removed, null);
+    return true;
+  }
+
+  async listReglasAprobacion() {
+    return this.reglas_aprobacion.map((r) => {
+      const area = this.areas.find((a) => a.id === r.area_id);
+      const user = this.usuarios.find((u) => u.id === r.usuario_id);
+      const tipo = this.tipos_solicitud.find((t) => t.id === r.tipo_solicitud_id);
+      const aprobador = this.usuarios.find((u) => u.id === r.aprobador_usuario_id);
+      return {
+        ...clone(r),
+        area_nombre: area?.nombre || null,
+        usuario_nombre: user?.nombre || null,
+        tipo_nombre: tipo?.nombre || null,
+        aprobador_nombre: aprobador?.nombre || null,
+        aprobador_email: aprobador?.email || null
+      };
+    });
+  }
+
+  async createReglaAprobacion(data, actorEmail) {
+    const nueva = {
+      id: ++this.seq.reglas,
+      area_id: data.area_id || null,
+      usuario_id: data.usuario_id || null,
+      tipo_solicitud_id: data.tipo_solicitud_id || null,
+      aprobador_usuario_id: Number(data.aprobador_usuario_id),
+      requiere_aprobacion: Boolean(data.requiere_aprobacion),
+      orden_aprobacion: Number(data.orden_aprobacion || 1),
+      activo: data.activo !== false
+    };
+    this.reglas_aprobacion.push(nueva);
+    this._audit('reglas_aprobacion', nueva.id, 'INSERT', actorEmail, null, nueva);
+    return clone(nueva);
+  }
+
+  async deleteReglaAprobacion(id, actorEmail) {
+    const idx = this.reglas_aprobacion.findIndex((r) => r.id === Number(id));
+    if (idx === -1) return false;
+    const [removed] = this.reglas_aprobacion.splice(idx, 1);
+    this._audit('reglas_aprobacion', id, 'DELETE', actorEmail, removed, null);
+    return true;
+  }
+
+  async evaluateApprovalRequirement({ usuarioId, areaId, tipoSolicitudId }) {
+    const tipo = this.tipos_solicitud.find((t) => t.id === Number(tipoSolicitudId));
+    const area = this.areas.find((a) => a.id === Number(areaId));
+    const notificadores = await this.getNotificadoresForUser(usuarioId);
+    const aprobadoresIds = new Set();
+    let requiere = false;
+
+    for (const n of notificadores) {
+      if (n.requiere_aprobacion) {
+        requiere = true;
+        aprobadoresIds.add(n.notificado_usuario_id);
+      }
+    }
+
+    const matchingRules = this.reglas_aprobacion.filter((r) => {
+      if (!r.activo) return false;
+      const matchUser = r.usuario_id === null || r.usuario_id === Number(usuarioId);
+      const matchArea = r.area_id === null || r.area_id === Number(areaId);
+      const matchTipo = r.tipo_solicitud_id === null || r.tipo_solicitud_id === Number(tipoSolicitudId);
+      return matchUser && matchArea && matchTipo;
+    });
+
+    for (const rule of matchingRules) {
+      if (rule.requiere_aprobacion) {
+        requiere = true;
+        aprobadoresIds.add(rule.aprobador_usuario_id);
+      }
+    }
+
+    if (tipo?.requiere_aprobacion_default || area?.requiere_aprobacion_default) {
+      if (notificadores.length > 0 || aprobadoresIds.size > 0 || tipo?.requiere_aprobacion_default) {
+        requiere = true;
+        for (const n of notificadores) aprobadoresIds.add(n.notificado_usuario_id);
+      }
+    }
+
+    return {
+      requiere_aprobacion: requiere,
+      aprobadores_ids: Array.from(aprobadoresIds)
+    };
+  }
+
+  async getSubordinateIdsForLeader(leaderId) {
+    const ids = new Set();
+    for (const n of this.usuario_notificadores) {
+      if (n.activo && n.notificado_usuario_id === Number(leaderId)) {
+        ids.add(n.usuario_id);
+      }
+    }
+    for (const r of this.reglas_aprobacion) {
+      if (r.activo && r.aprobador_usuario_id === Number(leaderId) && r.usuario_id) {
+        ids.add(r.usuario_id);
+      }
+    }
+    return Array.from(ids);
+  }
+
+  async getCatalogos() {
+    return {
+      areas: clone(this.areas.filter((a) => a.activo)),
+      roles: clone(this.roles),
+      categorias: clone(this.categorias_solicitud.filter((c) => c.activo)),
+      tipos_solicitud: clone(this.tipos_solicitud.filter((t) => t.activo)),
+      workflows: clone(this.workflows.filter((w) => w.activo)),
+      workflow_estados: clone(this.workflow_estados).sort((a, b) => a.orden - b.orden),
+      workflow_transiciones: clone(this.workflow_transiciones),
+      sprints: clone(this.sprints),
+      tecnicos: this.usuarios
+        .filter((u) => u.activo && u.roles.some((r) => ['sysadmin', 'hardware', 'software', 'helpdesk', 'proyectos'].includes(r)))
+        .map((u) => this._hydrateUser(u)),
+      usuarios_basicos: this.usuarios
+        .filter((u) => u.activo)
+        .map((u) => ({ id: u.id, nombre: u.nombre, email: u.email, area_id: u.area_id, roles: u.roles }))
+    };
+  }
+
+  async listAreas() {
+    return clone(this.areas);
+  }
+
+  async createArea(data, actorEmail) {
+    const nueva = {
+      id: ++this.seq.areas,
+      codigo: String(data.codigo).toUpperCase().trim(),
+      nombre: data.nombre,
+      descripcion: data.descripcion || '',
+      requiere_aprobacion_default: Boolean(data.requiere_aprobacion_default),
+      activo: true
+    };
+    this.areas.push(nueva);
+    this._audit('areas', nueva.id, 'INSERT', actorEmail, null, nueva);
+    return clone(nueva);
+  }
+
+  async updateArea(id, patch, actorEmail) {
+    const area = this.areas.find((a) => a.id === Number(id));
+    if (!area) return null;
+    const before = clone(area);
+    Object.assign(area, patch);
+    this._audit('areas', id, 'UPDATE', actorEmail, before, area);
+    return clone(area);
+  }
+
+  async createTipoSolicitud(data, actorEmail) {
+    const nuevo = {
+      id: ++this.seq.tipos,
+      codigo: String(data.codigo).toUpperCase().trim(),
+      nombre: data.nombre,
+      categoria: data.categoria || 'soporte',
+      descripcion: data.descripcion || '',
+      workflow_id: Number(data.workflow_id || 1),
+      sla_horas_objetivo: Number(data.sla_horas_objetivo || 24),
+      requiere_aprobacion_default: Boolean(data.requiere_aprobacion_default),
+      esquema_campos_json: Array.isArray(data.esquema_campos_json) ? data.esquema_campos_json : [],
+      activo: true
+    };
+    this.tipos_solicitud.push(nuevo);
+    this._audit('tipos_solicitud', nuevo.id, 'INSERT', actorEmail, null, nuevo);
+    return clone(nuevo);
+  }
+
+  async updateTipoSolicitud(id, patch, actorEmail) {
+    const tipo = this.tipos_solicitud.find((t) => t.id === Number(id));
+    if (!tipo) return null;
+    const before = clone(tipo);
+    Object.assign(tipo, patch);
+    this._audit('tipos_solicitud', id, 'UPDATE', actorEmail, before, tipo);
+    return clone(tipo);
+  }
+
+  async getConfigValue(clave) {
+    return this.configuraciones[clave] ? clone(this.configuraciones[clave].valor_json) : null;
+  }
+
+  async listConfigs() {
+    return Object.entries(this.configuraciones).map(([clave, val]) => ({
+      clave,
+      ...clone(val)
+    }));
+  }
+
+  async updateConfigs(configsMap, actorUser) {
+    for (const [clave, valor] of Object.entries(configsMap || {})) {
+      const prev = this.configuraciones[clave] ? clone(this.configuraciones[clave]) : null;
+      if (!this.configuraciones[clave]) {
+        this.configuraciones[clave] = {
+          categoria: clave.split('.')[0] || 'general',
+          valor_json: valor,
+          descripcion: clave,
+          es_sensible: false
+        };
+      } else {
+        this.configuraciones[clave].valor_json = valor;
+      }
+      this._audit('configuraciones', clave, prev ? 'UPDATE' : 'INSERT', actorUser?.email, prev, this.configuraciones[clave]);
+    }
+    return this.listConfigs();
+  }
+
+  async listSolicitudes(filters = {}, currentUser = null) {
+    let items = [...this.solicitudes];
+
+    if (currentUser && !currentUser.es_equipo_sistemas) {
+      const subIds = currentUser.es_lider ? await this.getSubordinateIdsForLeader(currentUser.id) : [];
+      items = items.filter((s) => {
+        if (s.solicitante_id === currentUser.id || s.creado_por_id === currentUser.id) return true;
+        if (subIds.includes(s.solicitante_id)) return true;
+        if (currentUser.es_lider && currentUser.area_id && s.area_id === currentUser.area_id) return true;
+        if (this.solicitud_seguidores.some((seg) => seg.solicitud_id === s.id && seg.usuario_id === currentUser.id)) return true;
+        return false;
+      });
+    }
+
+    if (filters.vista === 'mias' && currentUser) {
+      items = items.filter((s) => s.solicitante_id === currentUser.id || s.asignado_a_id === currentUser.id);
+    } else if (filters.vista === 'equipo' && currentUser) {
+      const subIds = await this.getSubordinateIdsForLeader(currentUser.id);
+      items = items.filter((s) => subIds.includes(s.solicitante_id) || (currentUser.area_id && s.area_id === currentUser.area_id));
+    } else if (filters.vista === 'backlog') {
+      items = items.filter((s) => !s.sprint_id);
+    } else if (filters.vista === 'aprobaciones' && currentUser) {
+      items = items.filter((s) => s.estado_aprobacion === 'pendiente');
+    }
+
+    if (filters.q) {
+      const q = String(filters.q).toLowerCase();
+      items = items.filter((s) =>
+        s.codigo.toLowerCase().includes(q) ||
+        s.titulo.toLowerCase().includes(q) ||
+        s.descripcion.toLowerCase().includes(q)
+      );
+    }
+    if (filters.nivel_jerarquia) items = items.filter((s) => s.nivel_jerarquia === filters.nivel_jerarquia);
+    if (filters.estado_id) items = items.filter((s) => s.estado_id === Number(filters.estado_id));
+    if (filters.tipo_solicitud_id) items = items.filter((s) => s.tipo_solicitud_id === Number(filters.tipo_solicitud_id));
+    if (filters.area_id) items = items.filter((s) => s.area_id === Number(filters.area_id));
+    if (filters.asignado_a_id) items = items.filter((s) => s.asignado_a_id === Number(filters.asignado_a_id));
+    if (filters.sprint_id === 'none') items = items.filter((s) => !s.sprint_id);
+    else if (filters.sprint_id) items = items.filter((s) => s.sprint_id === Number(filters.sprint_id));
+    if (filters.epica_id) items = items.filter((s) => s.epica_id === Number(filters.epica_id));
+    if (filters.objetivo_id) {
+      const objId = Number(filters.objetivo_id);
+      const linked = new Set(this.objetivo_solicitudes.filter((o) => o.objetivo_id === objId).map((o) => o.solicitud_id));
+      items = items.filter((s) => s.objetivo_id === objId || linked.has(s.id));
+    }
+    if (filters.prioridad_usuario) items = items.filter((s) => s.prioridad_usuario === filters.prioridad_usuario);
+    if (filters.prioridad_sistemas) items = items.filter((s) => s.prioridad_sistemas === filters.prioridad_sistemas);
+    if (filters.estado_aprobacion) items = items.filter((s) => s.estado_aprobacion === filters.estado_aprobacion);
+    if (filters.categoria) {
+      const tipoIds = new Set(this.tipos_solicitud.filter((t) => t.categoria === filters.categoria).map((t) => t.id));
+      items = items.filter((s) => tipoIds.has(s.tipo_solicitud_id));
+    }
+
+    items.sort((a, b) => b.id - a.id);
+    return items.map((s) => this._hydrateSolicitud(s));
+  }
+
+  async createSolicitud(data, currentUser) {
+    const tipo = this.tipos_solicitud.find((t) => t.id === Number(data.tipo_solicitud_id));
+    if (!tipo) {
+      const err = new Error('Tipo de solicitud inválido.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const prefijoObj = await this.getConfigValue('general.auto_asignar_codigo_prefijo');
+    const prefijo = prefijoObj?.valor || 'DY';
+    const nextId = ++this.seq.solicitudes;
+    const codigo = `${prefijo}-${String(nextId).padStart(4, '0')}`;
+
+    const areaId = data.area_id ?? currentUser.area_id ?? null;
+    const evalAprob = await this.evaluateApprovalRequirement({
+      usuarioId: currentUser.id,
+      areaId,
+      tipoSolicitudId: tipo.id
+    });
+
+    const estadosWf = this.workflow_estados
+      .filter((e) => e.workflow_id === tipo.workflow_id)
+      .sort((a, b) => a.orden - b.orden);
+    const estadoInicial = evalAprob.requiere_aprobacion
+      ? (estadosWf.find((e) => e.codigo === 'PEND_APROBACION') || estadosWf[0])
+      : (estadosWf.find((e) => e.es_inicial) || estadosWf[0]);
+
+    const slaConfig = await this.getConfigValue('sla.horas_por_prioridad');
+    const prioSistemas = currentUser.es_equipo_sistemas ? (data.prioridad_sistemas || data.prioridad_usuario) : null;
+    const slaHours = prioSistemas && slaConfig?.[prioSistemas]
+      ? Number(slaConfig[prioSistemas])
+      : Number(tipo.sla_horas_objetivo || 24);
+
+    const cat = this.categorias_solicitud.find((c) => c.grupo === tipo.categoria);
+    const tNow = nowIso();
+
+    const nueva = {
+      id: nextId,
+      codigo,
+      nivel_jerarquia: data.nivel_jerarquia || 'solicitud',
+      padre_id: data.padre_id || null,
+      epica_id: data.epica_id || null,
+      tipo_solicitud_id: tipo.id,
+      categoria_id: data.categoria_id || cat?.id || null,
+      area_id: areaId,
+      solicitante_id: currentUser.id,
+      asignado_a_id: data.asignado_a_id || null,
+      creado_por_id: currentUser.id,
+      sprint_id: data.sprint_id || null,
+      objetivo_id: data.objetivo_id || null,
+      workflow_id: tipo.workflow_id,
+      estado_id: estadoInicial.id,
+      orden_kanban: 0,
+      titulo: data.titulo,
+      descripcion: data.descripcion,
+      datos_dinamicos_json: data.datos_dinamicos_json || {},
+      prioridad_usuario: data.prioridad_usuario || 'media',
+      prioridad_sistemas: prioSistemas,
+      justificacion_prioridad: currentUser.es_equipo_sistemas ? (data.justificacion_prioridad || null) : null,
+      requiere_aprobacion: evalAprob.requiere_aprobacion,
+      estado_aprobacion: evalAprob.requiere_aprobacion ? 'pendiente' : 'no_requerida',
+      aprobado_por_id: null,
+      fecha_aprobacion: null,
+      comentario_aprobacion: null,
+      fecha_necesidad: data.fecha_necesidad || null,
+      fecha_limite_sla: addHoursIso(slaHours),
+      estimacion_horas: data.estimacion_horas ?? null,
+      horas_registradas: 0,
+      solucion_propuesta: data.solucion_propuesta || null,
+      resumen_estado: null,
+      clonada_desde_id: data.clonada_desde_id || null,
+      creado_en: tNow,
+      actualizado_en: tNow,
+      cerrado_en: null
+    };
+
+    this.solicitudes.push(nueva);
+    if (nueva.objetivo_id) {
+      this.objetivo_solicitudes.push({ objetivo_id: nueva.objetivo_id, solicitud_id: nueva.id });
+    }
+
+    const notificadores = await this.getNotificadoresForUser(currentUser.id);
+    const segIds = new Set([...(data.seguidores_ids || []), ...evalAprob.aprobadores_ids, ...notificadores.map((n) => n.notificado_usuario_id)]);
+    for (const uid of segIds) {
+      const motivo = evalAprob.aprobadores_ids.includes(uid) ? 'aprobador' : 'notificador_automatico';
+      this.solicitud_seguidores.push({ solicitud_id: nueva.id, usuario_id: uid, motivo, creado_en: tNow });
+    }
+
+    this._audit('solicitudes', nueva.id, 'INSERT', currentUser.email, null, nueva);
+
+    return {
+      solicitud: this._hydrateSolicitud(nueva),
+      notificadores
+    };
+  }
+
+  async getSolicitudById(id, currentUser = null) {
+    const s = this.solicitudes.find((item) => item.id === Number(id));
+    if (!s) return null;
+
+    if (currentUser && !currentUser.es_equipo_sistemas) {
+      const subIds = currentUser.es_lider ? await this.getSubordinateIdsForLeader(currentUser.id) : [];
+      const isFollower = this.solicitud_seguidores.some((seg) => seg.solicitud_id === s.id && seg.usuario_id === currentUser.id);
+      const allowed =
+        s.solicitante_id === currentUser.id ||
+        s.creado_por_id === currentUser.id ||
+        subIds.includes(s.solicitante_id) ||
+        (currentUser.es_lider && currentUser.area_id && s.area_id === currentUser.area_id) ||
+        isFollower;
+      if (!allowed) {
+        const err = new Error('No tenés permisos para visualizar esta solicitud.');
+        err.statusCode = 403;
+        throw err;
+      }
+    }
+
+    const hydrated = this._hydrateSolicitud(s);
+    const subtareas = this.solicitudes
+      .filter((item) => item.padre_id === s.id || (s.nivel_jerarquia === 'epica' && item.epica_id === s.id))
+      .map((item) => this._hydrateSolicitud(item));
+
+    const relaciones = this.solicitud_relaciones
+      .filter((r) => r.solicitud_origen_id === s.id)
+      .map((r) => {
+        const dest = this.solicitudes.find((item) => item.id === r.solicitud_destino_id);
+        const destEstado = dest ? this.workflow_estados.find((e) => e.id === dest.estado_id) : null;
+        return {
+          ...clone(r),
+          destino_codigo: dest?.codigo || null,
+          destino_titulo: dest?.titulo || null,
+          destino_estado_nombre: destEstado?.nombre || null,
+          destino_estado_color: destEstado?.color_hex || '#64748b'
+        };
+      });
+
+    let novedades = this.novedades
+      .filter((n) => n.solicitud_id === s.id)
+      .map((n) => {
+        const autor = this.usuarios.find((u) => u.id === n.autor_id);
+        return {
+          ...clone(n),
+          autor_nombre: autor?.nombre || 'Sistema',
+          autor_email: autor?.email || null,
+          adjuntos: this.adjuntos.filter((a) => a.novedad_id === n.id).map((a) => ({ ...clone(a), contenido_blob: undefined }))
+        };
+      });
+
+    if (currentUser && !currentUser.es_equipo_sistemas) {
+      novedades = novedades.filter((n) => n.visibilidad === 'publica');
+    }
+    novedades.sort((a, b) => new Date(a.creado_en) - new Date(b.creado_en) || a.id - b.id);
+
+    const adjuntos = this.adjuntos
+      .filter((a) => a.solicitud_id === s.id)
+      .map((a) => {
+        const subidor = this.usuarios.find((u) => u.id === a.subido_por_id);
+        return { ...clone(a), contenido_blob: undefined, subido_por_nombre: subidor?.nombre || null };
+      });
+
+    const seguidores = this.solicitud_seguidores
+      .filter((seg) => seg.solicitud_id === s.id)
+      .map((seg) => {
+        const u = this.usuarios.find((item) => item.id === seg.usuario_id);
+        return { ...clone(seg), nombre: u?.nombre || null, email: u?.email || null };
+      });
+
+    const transicionesIds = this.workflow_transiciones
+      .filter((t) => t.workflow_id === s.workflow_id && t.estado_origen_id === s.estado_id)
+      .map((t) => t.estado_destino_id);
+    const transiciones_permitidas = this.workflow_estados.filter((e) => transicionesIds.includes(e.id));
+
+    return {
+      ...hydrated,
+      subtareas,
+      relaciones,
+      novedades,
+      adjuntos,
+      seguidores,
+      transiciones_permitidas
+    };
+  }
+
+  async updateSolicitud(id, patch, currentUser) {
+    const s = this.solicitudes.find((item) => item.id === Number(id));
+    if (!s) return null;
+    const before = clone(s);
+
+    if (patch.estado_id !== undefined && Number(patch.estado_id) !== s.estado_id) {
+      const valid = this.workflow_transiciones.some(
+        (t) => t.workflow_id === s.workflow_id && t.estado_origen_id === s.estado_id && t.estado_destino_id === Number(patch.estado_id)
+      );
+      if (!valid && !currentUser.roles.includes('sysadmin')) {
+        const err = new Error('Transición de estado no permitida por el workflow configurado.');
+        err.statusCode = 400;
+        throw err;
+      }
+      const nextEstado = this.workflow_estados.find((e) => e.id === Number(patch.estado_id));
+      if (!nextEstado) {
+        const err = new Error('Estado destino inválido.');
+        err.statusCode = 400;
+        throw err;
+      }
+      s.estado_id = nextEstado.id;
+      if (nextEstado.es_final) s.cerrado_en = nowIso();
+      else s.cerrado_en = null;
+
+      await this.addNovedad(s.id, {
+        tipo_novedad: 'cambio_estado',
+        visibilidad: 'publica',
+        contenido: `Estado actualizado de "${before.estado_id}" a "${nextEstado.nombre}".`,
+        horas_hombre: 0
+      }, currentUser);
+    }
+
+    const editableFields = [
+      'titulo', 'descripcion', 'tipo_solicitud_id', 'categoria_id', 'area_id',
+      'padre_id', 'epica_id', 'sprint_id', 'objetivo_id', 'asignado_a_id',
+      'prioridad_usuario', 'fecha_necesidad', 'estimacion_horas',
+      'solucion_propuesta', 'resumen_estado', 'datos_dinamicos_json', 'orden_kanban'
+    ];
+    for (const key of editableFields) {
+      if (patch[key] !== undefined) s[key] = patch[key];
+    }
+
+    if (patch.prioridad_sistemas !== undefined || patch.justificacion_prioridad !== undefined) {
+      if (!currentUser.es_equipo_sistemas) {
+        const err = new Error('Solo el equipo de Sistemas puede definir la prioridad de Sistemas.');
+        err.statusCode = 403;
+        throw err;
+      }
+      if (patch.prioridad_sistemas !== undefined) s.prioridad_sistemas = patch.prioridad_sistemas;
+      if (patch.justificacion_prioridad !== undefined) s.justificacion_prioridad = patch.justificacion_prioridad;
+    }
+
+    if (patch.objetivo_id) {
+      const exists = this.objetivo_solicitudes.some((o) => o.objetivo_id === Number(patch.objetivo_id) && o.solicitud_id === s.id);
+      if (!exists) {
+        this.objetivo_solicitudes.push({ objetivo_id: Number(patch.objetivo_id), solicitud_id: s.id });
+      }
+    }
+
+    s.actualizado_en = nowIso();
+    this._audit('solicitudes', s.id, 'UPDATE', currentUser.email, before, s);
+    return this._hydrateSolicitud(s);
+  }
+
+  async approveSolicitud(id, approved, comentario, currentUser) {
+    const s = this.solicitudes.find((item) => item.id === Number(id));
+    if (!s) return null;
+
+    const isLeader = currentUser.roles.includes('sysadmin') || currentUser.es_lider;
+    if (!isLeader) {
+      const err = new Error('Solo responsables/líderes o SysAdmin pueden aprobar o rechazar solicitudes.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const before = clone(s);
+    s.estado_aprobacion = approved ? 'aprobada' : 'rechazada';
+    s.aprobado_por_id = currentUser.id;
+    s.fecha_aprobacion = nowIso();
+    s.comentario_aprobacion = comentario || null;
+
+    const targetCode = approved ? 'ANALISIS' : 'RECHAZADA';
+    const nextEstado = this.workflow_estados.find((e) => e.workflow_id === s.workflow_id && e.codigo === targetCode);
+    if (nextEstado) {
+      s.estado_id = nextEstado.id;
+      if (nextEstado.es_final) s.cerrado_en = nowIso();
+    }
+    s.actualizado_en = nowIso();
+
+    this._audit('solicitudes', s.id, 'UPDATE', currentUser.email, before, s);
+
+    await this.addNovedad(s.id, {
+      tipo_novedad: 'aprobacion',
+      visibilidad: 'publica',
+      contenido: approved
+        ? `Solicitud aprobada por ${currentUser.nombre}.${comentario ? ` Comentario: ${comentario}` : ''}`
+        : `Solicitud rechazada por ${currentUser.nombre}.${comentario ? ` Motivo: ${comentario}` : ''}`,
+      horas_hombre: 0
+    }, currentUser);
+
+    return this._hydrateSolicitud(s);
+  }
+
+  async cloneSolicitud(id, options, currentUser) {
+    const original = this.solicitudes.find((item) => item.id === Number(id));
+    if (!original) return null;
+
+    const { solicitud: cloned } = await this.createSolicitud({
+      titulo: options.titulo || `${original.titulo} (Copia)`,
+      descripcion: original.descripcion,
+      nivel_jerarquia: original.nivel_jerarquia,
+      tipo_solicitud_id: original.tipo_solicitud_id,
+      categoria_id: original.categoria_id,
+      area_id: original.area_id,
+      padre_id: original.padre_id,
+      epica_id: original.epica_id,
+      sprint_id: options.incluir_en_sprint_actual ? original.sprint_id : null,
+      objetivo_id: original.objetivo_id,
+      asignado_a_id: original.asignado_a_id,
+      prioridad_usuario: original.prioridad_usuario,
+      prioridad_sistemas: currentUser.es_equipo_sistemas ? original.prioridad_sistemas : null,
+      justificacion_prioridad: original.justificacion_prioridad,
+      fecha_necesidad: original.fecha_necesidad,
+      estimacion_horas: original.estimacion_horas,
+      solucion_propuesta: original.solucion_propuesta,
+      datos_dinamicos_json: clone(original.datos_dinamicos_json),
+      clonada_desde_id: original.id
+    }, currentUser);
+
+    await this.addRelacion(cloned.id, original.id, 'clonada_de', currentUser);
+
+    if (options.incluir_subtareas) {
+      const subs = this.solicitudes.filter((item) => item.padre_id === original.id);
+      for (const sub of subs) {
+        await this.createSolicitud({
+          titulo: sub.titulo,
+          descripcion: sub.descripcion,
+          nivel_jerarquia: sub.nivel_jerarquia,
+          tipo_solicitud_id: sub.tipo_solicitud_id,
+          area_id: sub.area_id,
+          padre_id: cloned.id,
+          epica_id: cloned.nivel_jerarquia === 'epica' ? cloned.id : cloned.epica_id,
+          prioridad_usuario: sub.prioridad_usuario,
+          estimacion_horas: sub.estimacion_horas,
+          datos_dinamicos_json: clone(sub.datos_dinamicos_json),
+          clonada_desde_id: sub.id
+        }, currentUser);
+      }
+    }
+
+    return this.getSolicitudById(cloned.id, currentUser);
+  }
+
+  async addRelacion(origenId, destinoId, tipoRelacion, currentUser) {
+    if (Number(origenId) === Number(destinoId)) {
+      const err = new Error('No se puede relacionar una solicitud consigo misma.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const existeOrigen = this.solicitudes.some((s) => s.id === Number(origenId));
+    const existeDestino = this.solicitudes.some((s) => s.id === Number(destinoId));
+    if (!existeOrigen || !existeDestino) {
+      const err = new Error('Solicitud origen o destino inexistente.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const exists = this.solicitud_relaciones.find(
+      (r) => r.solicitud_origen_id === Number(origenId) && r.solicitud_destino_id === Number(destinoId) && r.tipo_relacion === tipoRelacion
+    );
+    if (exists) return clone(exists);
+
+    const rel = {
+      id: ++this.seq.relaciones,
+      solicitud_origen_id: Number(origenId),
+      solicitud_destino_id: Number(destinoId),
+      tipo_relacion: tipoRelacion,
+      creado_por_id: currentUser?.id || null,
+      creado_en: nowIso()
+    };
+    this.solicitud_relaciones.push(rel);
+
+    const inverseType = RELATION_INVERSES[tipoRelacion];
+    if (inverseType) {
+      const invExists = this.solicitud_relaciones.some(
+        (r) => r.solicitud_origen_id === Number(destinoId) && r.solicitud_destino_id === Number(origenId) && r.tipo_relacion === inverseType
+      );
+      if (!invExists) {
+        this.solicitud_relaciones.push({
+          id: ++this.seq.relaciones,
+          solicitud_origen_id: Number(destinoId),
+          solicitud_destino_id: Number(origenId),
+          tipo_relacion: inverseType,
+          creado_por_id: currentUser?.id || null,
+          creado_en: nowIso()
+        });
+      }
+    }
+
+    return clone(rel);
+  }
+
+  async deleteRelacion(relId) {
+    const idx = this.solicitud_relaciones.findIndex((r) => r.id === Number(relId));
+    if (idx === -1) return false;
+    const [removed] = this.solicitud_relaciones.splice(idx, 1);
+    const invType = RELATION_INVERSES[removed.tipo_relacion];
+    if (invType) {
+      const invIdx = this.solicitud_relaciones.findIndex(
+        (r) => r.solicitud_origen_id === removed.solicitud_destino_id &&
+          r.solicitud_destino_id === removed.solicitud_origen_id &&
+          r.tipo_relacion === invType
+      );
+      if (invIdx !== -1) this.solicitud_relaciones.splice(invIdx, 1);
+    }
+    return true;
+  }
+
+  async addNovedad(solicitudId, data, currentUser) {
+    const s = this.solicitudes.find((item) => item.id === Number(solicitudId));
+    if (!s) return null;
+
+    let visibilidad = data.visibilidad || 'publica';
+    if (data.tipo_novedad === 'nota_interna') visibilidad = 'interna';
+    if (!currentUser.es_equipo_sistemas && visibilidad === 'interna') {
+      visibilidad = 'publica';
+    }
+
+    const horas = Number(data.horas_hombre || 0);
+    const tNow = nowIso();
+    const nov = {
+      id: ++this.seq.novedades,
+      solicitud_id: s.id,
+      tipo_novedad: data.tipo_novedad,
+      visibilidad,
+      autor_id: currentUser.id,
+      contenido: data.contenido,
+      horas_hombre: horas,
+      url_referencia: data.url_referencia || null,
+      notificar_email: Boolean(data.notificar_email || data.tipo_novedad === 'respuesta_sistemas'),
+      notificar_teams: Boolean(data.notificar_teams),
+      email_enviado_en: null,
+      teams_enviado_en: null,
+      creado_en: tNow,
+      actualizado_en: tNow
+    };
+    this.novedades.push(nov);
+
+    if (horas > 0) {
+      s.horas_registradas = Number((Number(s.horas_registradas || 0) + horas).toFixed(1));
+    }
+    s.actualizado_en = tNow;
+
+    this._audit('novedades', nov.id, 'INSERT', currentUser.email, null, nov);
+    return {
+      ...clone(nov),
+      autor_nombre: currentUser.nombre,
+      autor_email: currentUser.email,
+      adjuntos: []
+    };
+  }
+
+  async markNovedadNotification(novedadId, { emailSent, teamsSent }) {
+    const nov = this.novedades.find((n) => n.id === Number(novedadId));
+    if (!nov) return;
+    if (emailSent) nov.email_enviado_en = nowIso();
+    if (teamsSent) nov.teams_enviado_en = nowIso();
+  }
+
+  async getSeguidoresBySolicitud(solicitudId) {
+    return this.solicitud_seguidores
+      .filter((seg) => seg.solicitud_id === Number(solicitudId))
+      .map((seg) => {
+        const u = this.usuarios.find((item) => item.id === seg.usuario_id);
+        return { ...clone(seg), email: u?.email || null, nombre: u?.nombre || null };
+      });
+  }
+
+  async addAdjunto(data, currentUser) {
+    const adj = {
+      id: ++this.seq.adjuntos,
+      solicitud_id: Number(data.solicitud_id),
+      novedad_id: data.novedad_id ? Number(data.novedad_id) : null,
+      nombre_original: data.originalName,
+      nombre_almacenado: data.nombre_almacenado,
+      mime_type: data.mimeType,
+      extension: data.ext,
+      tamano_bytes: data.size,
+      sha256_hash: data.sha256,
+      storage_driver: data.storage_driver,
+      storage_path: data.storage_path || null,
+      remote_url: data.remote_url || null,
+      remote_path: data.remote_path || null,
+      contenido_blob: data.contenido_blob || null,
+      subido_por_id: currentUser.id,
+      creado_en: nowIso()
+    };
+    this.adjuntos.push(adj);
+    return { ...clone({ ...adj, contenido_blob: undefined }), subido_por_nombre: currentUser.nombre };
+  }
+
+  async getAdjuntoById(id) {
+    return this.adjuntos.find((a) => a.id === Number(id)) || null;
+  }
+
+  async listSprints() {
+    return this.sprints.map((sp) => {
+      const items = this.solicitudes.filter((s) => s.sprint_id === sp.id);
+      const completadas = items.filter((s) => {
+        const est = this.workflow_estados.find((e) => e.id === s.estado_id);
+        return est?.es_final && est.tipo_estado === 'completado';
+      }).length;
+      return {
+        ...clone(sp),
+        total_items: items.length,
+        completadas
+      };
+    });
+  }
+
+  async createSprint(data, currentUser) {
+    const id = ++this.seq.sprints;
+    const sp = {
+      id,
+      codigo: data.codigo || `SPR-${new Date().getFullYear()}-${String(id).padStart(2, '0')}`,
+      nombre: data.nombre,
+      objetivo_sprint: data.objetivo_sprint || '',
+      fecha_inicio: data.fecha_inicio,
+      fecha_fin: data.fecha_fin,
+      estado: 'planificado',
+      creado_por_id: currentUser.id
+    };
+    this.sprints.push(sp);
+    this._audit('sprints', sp.id, 'INSERT', currentUser.email, null, sp);
+    return clone(sp);
+  }
+
+  async updateSprint(id, patch, currentUser) {
+    const sp = this.sprints.find((item) => item.id === Number(id));
+    if (!sp) return null;
+    const before = clone(sp);
+    if (patch.estado === 'activo') {
+      for (const other of this.sprints) {
+        if (other.id !== sp.id && other.estado === 'activo') other.estado = 'cerrado';
+      }
+    }
+    Object.assign(sp, patch);
+    this._audit('sprints', sp.id, 'UPDATE', currentUser.email, before, sp);
+    return clone(sp);
+  }
+
+  async getKanbanData({ sprint_id = null, tipo_solicitud_id = null, asignado_a_id = null, q = '' } = {}) {
+    const columnas = clone(this.workflow_estados.filter((e) => e.visible_en_kanban)).sort((a, b) => a.orden - b.orden);
+    let cards = this.solicitudes.filter((s) => {
+      const est = this.workflow_estados.find((e) => e.id === s.estado_id);
+      return est?.visible_en_kanban;
+    });
+
+    if (sprint_id) cards = cards.filter((s) => s.sprint_id === Number(sprint_id));
+    if (tipo_solicitud_id) cards = cards.filter((s) => s.tipo_solicitud_id === Number(tipo_solicitud_id));
+    if (asignado_a_id) cards = cards.filter((s) => s.asignado_a_id === Number(asignado_a_id));
+    if (q) {
+      const cleanQ = String(q).toLowerCase();
+      cards = cards.filter((s) => s.codigo.toLowerCase().includes(cleanQ) || s.titulo.toLowerCase().includes(cleanQ));
+    }
+
+    cards.sort((a, b) => (a.orden_kanban || 0) - (b.orden_kanban || 0) || b.id - a.id);
+    const hydratedCards = cards.map((c) => this._hydrateSolicitud(c));
+
+    return {
+      columnas: columnas.map((col) => ({
+        ...col,
+        items: hydratedCards.filter((card) => card.estado_id === col.id)
+      }))
+    };
+  }
+
+  async listObjetivos(filters = {}) {
+    let items = [...this.objetivos];
+    if (filters.usuario_id) items = items.filter((o) => o.usuario_id === Number(filters.usuario_id));
+    if (filters.anio) items = items.filter((o) => o.anio === Number(filters.anio));
+    if (filters.mes) items = items.filter((o) => o.mes === Number(filters.mes));
+
+    return items.map((o) => {
+      const user = this.usuarios.find((u) => u.id === o.usuario_id);
+      const linkedIds = new Set([
+        ...this.objetivo_solicitudes.filter((os) => os.objetivo_id === o.id).map((os) => os.solicitud_id),
+        ...this.solicitudes.filter((s) => s.objetivo_id === o.id).map((s) => s.id)
+      ]);
+      const vinculadas = this.solicitudes.filter((s) => linkedIds.has(s.id)).map((s) => this._hydrateSolicitud(s));
+      return {
+        ...clone(o),
+        usuario_nombre: user?.nombre || null,
+        usuario_email: user?.email || null,
+        vinculadas
+      };
+    });
+  }
+
+  async createObjetivo(data, currentUser) {
+    const obj = {
+      id: ++this.seq.objetivos,
+      usuario_id: Number(data.usuario_id),
+      anio: Number(data.anio),
+      mes: Number(data.mes),
+      titulo: data.titulo,
+      descripcion: data.descripcion || '',
+      peso_porcentaje: Number(data.peso_porcentaje || 25),
+      estado: data.estado || 'en_progreso',
+      progreso_porcentaje: Number(data.progreso_porcentaje || 0),
+      creado_por_id: currentUser.id
+    };
+    this.objetivos.push(obj);
+    this._audit('objetivos', obj.id, 'INSERT', currentUser.email, null, obj);
+    return (await this.listObjetivos({})).find((o) => o.id === obj.id);
+  }
+
+  async updateObjetivo(id, patch, currentUser) {
+    const obj = this.objetivos.find((o) => o.id === Number(id));
+    if (!obj) return null;
+    const before = clone(obj);
+    Object.assign(obj, patch);
+    this._audit('objetivos', id, 'UPDATE', currentUser.email, before, obj);
+    return (await this.listObjetivos({})).find((o) => o.id === obj.id);
+  }
+
+  async deleteObjetivo(id, currentUser) {
+    const idx = this.objetivos.findIndex((o) => o.id === Number(id));
+    if (idx === -1) return false;
+    const [removed] = this.objetivos.splice(idx, 1);
+    this.objetivo_solicitudes = this.objetivo_solicitudes.filter((os) => os.objetivo_id !== Number(id));
+    this._audit('objetivos', id, 'DELETE', currentUser.email, removed, null);
+    return true;
+  }
+
+  async linkSolicitudToObjetivo(objetivoId, solicitudId) {
+    const obj = this.objetivos.find((o) => o.id === Number(objetivoId));
+    const sol = this.solicitudes.find((s) => s.id === Number(solicitudId));
+    if (!obj || !sol) return false;
+    if (!this.objetivo_solicitudes.some((os) => os.objetivo_id === obj.id && os.solicitud_id === sol.id)) {
+      this.objetivo_solicitudes.push({ objetivo_id: obj.id, solicitud_id: sol.id });
+    }
+    if (!sol.objetivo_id) sol.objetivo_id = obj.id;
+    return true;
+  }
+
+  async unlinkSolicitudFromObjetivo(objetivoId, solicitudId) {
+    this.objetivo_solicitudes = this.objetivo_solicitudes.filter(
+      (os) => !(os.objetivo_id === Number(objetivoId) && os.solicitud_id === Number(solicitudId))
+    );
+    const sol = this.solicitudes.find((s) => s.id === Number(solicitudId));
+    if (sol && sol.objetivo_id === Number(objetivoId)) sol.objetivo_id = null;
+    return true;
+  }
+
+  async getDashboardData(currentUser) {
+    const visible = await this.listSolicitudes({}, currentUser);
+    const activas = visible.filter((s) => !s.estado_es_final);
+    const resueltas = visible.filter((s) => s.estado_tipo === 'completado');
+    const bloqueadas = visible.filter((s) => s.estado_tipo === 'bloqueado' || s.esta_bloqueada);
+    const pendAprob = visible.filter((s) => s.estado_aprobacion === 'pendiente');
+    const criticas = activas.filter((s) => (s.prioridad_sistemas || s.prioridad_usuario) === 'critica');
+
+    const porEstadoMap = new Map();
+    const porCategoriaMap = new Map();
+    const cargaTecnicosMap = new Map();
+
+    for (const s of visible) {
+      porEstadoMap.set(s.estado_nombre, { nombre: s.estado_nombre, color: s.estado_color, cantidad: (porEstadoMap.get(s.estado_nombre)?.cantidad || 0) + 1 });
+      const cat = s.tipo_categoria || 'soporte';
+      porCategoriaMap.set(cat, (porCategoriaMap.get(cat) || 0) + 1);
+      if (s.asignado_nombre && !s.estado_es_final) {
+        cargaTecnicosMap.set(s.asignado_nombre, (cargaTecnicosMap.get(s.asignado_nombre) || 0) + 1);
+      }
+    }
+
+    const activeSprint = this.sprints.find((sp) => sp.estado === 'activo') || null;
+    const recentNovs = this.novedades
+      .filter((n) => currentUser.es_equipo_sistemas || n.visibilidad === 'publica')
+      .slice(-8)
+      .reverse()
+      .map((n) => {
+        const s = this.solicitudes.find((item) => item.id === n.solicitud_id);
+        const autor = this.usuarios.find((u) => u.id === n.autor_id);
+        return {
+          ...clone(n),
+          solicitud_codigo: s?.codigo || null,
+          solicitud_titulo: s?.titulo || null,
+          autor_nombre: autor?.nombre || 'Sistema'
+        };
+      });
+
+    return {
+      kpis: {
+        total_visibles: visible.length,
+        activas: activas.length,
+        resueltas: resueltas.length,
+        bloqueadas: bloqueadas.length,
+        pendientes_aprobacion: pendAprob.length,
+        criticas: criticas.length
+      },
+      sprint_activo: activeSprint ? (await this.listSprints()).find((sp) => sp.id === activeSprint.id) : null,
+      por_estado: Array.from(porEstadoMap.values()),
+      por_categoria: Array.from(porCategoriaMap.entries()).map(([categoria, cantidad]) => ({ categoria, cantidad })),
+      carga_tecnicos: Array.from(cargaTecnicosMap.entries()).map(([tecnico, activasCount]) => ({ tecnico, activas: activasCount })),
+      pendientes_aprobacion_lista: pendAprob.slice(0, 5),
+      recientes: visible.slice(0, 6),
+      actividad_reciente: recentNovs
+    };
+  }
+
+  async getAvancesReportData({ desde, hasta, solicitud_id = null, area_id = null, asignado_a_id = null }) {
+    const startStr = `${desde} 00:00:00`;
+    const endStr = `${hasta} 23:59:59`;
+
+    return this.novedades
+      .filter((n) => n.creado_en >= startStr && n.creado_en <= endStr)
+      .map((n) => {
+        const s = this.solicitudes.find((item) => item.id === n.solicitud_id);
+        if (!s) return null;
+        if (solicitud_id && s.id !== Number(solicitud_id)) return null;
+        if (area_id && s.area_id !== Number(area_id)) return null;
+        if (asignado_a_id && s.asignado_a_id !== Number(asignado_a_id)) return null;
+        const autor = this.usuarios.find((u) => u.id === n.autor_id);
+        const area = this.areas.find((a) => a.id === s.area_id);
+        const asignado = this.usuarios.find((u) => u.id === s.asignado_a_id);
+        const estado = this.workflow_estados.find((e) => e.id === s.estado_id);
+        return {
+          novedad_id: n.id,
+          fecha: n.creado_en,
+          tipo_novedad: n.tipo_novedad,
+          visibilidad: n.visibilidad,
+          contenido: n.contenido,
+          horas_hombre: Number(n.horas_hombre || 0),
+          autor_nombre: autor?.nombre || 'Sistema',
+          solicitud_id: s.id,
+          solicitud_codigo: s.codigo,
+          solicitud_titulo: s.titulo,
+          nivel_jerarquia: s.nivel_jerarquia,
+          estado_nombre: estado?.nombre || '',
+          area_nombre: area?.nombre || 'Sin área',
+          asignado_nombre: asignado?.nombre || 'Sin asignar'
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.fecha.localeCompare(b.fecha));
+  }
+
+  async getGerencialReportData({ desde, hasta }) {
+    const startStr = `${desde} 00:00:00`;
+    const endStr = `${hasta} 23:59:59`;
+    const enPeriodo = this.solicitudes.filter((s) => s.creado_en >= startStr && s.creado_en <= endStr);
+    const novsPeriodo = this.novedades.filter((n) => n.creado_en >= startStr && n.creado_en <= endStr);
+    const hydrated = this.solicitudes.map((s) => this._hydrateSolicitud(s));
+
+    const resueltas = enPeriodo.filter((s) => {
+      const est = this.workflow_estados.find((e) => e.id === s.estado_id);
+      return est?.tipo_estado === 'completado';
+    });
+    const activas = hydrated.filter((s) => !s.estado_es_final);
+    const slaVencidas = activas.filter((s) => s.fecha_limite_sla && s.fecha_limite_sla < nowIso());
+    const horasPeriodo = novsPeriodo.reduce((acc, n) => acc + Number(n.horas_hombre || 0), 0);
+    const promObj = this.objetivos.length > 0
+      ? Math.round(this.objetivos.reduce((acc, o) => acc + Number(o.progreso_porcentaje || 0), 0) / this.objetivos.length)
+      : 0;
+
+    const soporteCount = enPeriodo.filter((s) => {
+      const t = this.tipos_solicitud.find((item) => item.id === s.tipo_solicitud_id);
+      return t && t.categoria !== 'proyecto';
+    }).length;
+    const proyectoCount = enPeriodo.length - soporteCount;
+
+    const porArea = this.areas.map((a) => ({
+      area: a.nombre,
+      total: enPeriodo.filter((s) => s.area_id === a.id).length,
+      activas: activas.filter((s) => s.area_id === a.id).length
+    }));
+
+    return {
+      kpis: {
+        ingresadas: enPeriodo.length,
+        resueltas: resueltas.length,
+        activas: activas.length,
+        sla_vencidas: slaVencidas.length,
+        horas_periodo: Number(horasPeriodo.toFixed(1)),
+        promedio_objetivos: promObj,
+        soporte_count: soporteCount,
+        proyecto_count: proyectoCount
+      },
+      por_area: porArea,
+      objetivos_equipo: await this.listObjetivos({}),
+      criticas_activas: activas.filter((s) => (s.prioridad_sistemas || s.prioridad_usuario) === 'critica')
+    };
+  }
+
+  async addNotificationLog(entry) {
+    const item = {
+      id: ++this.seq.notificaciones_log,
+      ...entry,
+      creado_en: nowIso()
+    };
+    this.notificaciones_log.unshift(item);
+    return item;
+  }
+
+  async listNotificationLogs() {
+    return clone(this.notificaciones_log.slice(0, 100));
+  }
+
+  async savePushSubscription(email, subscription) {
+    const cleanEmail = String(email).toLowerCase();
+    const existing = this.push_subscriptions.find(
+      (p) => p.email === cleanEmail && p.subscription?.endpoint === subscription?.endpoint
+    );
+    if (existing) return clone(existing);
+    const created = {
+      id: ++this.seq.push,
+      email: cleanEmail,
+      subscription: clone(subscription),
+      creado_en: nowIso()
+    };
+    this.push_subscriptions.push(created);
+    return clone(created);
+  }
+
+  async getPushSubscriptionsByEmails(emails = []) {
+    const clean = new Set((emails || []).map((e) => String(e || '').trim().toLowerCase()).filter(Boolean));
+    return clone(this.push_subscriptions.filter((p) => clean.has(p.email.toLowerCase())));
+  }
+
+  async deletePushSubscriptionById(id) {
+    this.push_subscriptions = this.push_subscriptions.filter((p) => p.id !== Number(id));
+  }
+
+  async listAuditoria(filters = {}) {
+    let items = [...this.auditoria];
+    if (filters.tabla_nombre) items = items.filter((a) => a.tabla_nombre === filters.tabla_nombre);
+    if (filters.operacion) items = items.filter((a) => a.operacion === filters.operacion);
+    if (filters.usuario_actor) {
+      const q = String(filters.usuario_actor).toLowerCase();
+      items = items.filter((a) => String(a.usuario_actor || '').toLowerCase().includes(q));
+    }
+    return clone(items.slice(0, 200));
+  }
+}
+
+module.exports = { MemoryRepository };

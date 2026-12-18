@@ -1,0 +1,224 @@
+'use strict';
+
+const express = require('express');
+const { requireAuth, requireSystemsTeam } = require('../middleware/auth');
+const { validateBody } = require('../middleware/validate');
+const {
+  createSolicitudSchema,
+  updateSolicitudSchema,
+  aprobacionSchema,
+  clonarSchema,
+  createRelacionSchema,
+  createNovedadSchema
+} = require('../validations/schemas');
+const { getRepository } = require('../repositories');
+const { notifyOnSolicitudCreated, notifyOnRespuestaNovedad } = require('../services/notificationOrchestrator');
+const { storeAttachmentBinary, readAttachmentBinary } = require('../services/attachmentService');
+const multer = require('multer');
+
+const router = express.Router();
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: Number(process.env.UPLOAD_MAX_SIZE_MB || 10) * 1024 * 1024,
+    files: 5
+  }
+});
+
+router.get('/', requireAuth, async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const items = await repo.listSolicitudes(req.query, req.currentUser);
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/', requireAuth, validateBody(createSolicitudSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const { solicitud, notificadores } = await repo.createSolicitud(req.body, req.currentUser);
+    const notificaciones = await notifyOnSolicitudCreated({ repo, solicitud, notificadores });
+    res.status(201).json({ solicitud, notificaciones });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id', requireAuth, async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const item = await repo.getSolicitudById(req.params.id, req.currentUser);
+    if (!item) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+    res.json({ solicitud: item });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/:id', requireAuth, validateBody(updateSolicitudSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const existing = await repo.getSolicitudById(req.params.id, req.currentUser);
+    if (!existing) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+
+    if (!req.currentUser.es_equipo_sistemas && existing.solicitante_id !== req.currentUser.id) {
+      return res.status(403).json({ error: 'Solo el equipo de Sistemas o el solicitante pueden editar la solicitud.' });
+    }
+
+    const updated = await repo.updateSolicitud(req.params.id, req.body, req.currentUser);
+    res.json({ solicitud: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/aprobar', requireAuth, validateBody(aprobacionSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const existing = await repo.getSolicitudById(req.params.id, req.currentUser);
+    if (!existing) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+    const updated = await repo.approveSolicitud(req.params.id, true, req.body.comentario, req.currentUser);
+    res.json({ solicitud: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/rechazar', requireAuth, validateBody(aprobacionSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const existing = await repo.getSolicitudById(req.params.id, req.currentUser);
+    if (!existing) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+    const updated = await repo.approveSolicitud(req.params.id, false, req.body.comentario, req.currentUser);
+    res.json({ solicitud: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/clonar', requireAuth, validateBody(clonarSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const cloned = await repo.cloneSolicitud(req.params.id, req.body, req.currentUser);
+    if (!cloned) return res.status(404).json({ error: 'Solicitud original no encontrada.' });
+    res.status(201).json({ solicitud: cloned });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/relaciones', requireAuth, requireSystemsTeam, validateBody(createRelacionSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const relacion = await repo.addRelacion(req.params.id, req.body.solicitud_destino_id, req.body.tipo_relacion, req.currentUser);
+    res.status(201).json({ relacion });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:id/relaciones/:relId', requireAuth, requireSystemsTeam, async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const deleted = await repo.deleteRelacion(req.params.relId);
+    if (!deleted) return res.status(404).json({ error: 'Relación no encontrada.' });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/novedades', requireAuth, validateBody(createNovedadSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const solicitud = await repo.getSolicitudById(req.params.id, req.currentUser);
+    if (!solicitud) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+
+    if (req.body.tipo_novedad === 'respuesta_sistemas' && !req.currentUser.es_equipo_sistemas) {
+      return res.status(403).json({ error: 'Solo el equipo de Sistemas puede registrar respuestas oficiales de Sistemas.' });
+    }
+
+    const novedad = await repo.addNovedad(req.params.id, req.body, req.currentUser);
+    const notifResult = await notifyOnRespuestaNovedad({
+      repo,
+      solicitud,
+      novedad,
+      autor: req.currentUser
+    });
+
+    if (notifResult.email?.sent || notifResult.teams?.sent) {
+      await repo.markNovedadNotification(novedad.id, {
+        emailSent: Boolean(notifResult.email?.sent),
+        teamsSent: Boolean(notifResult.teams?.sent)
+      });
+    }
+
+    res.status(201).json({ novedad, notificaciones: notifResult });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/adjuntos', requireAuth, upload.array('files', 5), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const solicitud = await repo.getSolicitudById(req.params.id, req.currentUser);
+    if (!solicitud) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+
+    const files = Array.isArray(req.files) ? req.files : [];
+    if (files.length === 0) {
+      return res.status(400).json({ error: 'No se recibieron archivos para adjuntar.' });
+    }
+
+    const allowedExt = await repo.getConfigValue('adjuntos.extensiones_permitidas');
+    const forbiddenExt = await repo.getConfigValue('adjuntos.extensiones_bloqueadas');
+    const maxMbObj = await repo.getConfigValue('adjuntos.tamano_max_mb');
+    const policy = {
+      allowedExtensions: Array.isArray(allowedExt) ? allowedExt : undefined,
+      forbiddenExtensions: Array.isArray(forbiddenExt) ? forbiddenExt : undefined,
+      maxSizeMb: maxMbObj?.valor || undefined,
+      solicitudCodigo: solicitud.codigo
+    };
+
+    const novedadId = req.body?.novedad_id ? Number(req.body.novedad_id) : null;
+    const saved = [];
+    for (const file of files) {
+      const stored = await storeAttachmentBinary(file, policy);
+      const record = await repo.addAdjunto({
+        solicitud_id: solicitud.id,
+        novedad_id: novedadId,
+        ...stored
+      }, req.currentUser);
+      saved.push(record);
+    }
+
+    res.status(201).json({ adjuntos: saved });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/adjuntos/:adjuntoId/download', requireAuth, async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const adj = await repo.getAdjuntoById(req.params.adjuntoId);
+    if (!adj) return res.status(404).json({ error: 'Adjunto no encontrado.' });
+
+    // Verifica permiso sobre la solicitud padre
+    await repo.getSolicitudById(adj.solicitud_id, req.currentUser);
+    const buffer = await readAttachmentBinary(adj);
+    if (!buffer) return res.status(404).json({ error: 'Contenido del archivo no disponible.' });
+
+    res.setHeader('Content-Type', adj.mime_type || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(adj.nombre_original)}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;

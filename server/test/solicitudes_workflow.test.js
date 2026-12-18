@@ -1,0 +1,99 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { MemoryRepository } = require('../repositories/memoryRepository');
+const { notifyOnRespuestaNovedad } = require('../services/notificationOrchestrator');
+
+test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqueos, novedades y auditoría', async () => {
+  const repo = new MemoryRepository();
+  const operario = await repo.findUserByEmail('operario@donyeyo.com.ar');
+  const jefe = await repo.findUserByEmail('jefe.produccion@donyeyo.com.ar');
+  const gabriel = await repo.findUserByEmail('gabriel@donyeyo.com.ar');
+
+  const hydrateActor = (u) => ({
+    ...u,
+    es_equipo_sistemas: u.roles.some((r) => ['sysadmin', 'hardware', 'software', 'helpdesk', 'proyectos'].includes(r))
+  });
+
+  const actorOperario = hydrateActor(operario);
+  const actorJefe = hydrateActor(jefe);
+  const actorGabriel = hydrateActor(gabriel);
+
+  // 1. Operario crea solicitud -> requiere aprobación por su líder asociado (Carlos Pereyra)
+  const { solicitud, notificadores } = await repo.createSolicitud({
+    titulo: 'Acceso a tablero de empaque en planta',
+    descripcion: 'Necesito permisos de lectura en reporte de empaque.',
+    tipo_solicitud_id: 3,
+    area_id: 2,
+    prioridad_usuario: 'alta',
+    datos_dinamicos_json: { tipo_requerimiento: 'Permiso carpeta / SharePoint', usuario_beneficiario: 'Ana Martínez', alcance_temporal: 'Permanente' }
+  }, actorOperario);
+
+  assert.equal(solicitud.requiere_aprobacion, true);
+  assert.equal(solicitud.estado_aprobacion, 'pendiente');
+  assert.equal(solicitud.prioridad_sistemas, null);
+  assert.ok(notificadores.some((n) => n.email === 'jefe.produccion@donyeyo.com.ar'));
+
+  // 2. Solicitante no puede fijar prioridad_sistemas
+  await assert.rejects(
+    () => repo.updateSolicitud(solicitud.id, { prioridad_sistemas: 'critica' }, actorOperario),
+    /equipo de Sistemas/i
+  );
+
+  // 3. Líder aprueba la solicitud
+  const aprobada = await repo.approveSolicitud(solicitud.id, true, 'Aprobado por jefatura de Producción', actorJefe);
+  assert.equal(aprobada.estado_aprobacion, 'aprobada');
+  assert.equal(aprobada.estado_codigo, 'ANALISIS');
+
+  // 4. Sistemas define prioridad_sistemas evaluando objetivos y avanza estado
+  const priorizada = await repo.updateSolicitud(
+    solicitud.id,
+    { prioridad_sistemas: 'critica', justificacion_prioridad: 'Alineada al objetivo de Planta Q1', estado_id: 4 },
+    actorGabriel
+  );
+  assert.equal(priorizada.prioridad_sistemas, 'critica');
+  assert.equal(priorizada.estado_codigo, 'EN_PROGRESO');
+
+  // 5. Clonado y relación bloquea / es_bloqueada_por
+  const clonada = await repo.cloneSolicitud(solicitud.id, { incluir_subtareas: false }, actorGabriel);
+  assert.notEqual(clonada.id, solicitud.id);
+  assert.ok(clonada.relaciones.some((r) => r.tipo_relacion === 'clonada_de' && r.solicitud_destino_id === solicitud.id));
+
+  await repo.addRelacion(solicitud.id, clonada.id, 'bloquea', actorGabriel);
+  const detalleClon = await repo.getSolicitudById(clonada.id, actorGabriel);
+  assert.equal(detalleClon.esta_bloqueada, true);
+
+  // 6. Novedad privada vs respuesta pública (con notificación a usuario + líder)
+  await repo.addNovedad(solicitud.id, {
+    tipo_novedad: 'nota_interna',
+    contenido: 'Revisar grupo de AD antes de otorgar acceso.',
+    horas_hombre: 0.5
+  }, actorGabriel);
+
+  const novResp = await repo.addNovedad(solicitud.id, {
+    tipo_novedad: 'respuesta_sistemas',
+    contenido: 'Ya habilitamos tu acceso al tablero.',
+    horas_hombre: 1.0
+  }, actorGabriel);
+
+  const notifRes = await notifyOnRespuestaNovedad({
+    repo,
+    solicitud: priorizada,
+    novedad: novResp,
+    autor: actorGabriel
+  });
+
+  assert.ok(notifRes.recipients.includes('operario@donyeyo.com.ar'));
+  assert.ok(notifRes.recipients.includes('jefe.produccion@donyeyo.com.ar'));
+
+  // El solicitante solo ve novedades públicas (no ve la nota_interna)
+  const vistaOperario = await repo.getSolicitudById(solicitud.id, actorOperario);
+  assert.equal(vistaOperario.novedades.some((n) => n.visibilidad === 'interna'), false);
+  assert.equal(vistaOperario.novedades.some((n) => n.tipo_novedad === 'respuesta_sistemas'), true);
+
+  // 7. Auditoría registró las mutaciones
+  const auditRows = await repo.listAuditoria({ tabla_nombre: 'solicitudes' });
+  assert.ok(auditRows.length >= 3);
+});

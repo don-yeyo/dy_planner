@@ -1,0 +1,1283 @@
+'use strict';
+
+const { getPool, withActorConnection, pingDatabase } = require('../config/db');
+const { tbl } = require('../config/tables');
+
+const RELATION_INVERSES = {
+  bloquea: 'es_bloqueada_por',
+  es_bloqueada_por: 'bloquea'
+};
+
+function parseJsonSafe(val, fallback = null) {
+  if (val === null || val === undefined) return fallback;
+  if (typeof val === 'object') return val;
+  try {
+    return JSON.parse(val);
+  } catch {
+    return fallback;
+  }
+}
+
+class MysqlRepository {
+  async ping() {
+    return pingDatabase();
+  }
+
+  async _attachUserRoles(users) {
+    if (!users || users.length === 0) return [];
+    const pool = getPool();
+    const ids = users.map((u) => u.id);
+    const placeholders = ids.map(() => '?').join(',');
+    const [roleRows] = await pool.query(
+      `SELECT ur.usuario_id, r.codigo
+       FROM ${tbl('usuario_roles')} ur
+       INNER JOIN ${tbl('roles')} r ON r.id = ur.rol_id
+       WHERE ur.usuario_id IN (${placeholders})`,
+      ids
+    );
+    const [leaderRows] = await pool.query(
+      `SELECT DISTINCT notificado_usuario_id AS uid
+       FROM ${tbl('usuario_notificadores')}
+       WHERE activo = 1 AND notificado_usuario_id IN (${placeholders})`,
+      ids
+    );
+    const leaderSet = new Set(leaderRows.map((r) => r.uid));
+    const roleMap = new Map();
+    for (const row of roleRows) {
+      if (!roleMap.has(row.usuario_id)) roleMap.set(row.usuario_id, []);
+      roleMap.get(row.usuario_id).push(row.codigo);
+    }
+
+    return users.map((u) => {
+      const roles = roleMap.get(u.id) || ['solicitante'];
+      return {
+        ...u,
+        activo: Boolean(u.activo),
+        roles,
+        es_lider: roles.includes('responsable') || leaderSet.has(u.id)
+      };
+    });
+  }
+
+  async findUserByEmail(email) {
+    const clean = String(email || '').trim().toLowerCase();
+    const [rows] = await getPool().query(
+      `SELECT u.*, a.nombre AS area_nombre
+       FROM ${tbl('usuarios')} u
+       LEFT JOIN ${tbl('areas')} a ON a.id = u.area_id
+       WHERE LOWER(u.email) = ? LIMIT 1`,
+      [clean]
+    );
+    if (rows.length === 0) return null;
+    const [hydrated] = await this._attachUserRoles(rows);
+    return hydrated;
+  }
+
+  async findUserById(id) {
+    const [rows] = await getPool().query(
+      `SELECT u.*, a.nombre AS area_nombre
+       FROM ${tbl('usuarios')} u
+       LEFT JOIN ${tbl('areas')} a ON a.id = u.area_id
+       WHERE u.id = ? LIMIT 1`,
+      [Number(id)]
+    );
+    if (rows.length === 0) return null;
+    const [hydrated] = await this._attachUserRoles(rows);
+    return hydrated;
+  }
+
+  async listUsers() {
+    const [rows] = await getPool().query(
+      `SELECT u.*, a.nombre AS area_nombre
+       FROM ${tbl('usuarios')} u
+       LEFT JOIN ${tbl('areas')} a ON a.id = u.area_id
+       ORDER BY u.nombre ASC`
+    );
+    return this._attachUserRoles(rows);
+  }
+
+  async createUser(data, actorEmail) {
+    const createdId = await withActorConnection(actorEmail, async (conn) => {
+      const [res] = await conn.query(
+        `INSERT INTO ${tbl('usuarios')} (email, nombre, area_id, cargo, teams_user_id, activo)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          String(data.email).trim().toLowerCase(),
+          data.nombre,
+          data.area_id || null,
+          data.cargo || null,
+          data.teams_user_id || null,
+          data.activo === false ? 0 : 1
+        ]
+      );
+      const userId = res.insertId;
+      const roles = Array.isArray(data.roles) && data.roles.length > 0 ? [...new Set(data.roles)] : ['solicitante'];
+      const placeholders = roles.map(() => '?').join(',');
+      const [roleRows] = await conn.query(`SELECT id FROM ${tbl('roles')} WHERE codigo IN (${placeholders})`, roles);
+      for (const r of roleRows) {
+        await conn.query(`INSERT IGNORE INTO ${tbl('usuario_roles')} (usuario_id, rol_id) VALUES (?, ?)`, [userId, r.id]);
+      }
+      return userId;
+    }, { transactional: true });
+
+    return this.findUserById(createdId);
+  }
+
+  async updateUser(id, patch, actorEmail) {
+    await withActorConnection(actorEmail, async (conn) => {
+      const fields = [];
+      const values = [];
+      if (patch.nombre !== undefined) { fields.push('nombre = ?'); values.push(patch.nombre); }
+      if (patch.area_id !== undefined) { fields.push('area_id = ?'); values.push(patch.area_id); }
+      if (patch.cargo !== undefined) { fields.push('cargo = ?'); values.push(patch.cargo); }
+      if (patch.activo !== undefined) { fields.push('activo = ?'); values.push(patch.activo ? 1 : 0); }
+
+      if (fields.length > 0) {
+        values.push(Number(id));
+        await conn.query(`UPDATE ${tbl('usuarios')} SET ${fields.join(', ')} WHERE id = ?`, values);
+      }
+
+      if (Array.isArray(patch.roles) && patch.roles.length > 0) {
+        await conn.query(`DELETE FROM ${tbl('usuario_roles')} WHERE usuario_id = ?`, [Number(id)]);
+        const uniqueRoles = [...new Set(patch.roles)];
+        const placeholders = uniqueRoles.map(() => '?').join(',');
+        const [roleRows] = await conn.query(`SELECT id FROM ${tbl('roles')} WHERE codigo IN (${placeholders})`, uniqueRoles);
+        for (const r of roleRows) {
+          await conn.query(`INSERT INTO ${tbl('usuario_roles')} (usuario_id, rol_id) VALUES (?, ?)`, [Number(id), r.id]);
+        }
+      }
+    }, { transactional: true });
+
+    return this.findUserById(id);
+  }
+
+  async getNotificadoresForUser(usuarioId) {
+    const [rows] = await getPool().query(
+      `SELECT un.*, u.email, u.nombre
+       FROM ${tbl('usuario_notificadores')} un
+       INNER JOIN ${tbl('usuarios')} u ON u.id = un.notificado_usuario_id
+       WHERE un.activo = 1 AND un.usuario_id = ? AND u.activo = 1`,
+      [Number(usuarioId)]
+    );
+    return rows.map((r) => ({
+      ...r,
+      requiere_aprobacion: Boolean(r.requiere_aprobacion),
+      notificar_creacion: Boolean(r.notificar_creacion),
+      notificar_respuestas: Boolean(r.notificar_respuestas)
+    }));
+  }
+
+  async listNotificadores() {
+    const [rows] = await getPool().query(
+      `SELECT un.*,
+              uc.nombre AS usuario_nombre, uc.email AS usuario_email,
+              ul.nombre AS notificado_nombre, ul.email AS notificado_email,
+              a.nombre AS area_nombre
+       FROM ${tbl('usuario_notificadores')} un
+       INNER JOIN ${tbl('usuarios')} uc ON uc.id = un.usuario_id
+       INNER JOIN ${tbl('usuarios')} ul ON ul.id = un.notificado_usuario_id
+       LEFT JOIN ${tbl('areas')} a ON a.id = un.area_id
+       ORDER BY un.id DESC`
+    );
+    return rows;
+  }
+
+  async upsertNotificador(data, actorEmail) {
+    return withActorConnection(actorEmail, async (conn) => {
+      await conn.query(
+        `INSERT INTO ${tbl('usuario_notificadores')}
+           (usuario_id, notificado_usuario_id, area_id, requiere_aprobacion, notificar_creacion, notificar_respuestas, activo)
+         VALUES (?, ?, ?, ?, ?, ?, 1)
+         ON DUPLICATE KEY UPDATE
+           area_id = VALUES(area_id),
+           requiere_aprobacion = VALUES(requiere_aprobacion),
+           notificar_creacion = VALUES(notificar_creacion),
+           notificar_respuestas = VALUES(notificar_respuestas),
+           activo = 1`,
+        [
+          Number(data.usuario_id),
+          Number(data.notificado_usuario_id),
+          data.area_id || null,
+          data.requiere_aprobacion ? 1 : 0,
+          data.notificar_creacion === false ? 0 : 1,
+          data.notificar_respuestas === false ? 0 : 1
+        ]
+      );
+      const [rows] = await conn.query(
+        `SELECT * FROM ${tbl('usuario_notificadores')} WHERE usuario_id = ? AND notificado_usuario_id = ?`,
+        [Number(data.usuario_id), Number(data.notificado_usuario_id)]
+      );
+      return rows[0];
+    });
+  }
+
+  async deleteNotificador(id, actorEmail) {
+    return withActorConnection(actorEmail, async (conn) => {
+      const [res] = await conn.query(`DELETE FROM ${tbl('usuario_notificadores')} WHERE id = ?`, [Number(id)]);
+      return res.affectedRows > 0;
+    });
+  }
+
+  async listReglasAprobacion() {
+    const [rows] = await getPool().query(
+      `SELECT ra.*, a.nombre AS area_nombre, u.nombre AS usuario_nombre,
+              ts.nombre AS tipo_nombre, ap.nombre AS aprobador_nombre, ap.email AS aprobador_email
+       FROM ${tbl('reglas_aprobacion')} ra
+       LEFT JOIN ${tbl('areas')} a ON a.id = ra.area_id
+       LEFT JOIN ${tbl('usuarios')} u ON u.id = ra.usuario_id
+       LEFT JOIN ${tbl('tipos_solicitud')} ts ON ts.id = ra.tipo_solicitud_id
+       INNER JOIN ${tbl('usuarios')} ap ON ap.id = ra.aprobador_usuario_id
+       ORDER BY ra.id DESC`
+    );
+    return rows;
+  }
+
+  async createReglaAprobacion(data, actorEmail) {
+    return withActorConnection(actorEmail, async (conn) => {
+      const [res] = await conn.query(
+        `INSERT INTO ${tbl('reglas_aprobacion')}
+           (area_id, usuario_id, tipo_solicitud_id, aprobador_usuario_id, requiere_aprobacion, orden_aprobacion, activo)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          data.area_id || null,
+          data.usuario_id || null,
+          data.tipo_solicitud_id || null,
+          Number(data.aprobador_usuario_id),
+          data.requiere_aprobacion ? 1 : 0,
+          Number(data.orden_aprobacion || 1),
+          data.activo === false ? 0 : 1
+        ]
+      );
+      const [rows] = await conn.query(`SELECT * FROM ${tbl('reglas_aprobacion')} WHERE id = ?`, [res.insertId]);
+      return rows[0];
+    });
+  }
+
+  async deleteReglaAprobacion(id, actorEmail) {
+    return withActorConnection(actorEmail, async (conn) => {
+      const [res] = await conn.query(`DELETE FROM ${tbl('reglas_aprobacion')} WHERE id = ?`, [Number(id)]);
+      return res.affectedRows > 0;
+    });
+  }
+
+  async evaluateApprovalRequirement({ usuarioId, areaId, tipoSolicitudId }) {
+    const pool = getPool();
+    const [[tipo]] = await pool.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ? LIMIT 1`, [Number(tipoSolicitudId)]);
+    const [areaRows] = areaId ? await pool.query(`SELECT * FROM ${tbl('areas')} WHERE id = ? LIMIT 1`, [Number(areaId)]) : [[]];
+    const area = areaRows[0] || null;
+    const notificadores = await this.getNotificadoresForUser(usuarioId);
+
+    const [reglas] = await pool.query(
+      `SELECT * FROM ${tbl('reglas_aprobacion')}
+       WHERE activo = 1
+         AND (usuario_id IS NULL OR usuario_id = ?)
+         AND (area_id IS NULL OR area_id = ?)
+         AND (tipo_solicitud_id IS NULL OR tipo_solicitud_id = ?)`,
+      [Number(usuarioId), areaId || 0, Number(tipoSolicitudId)]
+    );
+
+    const aprobadoresIds = new Set();
+    let requiere = false;
+
+    for (const n of notificadores) {
+      if (n.requiere_aprobacion) {
+        requiere = true;
+        aprobadoresIds.add(n.notificado_usuario_id);
+      }
+    }
+    for (const r of reglas) {
+      if (r.requiere_aprobacion) {
+        requiere = true;
+        aprobadoresIds.add(r.aprobador_usuario_id);
+      }
+    }
+    if (tipo?.requiere_aprobacion_default || area?.requiere_aprobacion_default) {
+      if (notificadores.length > 0 || aprobadoresIds.size > 0 || tipo?.requiere_aprobacion_default) {
+        requiere = true;
+        for (const n of notificadores) aprobadoresIds.add(n.notificado_usuario_id);
+      }
+    }
+
+    return {
+      requiere_aprobacion: requiere,
+      aprobadores_ids: Array.from(aprobadoresIds)
+    };
+  }
+
+  async getSubordinateIdsForLeader(leaderId) {
+    const pool = getPool();
+    const [rows1] = await pool.query(
+      `SELECT usuario_id FROM ${tbl('usuario_notificadores')} WHERE activo = 1 AND notificado_usuario_id = ?`,
+      [Number(leaderId)]
+    );
+    const [rows2] = await pool.query(
+      `SELECT usuario_id FROM ${tbl('reglas_aprobacion')} WHERE activo = 1 AND usuario_id IS NOT NULL AND aprobador_usuario_id = ?`,
+      [Number(leaderId)]
+    );
+    return Array.from(new Set([...rows1.map((r) => r.usuario_id), ...rows2.map((r) => r.usuario_id)]));
+  }
+
+  async getCatalogos() {
+    const pool = getPool();
+    const [areas] = await pool.query(`SELECT * FROM ${tbl('areas')} WHERE activo = 1 ORDER BY nombre ASC`);
+    const [roles] = await pool.query(`SELECT * FROM ${tbl('roles')} ORDER BY id ASC`);
+    const [categorias] = await pool.query(`SELECT * FROM ${tbl('categorias_solicitud')} WHERE activo = 1 ORDER BY nombre ASC`);
+    const [tipos] = await pool.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE activo = 1 ORDER BY id ASC`);
+    const [workflows] = await pool.query(`SELECT * FROM ${tbl('workflows')} WHERE activo = 1 ORDER BY id ASC`);
+    const [estados] = await pool.query(`SELECT * FROM ${tbl('workflow_estados')} ORDER BY orden ASC`);
+    const [transiciones] = await pool.query(`SELECT * FROM ${tbl('workflow_transiciones')}`);
+    const [sprints] = await pool.query(`SELECT * FROM ${tbl('sprints')} ORDER BY id DESC`);
+    const usuarios = await this.listUsers();
+
+    return {
+      areas,
+      roles,
+      categorias,
+      tipos_solicitud: tipos.map((t) => ({ ...t, esquema_campos_json: parseJsonSafe(t.esquema_campos_json, []) })),
+      workflows,
+      workflow_estados: estados,
+      workflow_transiciones: transiciones,
+      sprints,
+      tecnicos: usuarios.filter((u) => u.activo && u.roles.some((r) => ['sysadmin', 'hardware', 'software', 'helpdesk', 'proyectos'].includes(r))),
+      usuarios_basicos: usuarios.filter((u) => u.activo).map((u) => ({ id: u.id, nombre: u.nombre, email: u.email, area_id: u.area_id, roles: u.roles }))
+    };
+  }
+
+  async listAreas() {
+    const [rows] = await getPool().query(`SELECT * FROM ${tbl('areas')} ORDER BY nombre ASC`);
+    return rows;
+  }
+
+  async createArea(data, actorEmail) {
+    return withActorConnection(actorEmail, async (conn) => {
+      const [res] = await conn.query(
+        `INSERT INTO ${tbl('areas')} (codigo, nombre, descripcion, requiere_aprobacion_default, activo) VALUES (?, ?, ?, ?, 1)`,
+        [String(data.codigo).toUpperCase().trim(), data.nombre, data.descripcion || '', data.requiere_aprobacion_default ? 1 : 0]
+      );
+      const [rows] = await conn.query(`SELECT * FROM ${tbl('areas')} WHERE id = ?`, [res.insertId]);
+      return rows[0];
+    });
+  }
+
+  async updateArea(id, patch, actorEmail) {
+    return withActorConnection(actorEmail, async (conn) => {
+      const fields = [];
+      const values = [];
+      if (patch.nombre !== undefined) { fields.push('nombre = ?'); values.push(patch.nombre); }
+      if (patch.descripcion !== undefined) { fields.push('descripcion = ?'); values.push(patch.descripcion); }
+      if (patch.requiere_aprobacion_default !== undefined) { fields.push('requiere_aprobacion_default = ?'); values.push(patch.requiere_aprobacion_default ? 1 : 0); }
+      if (patch.activo !== undefined) { fields.push('activo = ?'); values.push(patch.activo ? 1 : 0); }
+      if (fields.length > 0) {
+        values.push(Number(id));
+        await conn.query(`UPDATE ${tbl('areas')} SET ${fields.join(', ')} WHERE id = ?`, values);
+      }
+      const [rows] = await conn.query(`SELECT * FROM ${tbl('areas')} WHERE id = ?`, [Number(id)]);
+      return rows[0] || null;
+    });
+  }
+
+  async createTipoSolicitud(data, actorEmail) {
+    return withActorConnection(actorEmail, async (conn) => {
+      const [res] = await conn.query(
+        `INSERT INTO ${tbl('tipos_solicitud')}
+           (codigo, nombre, categoria, descripcion, esquema_campos_json, workflow_id, sla_horas_objetivo, requiere_aprobacion_default, activo)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+        [
+          String(data.codigo).toUpperCase().trim(),
+          data.nombre,
+          data.categoria || 'soporte',
+          data.descripcion || '',
+          JSON.stringify(data.esquema_campos_json || []),
+          Number(data.workflow_id || 1),
+          Number(data.sla_horas_objetivo || 24),
+          data.requiere_aprobacion_default ? 1 : 0
+        ]
+      );
+      const [rows] = await conn.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ?`, [res.insertId]);
+      return { ...rows[0], esquema_campos_json: parseJsonSafe(rows[0].esquema_campos_json, []) };
+    });
+  }
+
+  async updateTipoSolicitud(id, patch, actorEmail) {
+    return withActorConnection(actorEmail, async (conn) => {
+      const fields = [];
+      const values = [];
+      if (patch.nombre !== undefined) { fields.push('nombre = ?'); values.push(patch.nombre); }
+      if (patch.descripcion !== undefined) { fields.push('descripcion = ?'); values.push(patch.descripcion); }
+      if (patch.sla_horas_objetivo !== undefined) { fields.push('sla_horas_objetivo = ?'); values.push(Number(patch.sla_horas_objetivo)); }
+      if (patch.requiere_aprobacion_default !== undefined) { fields.push('requiere_aprobacion_default = ?'); values.push(patch.requiere_aprobacion_default ? 1 : 0); }
+      if (patch.esquema_campos_json !== undefined) { fields.push('esquema_campos_json = ?'); values.push(JSON.stringify(patch.esquema_campos_json)); }
+      if (patch.activo !== undefined) { fields.push('activo = ?'); values.push(patch.activo ? 1 : 0); }
+      if (fields.length > 0) {
+        values.push(Number(id));
+        await conn.query(`UPDATE ${tbl('tipos_solicitud')} SET ${fields.join(', ')} WHERE id = ?`, values);
+      }
+      const [rows] = await conn.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ?`, [Number(id)]);
+      if (!rows[0]) return null;
+      return { ...rows[0], esquema_campos_json: parseJsonSafe(rows[0].esquema_campos_json, []) };
+    });
+  }
+
+  async getConfigValue(clave) {
+    const [rows] = await getPool().query(`SELECT valor_json FROM ${tbl('configuraciones')} WHERE clave = ? LIMIT 1`, [clave]);
+    if (rows.length === 0) return null;
+    return parseJsonSafe(rows[0].valor_json, rows[0].valor_json);
+  }
+
+  async listConfigs() {
+    const [rows] = await getPool().query(`SELECT * FROM ${tbl('configuraciones')} ORDER BY categoria, clave`);
+    return rows.map((r) => ({ ...r, valor_json: parseJsonSafe(r.valor_json, r.valor_json) }));
+  }
+
+  async updateConfigs(configsMap, actorUser) {
+    await withActorConnection(actorUser?.email, async (conn) => {
+      for (const [clave, valor] of Object.entries(configsMap || {})) {
+        const categoria = clave.split('.')[0] || 'general';
+        await conn.query(
+          `INSERT INTO ${tbl('configuraciones')} (clave, categoria, valor_json, descripcion, actualizado_por_id)
+           VALUES (?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE valor_json = VALUES(valor_json), actualizado_por_id = VALUES(actualizado_por_id)`,
+          [clave, categoria, JSON.stringify(valor), clave, actorUser?.id || null]
+        );
+      }
+    }, { transactional: true });
+    return this.listConfigs();
+  }
+
+  async _fetchHydratedSolicitudes(whereSql = '1=1', params = []) {
+    const [rows] = await getPool().query(
+      `SELECT s.*,
+              ts.codigo AS tipo_codigo, ts.nombre AS tipo_nombre, ts.categoria AS tipo_categoria,
+              cs.nombre AS categoria_nombre,
+              a.nombre AS area_nombre,
+              we.codigo AS estado_codigo, we.nombre AS estado_nombre, we.tipo_estado AS estado_tipo,
+              we.color_hex AS estado_color, we.es_final AS estado_es_final,
+              us.nombre AS solicitante_nombre, us.email AS solicitante_email,
+              ua.nombre AS asignado_nombre, ua.email AS asignado_email,
+              uap.nombre AS aprobador_nombre,
+              sp.nombre AS sprint_nombre,
+              obj.titulo AS objetivo_titulo,
+              ep.codigo AS epica_codigo, ep.titulo AS epica_titulo,
+              pa.codigo AS padre_codigo,
+              (SELECT COUNT(*) FROM ${tbl('solicitudes')} sub WHERE sub.padre_id = s.id) AS cantidad_subtareas,
+              (SELECT COUNT(*) FROM ${tbl('adjuntos')} adj WHERE adj.solicitud_id = s.id) AS cantidad_adjuntos,
+              (SELECT COUNT(*) FROM ${tbl('novedades')} nov WHERE nov.solicitud_id = s.id) AS cantidad_novedades,
+              EXISTS(SELECT 1 FROM ${tbl('solicitud_relaciones')} sr WHERE sr.solicitud_origen_id = s.id AND sr.tipo_relacion = 'es_bloqueada_por') AS esta_bloqueada
+       FROM ${tbl('solicitudes')} s
+       INNER JOIN ${tbl('tipos_solicitud')} ts ON ts.id = s.tipo_solicitud_id
+       LEFT JOIN ${tbl('categorias_solicitud')} cs ON cs.id = s.categoria_id
+       LEFT JOIN ${tbl('areas')} a ON a.id = s.area_id
+       INNER JOIN ${tbl('workflow_estados')} we ON we.id = s.estado_id
+       INNER JOIN ${tbl('usuarios')} us ON us.id = s.solicitante_id
+       LEFT JOIN ${tbl('usuarios')} ua ON ua.id = s.asignado_a_id
+       LEFT JOIN ${tbl('usuarios')} uap ON uap.id = s.aprobado_por_id
+       LEFT JOIN ${tbl('sprints')} sp ON sp.id = s.sprint_id
+       LEFT JOIN ${tbl('objetivos')} obj ON obj.id = s.objetivo_id
+       LEFT JOIN ${tbl('solicitudes')} ep ON ep.id = s.epica_id
+       LEFT JOIN ${tbl('solicitudes')} pa ON pa.id = s.padre_id
+       WHERE ${whereSql}
+       ORDER BY s.id DESC`,
+      params
+    );
+
+    return rows.map((r) => ({
+      ...r,
+      datos_dinamicos_json: parseJsonSafe(r.datos_dinamicos_json, {}),
+      requiere_aprobacion: Boolean(r.requiere_aprobacion),
+      estado_es_final: Boolean(r.estado_es_final),
+      esta_bloqueada: Boolean(r.esta_bloqueada)
+    }));
+  }
+
+  async listSolicitudes(filters = {}, currentUser = null) {
+    const clauses = ['1=1'];
+    const params = [];
+
+    if (currentUser && !currentUser.es_equipo_sistemas) {
+      const subIds = currentUser.es_lider ? await this.getSubordinateIdsForLeader(currentUser.id) : [];
+      const subClauses = [
+        's.solicitante_id = ?',
+        's.creado_por_id = ?',
+        `EXISTS(SELECT 1 FROM ${tbl('solicitud_seguidores')} ss WHERE ss.solicitud_id = s.id AND ss.usuario_id = ?)`
+      ];
+      params.push(currentUser.id, currentUser.id, currentUser.id);
+      if (subIds.length > 0) {
+        subClauses.push(`s.solicitante_id IN (${subIds.map(() => '?').join(',')})`);
+        params.push(...subIds);
+      }
+      if (currentUser.es_lider && currentUser.area_id) {
+        subClauses.push('s.area_id = ?');
+        params.push(currentUser.area_id);
+      }
+      clauses.push(`(${subClauses.join(' OR ')})`);
+    }
+
+    if (filters.vista === 'mias' && currentUser) {
+      clauses.push('(s.solicitante_id = ? OR s.asignado_a_id = ?)');
+      params.push(currentUser.id, currentUser.id);
+    } else if (filters.vista === 'backlog') {
+      clauses.push('s.sprint_id IS NULL');
+    } else if (filters.vista === 'aprobaciones') {
+      clauses.push("s.estado_aprobacion = 'pendiente'");
+    }
+
+    if (filters.q) {
+      clauses.push('(s.codigo LIKE ? OR s.titulo LIKE ? OR s.descripcion LIKE ?)');
+      const like = `%${filters.q}%`;
+      params.push(like, like, like);
+    }
+    if (filters.nivel_jerarquia) { clauses.push('s.nivel_jerarquia = ?'); params.push(filters.nivel_jerarquia); }
+    if (filters.estado_id) { clauses.push('s.estado_id = ?'); params.push(Number(filters.estado_id)); }
+    if (filters.tipo_solicitud_id) { clauses.push('s.tipo_solicitud_id = ?'); params.push(Number(filters.tipo_solicitud_id)); }
+    if (filters.area_id) { clauses.push('s.area_id = ?'); params.push(Number(filters.area_id)); }
+    if (filters.asignado_a_id) { clauses.push('s.asignado_a_id = ?'); params.push(Number(filters.asignado_a_id)); }
+    if (filters.sprint_id === 'none') { clauses.push('s.sprint_id IS NULL'); }
+    else if (filters.sprint_id) { clauses.push('s.sprint_id = ?'); params.push(Number(filters.sprint_id)); }
+    if (filters.epica_id) { clauses.push('s.epica_id = ?'); params.push(Number(filters.epica_id)); }
+    if (filters.prioridad_usuario) { clauses.push('s.prioridad_usuario = ?'); params.push(filters.prioridad_usuario); }
+    if (filters.prioridad_sistemas) { clauses.push('s.prioridad_sistemas = ?'); params.push(filters.prioridad_sistemas); }
+    if (filters.estado_aprobacion) { clauses.push('s.estado_aprobacion = ?'); params.push(filters.estado_aprobacion); }
+    if (filters.categoria) { clauses.push('ts.categoria = ?'); params.push(filters.categoria); }
+
+    return this._fetchHydratedSolicitudes(clauses.join(' AND '), params);
+  }
+
+  async createSolicitud(data, currentUser) {
+    const pool = getPool();
+    const [[tipo]] = await pool.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ? LIMIT 1`, [Number(data.tipo_solicitud_id)]);
+    if (!tipo) {
+      const err = new Error('Tipo de solicitud inválido.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const areaId = data.area_id ?? currentUser.area_id ?? null;
+    const evalAprob = await this.evaluateApprovalRequirement({
+      usuarioId: currentUser.id,
+      areaId,
+      tipoSolicitudId: tipo.id
+    });
+
+    const [estadosWf] = await pool.query(
+      `SELECT * FROM ${tbl('workflow_estados')} WHERE workflow_id = ? ORDER BY orden ASC`,
+      [tipo.workflow_id]
+    );
+    const estadoInicial = evalAprob.requiere_aprobacion
+      ? (estadosWf.find((e) => e.codigo === 'PEND_APROBACION') || estadosWf[0])
+      : (estadosWf.find((e) => e.es_inicial) || estadosWf[0]);
+
+    const prefijoObj = await this.getConfigValue('general.auto_asignar_codigo_prefijo');
+    const prefijo = prefijoObj?.valor || 'DY';
+    const slaConfig = await this.getConfigValue('sla.horas_por_prioridad');
+    const prioSistemas = currentUser.es_equipo_sistemas ? (data.prioridad_sistemas || data.prioridad_usuario) : null;
+    const slaHours = prioSistemas && slaConfig?.[prioSistemas]
+      ? Number(slaConfig[prioSistemas])
+      : Number(tipo.sla_horas_objetivo || 24);
+    const fechaSla = new Date(Date.now() + slaHours * 3600 * 1000);
+    const notificadores = await this.getNotificadoresForUser(currentUser.id);
+
+    const newId = await withActorConnection(currentUser.email, async (conn) => {
+      const tempCode = `TMP-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const [res] = await conn.query(
+        `INSERT INTO ${tbl('solicitudes')}
+           (codigo, nivel_jerarquia, padre_id, epica_id, tipo_solicitud_id, categoria_id, area_id,
+            solicitante_id, asignado_a_id, creado_por_id, sprint_id, objetivo_id, workflow_id, estado_id,
+            titulo, descripcion, datos_dinamicos_json, prioridad_usuario, prioridad_sistemas, justificacion_prioridad,
+            requiere_aprobacion, estado_aprobacion, fecha_necesidad, fecha_limite_sla, estimacion_horas,
+            solucion_propuesta, clonada_desde_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          tempCode,
+          data.nivel_jerarquia || 'solicitud',
+          data.padre_id || null,
+          data.epica_id || null,
+          tipo.id,
+          data.categoria_id || null,
+          areaId,
+          currentUser.id,
+          data.asignado_a_id || null,
+          currentUser.id,
+          data.sprint_id || null,
+          data.objetivo_id || null,
+          tipo.workflow_id,
+          estadoInicial.id,
+          data.titulo,
+          data.descripcion,
+          JSON.stringify(data.datos_dinamicos_json || {}),
+          data.prioridad_usuario || 'media',
+          prioSistemas,
+          currentUser.es_equipo_sistemas ? (data.justificacion_prioridad || null) : null,
+          evalAprob.requiere_aprobacion ? 1 : 0,
+          evalAprob.requiere_aprobacion ? 'pendiente' : 'no_requerida',
+          data.fecha_necesidad || null,
+          fechaSla,
+          data.estimacion_horas ?? null,
+          data.solucion_propuesta || null,
+          data.clonada_desde_id || null
+        ]
+      );
+
+      const finalCode = `${prefijo}-${String(res.insertId).padStart(4, '0')}`;
+      await conn.query(`UPDATE ${tbl('solicitudes')} SET codigo = ? WHERE id = ?`, [finalCode, res.insertId]);
+
+      if (data.objetivo_id) {
+        await conn.query(`INSERT IGNORE INTO ${tbl('objetivo_solicitudes')} (objetivo_id, solicitud_id) VALUES (?, ?)`, [Number(data.objetivo_id), res.insertId]);
+      }
+
+      const segIds = new Set([...(data.seguidores_ids || []), ...evalAprob.aprobadores_ids, ...notificadores.map((n) => n.notificado_usuario_id)]);
+      for (const uid of segIds) {
+        const motivo = evalAprob.aprobadores_ids.includes(uid) ? 'aprobador' : 'notificador_automatico';
+        await conn.query(`INSERT IGNORE INTO ${tbl('solicitud_seguidores')} (solicitud_id, usuario_id, motivo) VALUES (?, ?, ?)`, [res.insertId, uid, motivo]);
+      }
+
+      return res.insertId;
+    }, { transactional: true });
+
+    const [hydrated] = await this._fetchHydratedSolicitudes('s.id = ?', [newId]);
+    return { solicitud: hydrated, notificadores };
+  }
+
+  async getSolicitudById(id, currentUser = null) {
+    const [hydrated] = await this._fetchHydratedSolicitudes('s.id = ?', [Number(id)]);
+    if (!hydrated) return null;
+
+    const pool = getPool();
+    const [segRows] = await pool.query(
+      `SELECT ss.*, u.nombre, u.email
+       FROM ${tbl('solicitud_seguidores')} ss
+       INNER JOIN ${tbl('usuarios')} u ON u.id = ss.usuario_id
+       WHERE ss.solicitud_id = ?`,
+      [Number(id)]
+    );
+
+    if (currentUser && !currentUser.es_equipo_sistemas) {
+      const subIds = currentUser.es_lider ? await this.getSubordinateIdsForLeader(currentUser.id) : [];
+      const isFollower = segRows.some((seg) => seg.usuario_id === currentUser.id);
+      const allowed =
+        hydrated.solicitante_id === currentUser.id ||
+        hydrated.creado_por_id === currentUser.id ||
+        subIds.includes(hydrated.solicitante_id) ||
+        (currentUser.es_lider && currentUser.area_id && hydrated.area_id === currentUser.area_id) ||
+        isFollower;
+      if (!allowed) {
+        const err = new Error('No tenés permisos para visualizar esta solicitud.');
+        err.statusCode = 403;
+        throw err;
+      }
+    }
+
+    const subtareas = await this._fetchHydratedSolicitudes("s.padre_id = ? OR (? = 'epica' AND s.epica_id = ?)", [hydrated.id, hydrated.nivel_jerarquia, hydrated.id]);
+    const [relaciones] = await pool.query(
+      `SELECT sr.*, d.codigo AS destino_codigo, d.titulo AS destino_titulo,
+              we.nombre AS destino_estado_nombre, we.color_hex AS destino_estado_color
+       FROM ${tbl('solicitud_relaciones')} sr
+       INNER JOIN ${tbl('solicitudes')} d ON d.id = sr.solicitud_destino_id
+       INNER JOIN ${tbl('workflow_estados')} we ON we.id = d.estado_id
+       WHERE sr.solicitud_origen_id = ?`,
+      [hydrated.id]
+    );
+
+    const visFilter = currentUser && !currentUser.es_equipo_sistemas ? "AND n.visibilidad = 'publica'" : '';
+    const [novs] = await pool.query(
+      `SELECT n.*, u.nombre AS autor_nombre, u.email AS autor_email
+       FROM ${tbl('novedades')} n
+       INNER JOIN ${tbl('usuarios')} u ON u.id = n.autor_id
+       WHERE n.solicitud_id = ? ${visFilter}
+       ORDER BY n.creado_en ASC, n.id ASC`,
+      [hydrated.id]
+    );
+
+    const [adjuntos] = await pool.query(
+      `SELECT a.id, a.solicitud_id, a.novedad_id, a.nombre_original, a.nombre_almacenado,
+              a.mime_type, a.extension, a.tamano_bytes, a.sha256_hash, a.storage_driver,
+              a.remote_url, a.remote_path, a.subido_por_id, a.creado_en, u.nombre AS subido_por_nombre
+       FROM ${tbl('adjuntos')} a
+       INNER JOIN ${tbl('usuarios')} u ON u.id = a.subido_por_id
+       WHERE a.solicitud_id = ?`,
+      [hydrated.id]
+    );
+
+    const [transiciones] = await pool.query(
+      `SELECT we.*
+       FROM ${tbl('workflow_transiciones')} wt
+       INNER JOIN ${tbl('workflow_estados')} we ON we.id = wt.estado_destino_id
+       WHERE wt.workflow_id = ? AND wt.estado_origen_id = ?
+       ORDER BY we.orden ASC`,
+      [hydrated.workflow_id, hydrated.estado_id]
+    );
+
+    return {
+      ...hydrated,
+      subtareas,
+      relaciones,
+      novedades: novs.map((n) => ({ ...n, adjuntos: adjuntos.filter((a) => a.novedad_id === n.id) })),
+      adjuntos,
+      seguidores: segRows,
+      transiciones_permitidas: transiciones
+    };
+  }
+
+  async updateSolicitud(id, patch, currentUser) {
+    const [rows] = await getPool().query(`SELECT * FROM ${tbl('solicitudes')} WHERE id = ? LIMIT 1`, [Number(id)]);
+    if (rows.length === 0) return null;
+    const current = rows[0];
+
+    await withActorConnection(currentUser.email, async (conn) => {
+      if (patch.estado_id !== undefined && Number(patch.estado_id) !== current.estado_id) {
+        const [validRows] = await conn.query(
+          `SELECT 1 FROM ${tbl('workflow_transiciones')} WHERE workflow_id = ? AND estado_origen_id = ? AND estado_destino_id = ? LIMIT 1`,
+          [current.workflow_id, current.estado_id, Number(patch.estado_id)]
+        );
+        if (validRows.length === 0 && !currentUser.roles.includes('sysadmin')) {
+          const err = new Error('Transición de estado no permitida por el workflow configurado.');
+          err.statusCode = 400;
+          throw err;
+        }
+      }
+
+      if ((patch.prioridad_sistemas !== undefined || patch.justificacion_prioridad !== undefined) && !currentUser.es_equipo_sistemas) {
+        const err = new Error('Solo el equipo de Sistemas puede definir la prioridad de Sistemas.');
+        err.statusCode = 403;
+        throw err;
+      }
+
+      const fields = [];
+      const values = [];
+      const simpleCols = [
+        'titulo', 'descripcion', 'tipo_solicitud_id', 'categoria_id', 'area_id',
+        'padre_id', 'epica_id', 'sprint_id', 'objetivo_id', 'asignado_a_id',
+        'estado_id', 'prioridad_usuario', 'prioridad_sistemas', 'justificacion_prioridad',
+        'fecha_necesidad', 'estimacion_horas', 'solucion_propuesta', 'resumen_estado', 'orden_kanban'
+      ];
+      for (const col of simpleCols) {
+        if (patch[col] !== undefined) {
+          fields.push(`${col} = ?`);
+          values.push(patch[col]);
+        }
+      }
+      if (patch.datos_dinamicos_json !== undefined) {
+        fields.push('datos_dinamicos_json = ?');
+        values.push(JSON.stringify(patch.datos_dinamicos_json));
+      }
+      if (fields.length > 0) {
+        values.push(Number(id));
+        await conn.query(`UPDATE ${tbl('solicitudes')} SET ${fields.join(', ')} WHERE id = ?`, values);
+      }
+      if (patch.objetivo_id) {
+        await conn.query(`INSERT IGNORE INTO ${tbl('objetivo_solicitudes')} (objetivo_id, solicitud_id) VALUES (?, ?)`, [Number(patch.objetivo_id), Number(id)]);
+      }
+    }, { transactional: true });
+
+    const [updated] = await this._fetchHydratedSolicitudes('s.id = ?', [Number(id)]);
+    return updated;
+  }
+
+  async approveSolicitud(id, approved, comentario, currentUser) {
+    if (!currentUser.roles.includes('sysadmin') && !currentUser.es_lider) {
+      const err = new Error('Solo responsables/líderes o SysAdmin pueden aprobar o rechazar solicitudes.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    await withActorConnection(currentUser.email, async (conn) => {
+      const [[sol]] = await conn.query(`SELECT * FROM ${tbl('solicitudes')} WHERE id = ? LIMIT 1`, [Number(id)]);
+      if (!sol) return;
+      const targetCode = approved ? 'ANALISIS' : 'RECHAZADA';
+      const [[nextEst]] = await conn.query(`SELECT * FROM ${tbl('workflow_estados')} WHERE workflow_id = ? AND codigo = ? LIMIT 1`, [sol.workflow_id, targetCode]);
+      await conn.query(
+        `UPDATE ${tbl('solicitudes')}
+         SET estado_aprobacion = ?, aprobado_por_id = ?, fecha_aprobacion = NOW(),
+             comentario_aprobacion = ?, estado_id = COALESCE(?, estado_id)
+         WHERE id = ?`,
+        [approved ? 'aprobada' : 'rechazada', currentUser.id, comentario || null, nextEst?.id || null, Number(id)]
+      );
+      await conn.query(
+        `INSERT INTO ${tbl('novedades')} (solicitud_id, tipo_novedad, visibilidad, autor_id, contenido, horas_hombre)
+         VALUES (?, 'aprobacion', 'publica', ?, ?, 0)`,
+        [
+          Number(id),
+          currentUser.id,
+          approved
+            ? `Solicitud aprobada por ${currentUser.nombre}.${comentario ? ` Comentario: ${comentario}` : ''}`
+            : `Solicitud rechazada por ${currentUser.nombre}.${comentario ? ` Motivo: ${comentario}` : ''}`
+        ]
+      );
+    }, { transactional: true });
+
+    const [updated] = await this._fetchHydratedSolicitudes('s.id = ?', [Number(id)]);
+    return updated;
+  }
+
+  async cloneSolicitud(id, options, currentUser) {
+    const original = await this.getSolicitudById(id, currentUser);
+    if (!original) return null;
+
+    const { solicitud: cloned } = await this.createSolicitud({
+      titulo: options.titulo || `${original.titulo} (Copia)`,
+      descripcion: original.descripcion,
+      nivel_jerarquia: original.nivel_jerarquia,
+      tipo_solicitud_id: original.tipo_solicitud_id,
+      categoria_id: original.categoria_id,
+      area_id: original.area_id,
+      padre_id: original.padre_id,
+      epica_id: original.epica_id,
+      sprint_id: options.incluir_en_sprint_actual ? original.sprint_id : null,
+      objetivo_id: original.objetivo_id,
+      asignado_a_id: original.asignado_a_id,
+      prioridad_usuario: original.prioridad_usuario,
+      prioridad_sistemas: currentUser.es_equipo_sistemas ? original.prioridad_sistemas : null,
+      justificacion_prioridad: original.justificacion_prioridad,
+      fecha_necesidad: original.fecha_necesidad,
+      estimacion_horas: original.estimacion_horas,
+      solucion_propuesta: original.solucion_propuesta,
+      datos_dinamicos_json: original.datos_dinamicos_json,
+      clonada_desde_id: original.id
+    }, currentUser);
+
+    await this.addRelacion(cloned.id, original.id, 'clonada_de', currentUser);
+    return this.getSolicitudById(cloned.id, currentUser);
+  }
+
+  async addRelacion(origenId, destinoId, tipoRelacion, currentUser) {
+    if (Number(origenId) === Number(destinoId)) {
+      const err = new Error('No se puede relacionar una solicitud consigo misma.');
+      err.statusCode = 400;
+      throw err;
+    }
+    return withActorConnection(currentUser?.email, async (conn) => {
+      await conn.query(
+        `INSERT IGNORE INTO ${tbl('solicitud_relaciones')} (solicitud_origen_id, solicitud_destino_id, tipo_relacion, creado_por_id) VALUES (?, ?, ?, ?)`,
+        [Number(origenId), Number(destinoId), tipoRelacion, currentUser?.id || null]
+      );
+      const inv = RELATION_INVERSES[tipoRelacion];
+      if (inv) {
+        await conn.query(
+          `INSERT IGNORE INTO ${tbl('solicitud_relaciones')} (solicitud_origen_id, solicitud_destino_id, tipo_relacion, creado_por_id) VALUES (?, ?, ?, ?)`,
+          [Number(destinoId), Number(origenId), inv, currentUser?.id || null]
+        );
+      }
+      const [rows] = await conn.query(
+        `SELECT * FROM ${tbl('solicitud_relaciones')} WHERE solicitud_origen_id = ? AND solicitud_destino_id = ? AND tipo_relacion = ? LIMIT 1`,
+        [Number(origenId), Number(destinoId), tipoRelacion]
+      );
+      return rows[0];
+    });
+  }
+
+  async deleteRelacion(relId) {
+    const pool = getPool();
+    const [[rel]] = await pool.query(`SELECT * FROM ${tbl('solicitud_relaciones')} WHERE id = ? LIMIT 1`, [Number(relId)]);
+    if (!rel) return false;
+    await pool.query(`DELETE FROM ${tbl('solicitud_relaciones')} WHERE id = ?`, [Number(relId)]);
+    const inv = RELATION_INVERSES[rel.tipo_relacion];
+    if (inv) {
+      await pool.query(
+        `DELETE FROM ${tbl('solicitud_relaciones')} WHERE solicitud_origen_id = ? AND solicitud_destino_id = ? AND tipo_relacion = ?`,
+        [rel.solicitud_destino_id, rel.solicitud_origen_id, inv]
+      );
+    }
+    return true;
+  }
+
+  async addNovedad(solicitudId, data, currentUser) {
+    let visibilidad = data.visibilidad || 'publica';
+    if (data.tipo_novedad === 'nota_interna') visibilidad = 'interna';
+    if (!currentUser.es_equipo_sistemas && visibilidad === 'interna') visibilidad = 'publica';
+    const horas = Number(data.horas_hombre || 0);
+
+    const insertedId = await withActorConnection(currentUser.email, async (conn) => {
+      const [res] = await conn.query(
+        `INSERT INTO ${tbl('novedades')} (solicitud_id, tipo_novedad, visibilidad, autor_id, contenido, horas_hombre, url_referencia, notificar_email)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          Number(solicitudId),
+          data.tipo_novedad,
+          visibilidad,
+          currentUser.id,
+          data.contenido,
+          horas,
+          data.url_referencia || null,
+          data.notificar_email || data.tipo_novedad === 'respuesta_sistemas' ? 1 : 0
+        ]
+      );
+      if (horas > 0) {
+        await conn.query(`UPDATE ${tbl('solicitudes')} SET horas_registradas = horas_registradas + ? WHERE id = ?`, [horas, Number(solicitudId)]);
+      }
+      return res.insertId;
+    }, { transactional: true });
+
+    const [[row]] = await getPool().query(
+      `SELECT n.*, u.nombre AS autor_nombre, u.email AS autor_email FROM ${tbl('novedades')} n INNER JOIN ${tbl('usuarios')} u ON u.id = n.autor_id WHERE n.id = ?`,
+      [insertedId]
+    );
+    return { ...row, adjuntos: [] };
+  }
+
+  async markNovedadNotification(novedadId, { emailSent, teamsSent }) {
+    const sets = [];
+    if (emailSent) sets.push('email_enviado_en = NOW()');
+    if (teamsSent) sets.push('teams_enviado_en = NOW()');
+    if (sets.length > 0) {
+      await getPool().query(`UPDATE ${tbl('novedades')} SET ${sets.join(', ')} WHERE id = ?`, [Number(novedadId)]);
+    }
+  }
+
+  async getSeguidoresBySolicitud(solicitudId) {
+    const [rows] = await getPool().query(
+      `SELECT ss.*, u.email, u.nombre
+       FROM ${tbl('solicitud_seguidores')} ss
+       INNER JOIN ${tbl('usuarios')} u ON u.id = ss.usuario_id
+       WHERE ss.solicitud_id = ?`,
+      [Number(solicitudId)]
+    );
+    return rows;
+  }
+
+  async addAdjunto(data, currentUser) {
+    const [res] = await getPool().query(
+      `INSERT INTO ${tbl('adjuntos')}
+         (solicitud_id, novedad_id, nombre_original, nombre_almacenado, mime_type, extension, tamano_bytes, sha256_hash, storage_driver, storage_path, remote_url, remote_path, contenido_blob, subido_por_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        Number(data.solicitud_id),
+        data.novedad_id ? Number(data.novedad_id) : null,
+        data.originalName,
+        data.nombre_almacenado,
+        data.mimeType,
+        data.ext,
+        data.size,
+        data.sha256,
+        data.storage_driver,
+        data.storage_path || null,
+        data.remote_url || null,
+        data.remote_path || null,
+        data.contenido_blob || null,
+        currentUser.id
+      ]
+    );
+    const [[row]] = await getPool().query(
+      `SELECT a.id, a.solicitud_id, a.novedad_id, a.nombre_original, a.nombre_almacenado,
+              a.mime_type, a.extension, a.tamano_bytes, a.sha256_hash, a.storage_driver,
+              a.remote_url, a.remote_path, a.subido_por_id, a.creado_en, u.nombre AS subido_por_nombre
+       FROM ${tbl('adjuntos')} a INNER JOIN ${tbl('usuarios')} u ON u.id = a.subido_por_id WHERE a.id = ?`,
+      [res.insertId]
+    );
+    return row;
+  }
+
+  async getAdjuntoById(id) {
+    const [rows] = await getPool().query(`SELECT * FROM ${tbl('adjuntos')} WHERE id = ? LIMIT 1`, [Number(id)]);
+    return rows[0] || null;
+  }
+
+  async listSprints() {
+    const [rows] = await getPool().query(
+      `SELECT sp.*,
+              (SELECT COUNT(*) FROM ${tbl('solicitudes')} s WHERE s.sprint_id = sp.id) AS total_items,
+              (SELECT COUNT(*) FROM ${tbl('solicitudes')} s INNER JOIN ${tbl('workflow_estados')} we ON we.id = s.estado_id WHERE s.sprint_id = sp.id AND we.tipo_estado = 'completado') AS completadas
+       FROM ${tbl('sprints')} sp
+       ORDER BY sp.id DESC`
+    );
+    return rows;
+  }
+
+  async createSprint(data, currentUser) {
+    return withActorConnection(currentUser.email, async (conn) => {
+      const code = data.codigo || `SPR-${new Date().getFullYear()}-${Date.now().toString().slice(-3)}`;
+      const [res] = await conn.query(
+        `INSERT INTO ${tbl('sprints')} (codigo, nombre, objetivo_sprint, fecha_inicio, fecha_fin, estado, creado_por_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [code, data.nombre, data.objetivo_sprint || '', data.fecha_inicio, data.fecha_fin, 'planificado', currentUser.id]
+      );
+      const [rows] = await conn.query(`SELECT * FROM ${tbl('sprints')} WHERE id = ?`, [res.insertId]);
+      return rows[0];
+    });
+  }
+
+  async updateSprint(id, patch, currentUser) {
+    return withActorConnection(currentUser.email, async (conn) => {
+      if (patch.estado === 'activo') {
+        await conn.query(`UPDATE ${tbl('sprints')} SET estado = 'cerrado' WHERE estado = 'activo' AND id <> ?`, [Number(id)]);
+      }
+      const fields = [];
+      const values = [];
+      for (const key of ['nombre', 'objetivo_sprint', 'fecha_inicio', 'fecha_fin', 'estado']) {
+        if (patch[key] !== undefined) { fields.push(`${key} = ?`); values.push(patch[key]); }
+      }
+      if (fields.length > 0) {
+        values.push(Number(id));
+        await conn.query(`UPDATE ${tbl('sprints')} SET ${fields.join(', ')} WHERE id = ?`, values);
+      }
+      const [rows] = await conn.query(`SELECT * FROM ${tbl('sprints')} WHERE id = ?`, [Number(id)]);
+      return rows[0] || null;
+    }, { transactional: true });
+  }
+
+  async getKanbanData({ sprint_id = null, tipo_solicitud_id = null, asignado_a_id = null, q = '' } = {}) {
+    const [cols] = await getPool().query(`SELECT * FROM ${tbl('workflow_estados')} WHERE visible_en_kanban = 1 ORDER BY orden ASC`);
+    const items = await this.listSolicitudes({ sprint_id, tipo_solicitud_id, asignado_a_id, q });
+    return {
+      columnas: cols.map((col) => ({
+        ...col,
+        items: items.filter((it) => it.estado_id === col.id)
+      }))
+    };
+  }
+
+  async listObjetivos(filters = {}) {
+    const clauses = ['1=1'];
+    const params = [];
+    if (filters.usuario_id) { clauses.push('o.usuario_id = ?'); params.push(Number(filters.usuario_id)); }
+    if (filters.anio) { clauses.push('o.anio = ?'); params.push(Number(filters.anio)); }
+    if (filters.mes) { clauses.push('o.mes = ?'); params.push(Number(filters.mes)); }
+
+    const [rows] = await getPool().query(
+      `SELECT o.*, u.nombre AS usuario_nombre, u.email AS usuario_email
+       FROM ${tbl('objetivos')} o
+       INNER JOIN ${tbl('usuarios')} u ON u.id = o.usuario_id
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY o.anio DESC, o.mes DESC, o.id ASC`,
+      params
+    );
+
+    const results = [];
+    for (const obj of rows) {
+      const vinculadas = await this._fetchHydratedSolicitudes(
+        `s.objetivo_id = ? OR EXISTS(SELECT 1 FROM ${tbl('objetivo_solicitudes')} os WHERE os.objetivo_id = ? AND os.solicitud_id = s.id)`,
+        [obj.id, obj.id]
+      );
+      results.push({ ...obj, vinculadas });
+    }
+    return results;
+  }
+
+  async createObjetivo(data, currentUser) {
+    const id = await withActorConnection(currentUser.email, async (conn) => {
+      const [res] = await conn.query(
+        `INSERT INTO ${tbl('objetivos')} (usuario_id, anio, mes, titulo, descripcion, peso_porcentaje, estado, progreso_porcentaje, creado_por_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [Number(data.usuario_id), Number(data.anio), Number(data.mes), data.titulo, data.descripcion || '', Number(data.peso_porcentaje || 25), data.estado || 'en_progreso', Number(data.progreso_porcentaje || 0), currentUser.id]
+      );
+      return res.insertId;
+    });
+    const list = await this.listObjetivos({});
+    return list.find((o) => o.id === id);
+  }
+
+  async updateObjetivo(id, patch, currentUser) {
+    await withActorConnection(currentUser.email, async (conn) => {
+      const fields = [];
+      const values = [];
+      for (const k of ['usuario_id', 'anio', 'mes', 'titulo', 'descripcion', 'peso_porcentaje', 'estado', 'progreso_porcentaje']) {
+        if (patch[k] !== undefined) { fields.push(`${k} = ?`); values.push(patch[k]); }
+      }
+      if (fields.length > 0) {
+        values.push(Number(id));
+        await conn.query(`UPDATE ${tbl('objetivos')} SET ${fields.join(', ')} WHERE id = ?`, values);
+      }
+    });
+    const list = await this.listObjetivos({});
+    return list.find((o) => o.id === Number(id)) || null;
+  }
+
+  async deleteObjetivo(id, currentUser) {
+    return withActorConnection(currentUser.email, async (conn) => {
+      const [res] = await conn.query(`DELETE FROM ${tbl('objetivos')} WHERE id = ?`, [Number(id)]);
+      return res.affectedRows > 0;
+    });
+  }
+
+  async linkSolicitudToObjetivo(objetivoId, solicitudId) {
+    await getPool().query(`INSERT IGNORE INTO ${tbl('objetivo_solicitudes')} (objetivo_id, solicitud_id) VALUES (?, ?)`, [Number(objetivoId), Number(solicitudId)]);
+    return true;
+  }
+
+  async unlinkSolicitudFromObjetivo(objetivoId, solicitudId) {
+    await getPool().query(`DELETE FROM ${tbl('objetivo_solicitudes')} WHERE objetivo_id = ? AND solicitud_id = ?`, [Number(objetivoId), Number(solicitudId)]);
+    return true;
+  }
+
+  async getDashboardData(currentUser) {
+    const visible = await this.listSolicitudes({}, currentUser);
+    const activas = visible.filter((s) => !s.estado_es_final);
+    const resueltas = visible.filter((s) => s.estado_tipo === 'completado');
+    const bloqueadas = visible.filter((s) => s.estado_tipo === 'bloqueado' || s.esta_bloqueada);
+    const pendAprob = visible.filter((s) => s.estado_aprobacion === 'pendiente');
+    const criticas = activas.filter((s) => (s.prioridad_sistemas || s.prioridad_usuario) === 'critica');
+
+    const porEstadoMap = new Map();
+    const porCategoriaMap = new Map();
+    const cargaTecnicosMap = new Map();
+
+    for (const s of visible) {
+      porEstadoMap.set(s.estado_nombre, { nombre: s.estado_nombre, color: s.estado_color, cantidad: (porEstadoMap.get(s.estado_nombre)?.cantidad || 0) + 1 });
+      const cat = s.tipo_categoria || 'soporte';
+      porCategoriaMap.set(cat, (porCategoriaMap.get(cat) || 0) + 1);
+      if (s.asignado_nombre && !s.estado_es_final) {
+        cargaTecnicosMap.set(s.asignado_nombre, (cargaTecnicosMap.get(s.asignado_nombre) || 0) + 1);
+      }
+    }
+
+    const sprints = await this.listSprints();
+    const sprintActivo = sprints.find((sp) => sp.estado === 'activo') || null;
+    const visCond = currentUser.es_equipo_sistemas ? '' : "WHERE n.visibilidad = 'publica'";
+    const [recentNovs] = await getPool().query(
+      `SELECT n.*, s.codigo AS solicitud_codigo, s.titulo AS solicitud_titulo, u.nombre AS autor_nombre
+       FROM ${tbl('novedades')} n
+       INNER JOIN ${tbl('solicitudes')} s ON s.id = n.solicitud_id
+       INNER JOIN ${tbl('usuarios')} u ON u.id = n.autor_id
+       ${visCond}
+       ORDER BY n.creado_en DESC LIMIT 8`
+    );
+
+    return {
+      kpis: {
+        total_visibles: visible.length,
+        activas: activas.length,
+        resueltas: resueltas.length,
+        bloqueadas: bloqueadas.length,
+        pendientes_aprobacion: pendAprob.length,
+        criticas: criticas.length
+      },
+      sprint_activo: sprintActivo,
+      por_estado: Array.from(porEstadoMap.values()),
+      por_categoria: Array.from(porCategoriaMap.entries()).map(([categoria, cantidad]) => ({ categoria, cantidad })),
+      carga_tecnicos: Array.from(cargaTecnicosMap.entries()).map(([tecnico, activasCount]) => ({ tecnico, activas: activasCount })),
+      pendientes_aprobacion_lista: pendAprob.slice(0, 5),
+      recientes: visible.slice(0, 6),
+      actividad_reciente: recentNovs
+    };
+  }
+
+  async getAvancesReportData({ desde, hasta, solicitud_id = null, area_id = null, asignado_a_id = null }) {
+    const clauses = ['n.creado_en BETWEEN ? AND ?'];
+    const params = [`${desde} 00:00:00`, `${hasta} 23:59:59`];
+    if (solicitud_id) { clauses.push('s.id = ?'); params.push(Number(solicitud_id)); }
+    if (area_id) { clauses.push('s.area_id = ?'); params.push(Number(area_id)); }
+    if (asignado_a_id) { clauses.push('s.asignado_a_id = ?'); params.push(Number(asignado_a_id)); }
+
+    const [rows] = await getPool().query(
+      `SELECT n.id AS novedad_id, DATE_FORMAT(n.creado_en, '%Y-%m-%d %H:%i:%s') AS fecha,
+              n.tipo_novedad, n.visibilidad, n.contenido, n.horas_hombre,
+              u.nombre AS autor_nombre,
+              s.id AS solicitud_id, s.codigo AS solicitud_codigo, s.titulo AS solicitud_titulo,
+              s.nivel_jerarquia, we.nombre AS estado_nombre,
+              COALESCE(a.nombre, 'Sin área') AS area_nombre,
+              COALESCE(ua.nombre, 'Sin asignar') AS asignado_nombre
+       FROM ${tbl('novedades')} n
+       INNER JOIN ${tbl('solicitudes')} s ON s.id = n.solicitud_id
+       INNER JOIN ${tbl('usuarios')} u ON u.id = n.autor_id
+       INNER JOIN ${tbl('workflow_estados')} we ON we.id = s.estado_id
+       LEFT JOIN ${tbl('areas')} a ON a.id = s.area_id
+       LEFT JOIN ${tbl('usuarios')} ua ON ua.id = s.asignado_a_id
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY n.creado_en ASC`,
+      params
+    );
+    return rows;
+  }
+
+  async getGerencialReportData({ desde, hasta }) {
+    const startStr = `${desde} 00:00:00`;
+    const endStr = `${hasta} 23:59:59`;
+    const all = await this._fetchHydratedSolicitudes('1=1', []);
+    const enPeriodo = all.filter((s) => {
+      const f = new Date(s.creado_en).toISOString().slice(0, 19).replace('T', ' ');
+      return f >= startStr && f <= endStr;
+    });
+    const novs = await this.getAvancesReportData({ desde, hasta });
+    const objetivos = await this.listObjetivos({});
+    const areas = await this.listAreas();
+
+    const resueltas = enPeriodo.filter((s) => s.estado_tipo === 'completado');
+    const activas = all.filter((s) => !s.estado_es_final);
+    const nowStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const slaVencidas = activas.filter((s) => s.fecha_limite_sla && String(s.fecha_limite_sla) < nowStr);
+    const horasPeriodo = novs.reduce((acc, n) => acc + Number(n.horas_hombre || 0), 0);
+    const promObj = objetivos.length > 0
+      ? Math.round(objetivos.reduce((acc, o) => acc + Number(o.progreso_porcentaje || 0), 0) / objetivos.length)
+      : 0;
+
+    return {
+      kpis: {
+        ingresadas: enPeriodo.length,
+        resueltas: resueltas.length,
+        activas: activas.length,
+        sla_vencidas: slaVencidas.length,
+        horas_periodo: Number(horasPeriodo.toFixed(1)),
+        promedio_objetivos: promObj,
+        soporte_count: enPeriodo.filter((s) => s.tipo_categoria !== 'proyecto').length,
+        proyecto_count: enPeriodo.filter((s) => s.tipo_categoria === 'proyecto').length
+      },
+      por_area: areas.map((a) => ({
+        area: a.nombre,
+        total: enPeriodo.filter((s) => s.area_id === a.id).length,
+        activas: activas.filter((s) => s.area_id === a.id).length
+      })),
+      objetivos_equipo: objetivos,
+      criticas_activas: activas.filter((s) => (s.prioridad_sistemas || s.prioridad_usuario) === 'critica')
+    };
+  }
+
+  async addNotificationLog(entry) {
+    const [res] = await getPool().query(
+      `INSERT INTO ${tbl('notificaciones_log')} (canal, destinatarios, asunto, solicitud_id, novedad_id, estado, detalle_error) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [entry.canal, entry.destinatarios, entry.asunto, entry.solicitud_id || null, entry.novedad_id || null, entry.estado || 'enviado', entry.detalle_error || null]
+    );
+    return { id: res.insertId, ...entry };
+  }
+
+  async listNotificationLogs() {
+    const [rows] = await getPool().query(`SELECT * FROM ${tbl('notificaciones_log')} ORDER BY id DESC LIMIT 100`);
+    return rows;
+  }
+
+  async savePushSubscription(email, subscription) {
+    const clean = String(email).toLowerCase();
+    const [existing] = await getPool().query(
+      `SELECT id, subscription FROM ${tbl('push_subscriptions')} WHERE email = ?`,
+      [clean]
+    );
+    const already = existing.find((row) => parseJsonSafe(row.subscription, {})?.endpoint === subscription?.endpoint);
+    if (already) return { id: already.id, email: clean, subscription };
+
+    const [res] = await getPool().query(`INSERT INTO ${tbl('push_subscriptions')} (email, subscription) VALUES (?, ?)`, [
+      clean,
+      JSON.stringify(subscription)
+    ]);
+    return { id: res.insertId, email: clean, subscription };
+  }
+
+  async getPushSubscriptionsByEmails(emails = []) {
+    const cleanEmails = Array.from(new Set((emails || []).map((e) => String(e || '').trim().toLowerCase()).filter(Boolean)));
+    if (cleanEmails.length === 0) return [];
+    const placeholders = cleanEmails.map(() => '?').join(',');
+    const [rows] = await getPool().query(
+      `SELECT id, email, subscription FROM ${tbl('push_subscriptions')} WHERE LOWER(email) IN (${placeholders})`,
+      cleanEmails
+    );
+    return rows.map((r) => ({ ...r, subscription: parseJsonSafe(r.subscription, null) })).filter((r) => r.subscription);
+  }
+
+  async deletePushSubscriptionById(id) {
+    await getPool().query(`DELETE FROM ${tbl('push_subscriptions')} WHERE id = ?`, [Number(id)]);
+  }
+
+  async listAuditoria(filters = {}) {
+    const clauses = ['1=1'];
+    const params = [];
+    if (filters.tabla_nombre) { clauses.push('tabla_nombre = ?'); params.push(filters.tabla_nombre); }
+    if (filters.operacion) { clauses.push('operacion = ?'); params.push(filters.operacion); }
+    if (filters.usuario_actor) { clauses.push('usuario_actor LIKE ?'); params.push(`%${filters.usuario_actor}%`); }
+
+    const [rows] = await getPool().query(
+      `SELECT * FROM ${tbl('auditoria')} WHERE ${clauses.join(' AND ')} ORDER BY id DESC LIMIT 200`,
+      params
+    );
+    return rows.map((r) => ({
+      ...r,
+      datos_anteriores_json: parseJsonSafe(r.datos_anteriores_json, null),
+      datos_nuevos_json: parseJsonSafe(r.datos_nuevos_json, null)
+    }));
+  }
+}
+
+module.exports = { MysqlRepository };

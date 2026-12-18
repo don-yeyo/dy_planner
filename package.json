@@ -1,0 +1,24 @@
+{
+  "name": "dy-planner-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DY Planner - Sistema de gestión de solicitudes de servicio, soporte y proyectos de Sistemas para Don Yeyo S.A.",
+  "scripts": {
+    "dev": "concurrently \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "install-all": "npm install && npm install --prefix server && npm install --prefix client",
+    "server": "npm run dev --prefix server",
+    "client": "npm run dev --prefix client",
+    "build": "npm run build --prefix client",
+    "lint": "npm run lint --prefix client",
+    "check:secrets": "node scripts/check-secrets.js",
+    "test:unit": "npm run test --prefix server",
+    "test:e2e": "npm run test:e2e --prefix client",
+    "test:ci": "npm run check:secrets && npm run lint && npm run test:unit && npm run test:e2e && npm run build",
+    "db:init": "npm run db:init --prefix server",
+    "db:seed-demo": "npm run db:seed-demo --prefix server",
+    "db:reset-demo": "npm run db:reset-demo --prefix server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}

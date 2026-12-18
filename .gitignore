@@ -1,0 +1,48 @@
+# Dependencias
+node_modules/
+**/node_modules/
+
+# Builds y salidas
+dist/
+build/
+**/dist/
+**/build/
+.netlify/
+
+# Variables de entorno (mantener .env.template)
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.template
+!**/.env.template
+
+# Credenciales, certificados y dumps sensibles
+docs/conn.inc
+*.inc
+*.pem
+*.ppk
+*.p12
+*.pfx
+*id_rsa*
+*id_ed25519*
+
+# Archivos subidos y logs locales
+uploads/
+server/uploads/
+logs/
+*.log
+bridge.log
+
+# Testing y cobertura
+coverage/
+playwright-report/
+test-results/
+client/playwright-report/
+client/test-results/
+
+# SO y editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

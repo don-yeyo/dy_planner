@@ -1,0 +1,629 @@
+'use strict';
+
+const path = require('node:path');
+require('dotenv').config({ path: path.resolve(__dirname, '..', '.env') });
+
+const { getPool } = require('../config/db');
+const { getTablePrefix, tbl } = require('../config/tables');
+
+function buildCreateTablesDdl(p) {
+  return [
+    `CREATE TABLE IF NOT EXISTS \`${p}areas\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`codigo\` VARCHAR(40) NOT NULL,
+      \`nombre\` VARCHAR(120) NOT NULL,
+      \`descripcion\` VARCHAR(255) DEFAULT NULL,
+      \`requiere_aprobacion_default\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`activo\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`actualizado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_${p}areas_codigo\` (\`codigo\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}usuarios\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`email\` VARCHAR(160) NOT NULL,
+      \`nombre\` VARCHAR(160) NOT NULL,
+      \`area_id\` INT DEFAULT NULL,
+      \`cargo\` VARCHAR(120) DEFAULT NULL,
+      \`teams_user_id\` VARCHAR(160) DEFAULT NULL,
+      \`activo\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`actualizado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_${p}usuarios_email\` (\`email\`),
+      KEY \`idx_${p}usuarios_area\` (\`area_id\`),
+      CONSTRAINT \`fk_${p}usuarios_area\` FOREIGN KEY (\`area_id\`) REFERENCES \`${p}areas\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}roles\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`codigo\` VARCHAR(40) NOT NULL,
+      \`nombre\` VARCHAR(100) NOT NULL,
+      \`descripcion\` VARCHAR(255) DEFAULT NULL,
+      \`es_equipo_sistemas\` TINYINT(1) NOT NULL DEFAULT 0,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_${p}roles_codigo\` (\`codigo\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}usuario_roles\` (
+      \`usuario_id\` INT NOT NULL,
+      \`rol_id\` INT NOT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`usuario_id\`, \`rol_id\`),
+      KEY \`idx_${p}ur_rol\` (\`rol_id\`),
+      CONSTRAINT \`fk_${p}ur_usuario\` FOREIGN KEY (\`usuario_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}ur_rol\` FOREIGN KEY (\`rol_id\`) REFERENCES \`${p}roles\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}usuario_notificadores\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`usuario_id\` INT NOT NULL,
+      \`notificado_usuario_id\` INT NOT NULL,
+      \`area_id\` INT DEFAULT NULL,
+      \`requiere_aprobacion\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`notificar_creacion\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`notificar_respuestas\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`activo\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_${p}usuario_notificador\` (\`usuario_id\`, \`notificado_usuario_id\`),
+      CONSTRAINT \`fk_${p}un_usuario\` FOREIGN KEY (\`usuario_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}un_notificado\` FOREIGN KEY (\`notificado_usuario_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}un_area\` FOREIGN KEY (\`area_id\`) REFERENCES \`${p}areas\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}reglas_aprobacion\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`area_id\` INT DEFAULT NULL,
+      \`usuario_id\` INT DEFAULT NULL,
+      \`tipo_solicitud_id\` INT DEFAULT NULL,
+      \`aprobador_usuario_id\` INT NOT NULL,
+      \`requiere_aprobacion\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`orden_aprobacion\` INT NOT NULL DEFAULT 1,
+      \`activo\` TINYINT(1) NOT NULL DEFAULT 1,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`actualizado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      CONSTRAINT \`fk_${p}ra_area\` FOREIGN KEY (\`area_id\`) REFERENCES \`${p}areas\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}ra_usuario\` FOREIGN KEY (\`usuario_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}ra_aprobador\` FOREIGN KEY (\`aprobador_usuario_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}workflows\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`codigo\` VARCHAR(40) NOT NULL,
+      \`nombre\` VARCHAR(120) NOT NULL,
+      \`descripcion\` VARCHAR(255) DEFAULT NULL,
+      \`es_default\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`activo\` TINYINT(1) NOT NULL DEFAULT 1,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_${p}workflows_codigo\` (\`codigo\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}workflow_estados\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`workflow_id\` INT NOT NULL,
+      \`codigo\` VARCHAR(40) NOT NULL,
+      \`nombre\` VARCHAR(80) NOT NULL,
+      \`tipo_estado\` ENUM('pendiente','en_curso','bloqueado','revision','completado','cancelado') NOT NULL DEFAULT 'pendiente',
+      \`color_hex\` VARCHAR(16) NOT NULL DEFAULT '#64748b',
+      \`orden\` INT NOT NULL DEFAULT 1,
+      \`es_inicial\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`es_final\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`visible_en_kanban\` TINYINT(1) NOT NULL DEFAULT 1,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_${p}we_wf_codigo\` (\`workflow_id\`, \`codigo\`),
+      CONSTRAINT \`fk_${p}we_workflow\` FOREIGN KEY (\`workflow_id\`) REFERENCES \`${p}workflows\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}workflow_transiciones\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`workflow_id\` INT NOT NULL,
+      \`estado_origen_id\` INT NOT NULL,
+      \`estado_destino_id\` INT NOT NULL,
+      \`roles_permitidos_json\` JSON DEFAULT NULL,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_${p}wt_origen_destino\` (\`workflow_id\`, \`estado_origen_id\`, \`estado_destino_id\`),
+      CONSTRAINT \`fk_${p}wt_workflow\` FOREIGN KEY (\`workflow_id\`) REFERENCES \`${p}workflows\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}wt_origen\` FOREIGN KEY (\`estado_origen_id\`) REFERENCES \`${p}workflow_estados\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}wt_destino\` FOREIGN KEY (\`estado_destino_id\`) REFERENCES \`${p}workflow_estados\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}categorias_solicitud\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`codigo\` VARCHAR(40) NOT NULL,
+      \`nombre\` VARCHAR(100) NOT NULL,
+      \`grupo\` ENUM('soporte','proyecto','infraestructura','hardware','software') NOT NULL DEFAULT 'soporte',
+      \`activo\` TINYINT(1) NOT NULL DEFAULT 1,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_${p}cat_codigo\` (\`codigo\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}tipos_solicitud\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`codigo\` VARCHAR(40) NOT NULL,
+      \`nombre\` VARCHAR(120) NOT NULL,
+      \`categoria\` ENUM('soporte','proyecto','infraestructura','hardware','software') NOT NULL DEFAULT 'soporte',
+      \`descripcion\` VARCHAR(255) DEFAULT NULL,
+      \`esquema_campos_json\` JSON NOT NULL,
+      \`workflow_id\` INT NOT NULL,
+      \`sla_horas_objetivo\` INT NOT NULL DEFAULT 24,
+      \`requiere_aprobacion_default\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`activo\` TINYINT(1) NOT NULL DEFAULT 1,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_${p}ts_codigo\` (\`codigo\`),
+      CONSTRAINT \`fk_${p}ts_workflow\` FOREIGN KEY (\`workflow_id\`) REFERENCES \`${p}workflows\` (\`id\`) ON DELETE RESTRICT ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}sprints\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`codigo\` VARCHAR(40) NOT NULL,
+      \`nombre\` VARCHAR(120) NOT NULL,
+      \`objetivo_sprint\` TEXT DEFAULT NULL,
+      \`fecha_inicio\` DATE NOT NULL,
+      \`fecha_fin\` DATE NOT NULL,
+      \`estado\` ENUM('planificado','activo','cerrado') NOT NULL DEFAULT 'planificado',
+      \`creado_por_id\` INT DEFAULT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`actualizado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_${p}sprints_codigo\` (\`codigo\`),
+      CONSTRAINT \`fk_${p}sprints_creador\` FOREIGN KEY (\`creado_por_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}objetivos\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`usuario_id\` INT NOT NULL,
+      \`anio\` SMALLINT NOT NULL,
+      \`mes\` TINYINT NOT NULL,
+      \`titulo\` VARCHAR(180) NOT NULL,
+      \`descripcion\` TEXT DEFAULT NULL,
+      \`peso_porcentaje\` TINYINT UNSIGNED NOT NULL DEFAULT 25,
+      \`estado\` ENUM('pendiente','en_progreso','cumplido','cancelado') NOT NULL DEFAULT 'en_progreso',
+      \`progreso_porcentaje\` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+      \`creado_por_id\` INT DEFAULT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`actualizado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_${p}obj_usuario_periodo\` (\`usuario_id\`, \`anio\`, \`mes\`),
+      CONSTRAINT \`chk_${p}obj_mes\` CHECK (\`mes\` BETWEEN 1 AND 12),
+      CONSTRAINT \`chk_${p}obj_progreso\` CHECK (\`progreso_porcentaje\` BETWEEN 0 AND 100),
+      CONSTRAINT \`fk_${p}obj_usuario\` FOREIGN KEY (\`usuario_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}obj_creador\` FOREIGN KEY (\`creado_por_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}solicitudes\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`codigo\` VARCHAR(32) NOT NULL,
+      \`nivel_jerarquia\` ENUM('solicitud','epica','tarea','subtarea') NOT NULL DEFAULT 'solicitud',
+      \`padre_id\` INT DEFAULT NULL,
+      \`epica_id\` INT DEFAULT NULL,
+      \`tipo_solicitud_id\` INT NOT NULL,
+      \`categoria_id\` INT DEFAULT NULL,
+      \`area_id\` INT DEFAULT NULL,
+      \`solicitante_id\` INT NOT NULL,
+      \`asignado_a_id\` INT DEFAULT NULL,
+      \`creado_por_id\` INT NOT NULL,
+      \`sprint_id\` INT DEFAULT NULL,
+      \`objetivo_id\` INT DEFAULT NULL,
+      \`workflow_id\` INT NOT NULL,
+      \`estado_id\` INT NOT NULL,
+      \`orden_kanban\` INT NOT NULL DEFAULT 0,
+      \`titulo\` VARCHAR(255) NOT NULL,
+      \`descripcion\` MEDIUMTEXT NOT NULL,
+      \`datos_dinamicos_json\` JSON DEFAULT NULL,
+      \`prioridad_usuario\` ENUM('baja','media','alta','critica') NOT NULL DEFAULT 'media',
+      \`prioridad_sistemas\` ENUM('baja','media','alta','critica') DEFAULT NULL,
+      \`justificacion_prioridad\` TEXT DEFAULT NULL,
+      \`requiere_aprobacion\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`estado_aprobacion\` ENUM('no_requerida','pendiente','aprobada','rechazada') NOT NULL DEFAULT 'no_requerida',
+      \`aprobado_por_id\` INT DEFAULT NULL,
+      \`fecha_aprobacion\` DATETIME DEFAULT NULL,
+      \`comentario_aprobacion\` VARCHAR(500) DEFAULT NULL,
+      \`fecha_necesidad\` DATE DEFAULT NULL,
+      \`fecha_limite_sla\` DATETIME DEFAULT NULL,
+      \`estimacion_horas\` DECIMAL(6,1) DEFAULT NULL,
+      \`horas_registradas\` DECIMAL(6,1) NOT NULL DEFAULT 0.0,
+      \`solucion_propuesta\` MEDIUMTEXT DEFAULT NULL,
+      \`resumen_estado\` TEXT DEFAULT NULL,
+      \`clonada_desde_id\` INT DEFAULT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`actualizado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      \`cerrado_en\` DATETIME DEFAULT NULL,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_${p}solicitudes_codigo\` (\`codigo\`),
+      KEY \`idx_${p}sol_estado\` (\`estado_id\`),
+      KEY \`idx_${p}sol_sprint\` (\`sprint_id\`),
+      KEY \`idx_${p}sol_area\` (\`area_id\`),
+      CONSTRAINT \`fk_${p}sol_padre\` FOREIGN KEY (\`padre_id\`) REFERENCES \`${p}solicitudes\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sol_epica\` FOREIGN KEY (\`epica_id\`) REFERENCES \`${p}solicitudes\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sol_clonada\` FOREIGN KEY (\`clonada_desde_id\`) REFERENCES \`${p}solicitudes\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sol_tipo\` FOREIGN KEY (\`tipo_solicitud_id\`) REFERENCES \`${p}tipos_solicitud\` (\`id\`) ON DELETE RESTRICT ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sol_categoria\` FOREIGN KEY (\`categoria_id\`) REFERENCES \`${p}categorias_solicitud\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sol_area\` FOREIGN KEY (\`area_id\`) REFERENCES \`${p}areas\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sol_solicitante\` FOREIGN KEY (\`solicitante_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE RESTRICT ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sol_asignado\` FOREIGN KEY (\`asignado_a_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sol_creador\` FOREIGN KEY (\`creado_por_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE RESTRICT ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sol_aprobador\` FOREIGN KEY (\`aprobado_por_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sol_sprint\` FOREIGN KEY (\`sprint_id\`) REFERENCES \`${p}sprints\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sol_objetivo\` FOREIGN KEY (\`objetivo_id\`) REFERENCES \`${p}objetivos\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sol_workflow\` FOREIGN KEY (\`workflow_id\`) REFERENCES \`${p}workflows\` (\`id\`) ON DELETE RESTRICT ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sol_estado\` FOREIGN KEY (\`estado_id\`) REFERENCES \`${p}workflow_estados\` (\`id\`) ON DELETE RESTRICT ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}objetivo_solicitudes\` (
+      \`objetivo_id\` INT NOT NULL,
+      \`solicitud_id\` INT NOT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`objetivo_id\`, \`solicitud_id\`),
+      CONSTRAINT \`fk_${p}os_objetivo\` FOREIGN KEY (\`objetivo_id\`) REFERENCES \`${p}objetivos\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}os_solicitud\` FOREIGN KEY (\`solicitud_id\`) REFERENCES \`${p}solicitudes\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}solicitud_relaciones\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`solicitud_origen_id\` INT NOT NULL,
+      \`solicitud_destino_id\` INT NOT NULL,
+      \`tipo_relacion\` ENUM('bloquea','es_bloqueada_por','depende_de','relacionada_con','duplica','clonada_de') NOT NULL,
+      \`creado_por_id\` INT DEFAULT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_${p}sr_unica\` (\`solicitud_origen_id\`, \`solicitud_destino_id\`, \`tipo_relacion\`),
+      CONSTRAINT \`fk_${p}sr_origen\` FOREIGN KEY (\`solicitud_origen_id\`) REFERENCES \`${p}solicitudes\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sr_destino\` FOREIGN KEY (\`solicitud_destino_id\`) REFERENCES \`${p}solicitudes\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sr_creador\` FOREIGN KEY (\`creado_por_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}solicitud_seguidores\` (
+      \`solicitud_id\` INT NOT NULL,
+      \`usuario_id\` INT NOT NULL,
+      \`motivo\` ENUM('notificador_automatico','aprobador','manual','creador') NOT NULL DEFAULT 'manual',
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`solicitud_id\`, \`usuario_id\`),
+      CONSTRAINT \`fk_${p}ss_solicitud\` FOREIGN KEY (\`solicitud_id\`) REFERENCES \`${p}solicitudes\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}ss_usuario\` FOREIGN KEY (\`usuario_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}novedades\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`solicitud_id\` INT NOT NULL,
+      \`tipo_novedad\` ENUM('mensaje_usuario','respuesta_sistemas','nota_interna','avance','cambio_estado','aprobacion','sistema') NOT NULL,
+      \`visibilidad\` ENUM('publica','interna') NOT NULL DEFAULT 'publica',
+      \`autor_id\` INT NOT NULL,
+      \`contenido\` MEDIUMTEXT NOT NULL,
+      \`horas_hombre\` DECIMAL(5,1) NOT NULL DEFAULT 0.0,
+      \`url_referencia\` VARCHAR(1024) DEFAULT NULL,
+      \`notificar_email\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`email_enviado_en\` DATETIME DEFAULT NULL,
+      \`teams_enviado_en\` DATETIME DEFAULT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`actualizado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_${p}nov_solicitud_fecha\` (\`solicitud_id\`, \`creado_en\`),
+      CONSTRAINT \`fk_${p}nov_solicitud\` FOREIGN KEY (\`solicitud_id\`) REFERENCES \`${p}solicitudes\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}nov_autor\` FOREIGN KEY (\`autor_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE RESTRICT ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}adjuntos\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`solicitud_id\` INT NOT NULL,
+      \`novedad_id\` INT DEFAULT NULL,
+      \`nombre_original\` VARCHAR(255) NOT NULL,
+      \`nombre_almacenado\` VARCHAR(255) NOT NULL,
+      \`mime_type\` VARCHAR(120) NOT NULL,
+      \`extension\` VARCHAR(20) NOT NULL,
+      \`tamano_bytes\` INT UNSIGNED NOT NULL,
+      \`sha256_hash\` CHAR(64) NOT NULL,
+      \`storage_driver\` ENUM('sharepoint','local','db') NOT NULL DEFAULT 'sharepoint',
+      \`storage_path\` VARCHAR(512) DEFAULT NULL,
+      \`remote_url\` VARCHAR(1024) DEFAULT NULL,
+      \`remote_path\` VARCHAR(512) DEFAULT NULL,
+      \`contenido_blob\` LONGBLOB DEFAULT NULL,
+      \`subido_por_id\` INT NOT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_${p}adj_solicitud\` (\`solicitud_id\`),
+      CONSTRAINT \`fk_${p}adj_solicitud\` FOREIGN KEY (\`solicitud_id\`) REFERENCES \`${p}solicitudes\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}adj_novedad\` FOREIGN KEY (\`novedad_id\`) REFERENCES \`${p}novedades\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}adj_subidor\` FOREIGN KEY (\`subido_por_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE RESTRICT ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}configuraciones\` (
+      \`clave\` VARCHAR(80) NOT NULL,
+      \`categoria\` ENUM('general','sla','adjuntos','notificaciones','informes','teams','seguridad') NOT NULL DEFAULT 'general',
+      \`valor_json\` JSON NOT NULL,
+      \`descripcion\` VARCHAR(255) DEFAULT NULL,
+      \`es_sensible\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`actualizado_por_id\` INT DEFAULT NULL,
+      \`actualizado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`clave\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}notificaciones_log\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`canal\` ENUM('email','teams','push') NOT NULL,
+      \`destinatarios\` TEXT NOT NULL,
+      \`asunto\` VARCHAR(255) NOT NULL,
+      \`solicitud_id\` INT DEFAULT NULL,
+      \`novedad_id\` INT DEFAULT NULL,
+      \`estado\` ENUM('enviado','omitido','error') NOT NULL DEFAULT 'enviado',
+      \`detalle_error\` TEXT DEFAULT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_${p}nl_fecha\` (\`creado_en\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}push_subscriptions\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`email\` VARCHAR(160) NOT NULL,
+      \`subscription\` JSON NOT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_${p}ps_email\` (\`email\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS \`${p}auditoria\` (
+      \`id\` BIGINT NOT NULL AUTO_INCREMENT,
+      \`tabla_nombre\` VARCHAR(64) NOT NULL,
+      \`registro_id\` VARCHAR(64) NOT NULL,
+      \`operacion\` ENUM('INSERT','UPDATE','DELETE') NOT NULL,
+      \`usuario_actor\` VARCHAR(160) DEFAULT NULL,
+      \`datos_anteriores_json\` JSON DEFAULT NULL,
+      \`datos_nuevos_json\` JSON DEFAULT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_${p}aud_tabla_fecha\` (\`tabla_nombre\`, \`creado_en\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  ];
+}
+
+function buildTriggers(p) {
+  return [
+    {
+      drop: `DROP TRIGGER IF EXISTS \`trg_${p}solicitudes_after_insert\``,
+      create: `CREATE TRIGGER \`trg_${p}solicitudes_after_insert\` AFTER INSERT ON \`${p}solicitudes\` FOR EACH ROW BEGIN
+        INSERT INTO \`${p}auditoria\` (tabla_nombre, registro_id, operacion, usuario_actor, datos_nuevos_json)
+        VALUES ('${p}solicitudes', CAST(NEW.id AS CHAR), 'INSERT', COALESCE(@app_current_user, CURRENT_USER()),
+          JSON_OBJECT('codigo', NEW.codigo, 'nivel_jerarquia', NEW.nivel_jerarquia, 'titulo', NEW.titulo, 'estado_id', NEW.estado_id, 'prioridad_usuario', NEW.prioridad_usuario, 'prioridad_sistemas', NEW.prioridad_sistemas));
+      END`
+    },
+    {
+      drop: `DROP TRIGGER IF EXISTS \`trg_${p}solicitudes_after_update\``,
+      create: `CREATE TRIGGER \`trg_${p}solicitudes_after_update\` AFTER UPDATE ON \`${p}solicitudes\` FOR EACH ROW BEGIN
+        INSERT INTO \`${p}auditoria\` (tabla_nombre, registro_id, operacion, usuario_actor, datos_anteriores_json, datos_nuevos_json)
+        VALUES ('${p}solicitudes', CAST(NEW.id AS CHAR), 'UPDATE', COALESCE(@app_current_user, CURRENT_USER()),
+          JSON_OBJECT('estado_id', OLD.estado_id, 'prioridad_sistemas', OLD.prioridad_sistemas, 'estado_aprobacion', OLD.estado_aprobacion, 'asignado_a_id', OLD.asignado_a_id, 'sprint_id', OLD.sprint_id),
+          JSON_OBJECT('estado_id', NEW.estado_id, 'prioridad_sistemas', NEW.prioridad_sistemas, 'estado_aprobacion', NEW.estado_aprobacion, 'asignado_a_id', NEW.asignado_a_id, 'sprint_id', NEW.sprint_id));
+      END`
+    },
+    {
+      drop: `DROP TRIGGER IF EXISTS \`trg_${p}solicitudes_after_delete\``,
+      create: `CREATE TRIGGER \`trg_${p}solicitudes_after_delete\` AFTER DELETE ON \`${p}solicitudes\` FOR EACH ROW BEGIN
+        INSERT INTO \`${p}auditoria\` (tabla_nombre, registro_id, operacion, usuario_actor, datos_anteriores_json)
+        VALUES ('${p}solicitudes', CAST(OLD.id AS CHAR), 'DELETE', COALESCE(@app_current_user, CURRENT_USER()),
+          JSON_OBJECT('codigo', OLD.codigo, 'titulo', OLD.titulo));
+      END`
+    },
+    {
+      drop: `DROP TRIGGER IF EXISTS \`trg_${p}novedades_after_insert\``,
+      create: `CREATE TRIGGER \`trg_${p}novedades_after_insert\` AFTER INSERT ON \`${p}novedades\` FOR EACH ROW BEGIN
+        INSERT INTO \`${p}auditoria\` (tabla_nombre, registro_id, operacion, usuario_actor, datos_nuevos_json)
+        VALUES ('${p}novedades', CAST(NEW.id AS CHAR), 'INSERT', COALESCE(@app_current_user, CURRENT_USER()),
+          JSON_OBJECT('solicitud_id', NEW.solicitud_id, 'tipo_novedad', NEW.tipo_novedad, 'visibilidad', NEW.visibilidad, 'horas_hombre', NEW.horas_hombre));
+      END`
+    },
+    {
+      drop: `DROP TRIGGER IF EXISTS \`trg_${p}objetivos_after_insert\``,
+      create: `CREATE TRIGGER \`trg_${p}objetivos_after_insert\` AFTER INSERT ON \`${p}objetivos\` FOR EACH ROW BEGIN
+        INSERT INTO \`${p}auditoria\` (tabla_nombre, registro_id, operacion, usuario_actor, datos_nuevos_json)
+        VALUES ('${p}objetivos', CAST(NEW.id AS CHAR), 'INSERT', COALESCE(@app_current_user, CURRENT_USER()),
+          JSON_OBJECT('usuario_id', NEW.usuario_id, 'anio', NEW.anio, 'mes', NEW.mes, 'titulo', NEW.titulo));
+      END`
+    },
+    {
+      drop: `DROP TRIGGER IF EXISTS \`trg_${p}objetivos_after_update\``,
+      create: `CREATE TRIGGER \`trg_${p}objetivos_after_update\` AFTER UPDATE ON \`${p}objetivos\` FOR EACH ROW BEGIN
+        INSERT INTO \`${p}auditoria\` (tabla_nombre, registro_id, operacion, usuario_actor, datos_anteriores_json, datos_nuevos_json)
+        VALUES ('${p}objetivos', CAST(NEW.id AS CHAR), 'UPDATE', COALESCE(@app_current_user, CURRENT_USER()),
+          JSON_OBJECT('estado', OLD.estado, 'progreso_porcentaje', OLD.progreso_porcentaje),
+          JSON_OBJECT('estado', NEW.estado, 'progreso_porcentaje', NEW.progreso_porcentaje));
+      END`
+    },
+    {
+      drop: `DROP TRIGGER IF EXISTS \`trg_${p}configuraciones_after_update\``,
+      create: `CREATE TRIGGER \`trg_${p}configuraciones_after_update\` AFTER UPDATE ON \`${p}configuraciones\` FOR EACH ROW BEGIN
+        INSERT INTO \`${p}auditoria\` (tabla_nombre, registro_id, operacion, usuario_actor, datos_anteriores_json, datos_nuevos_json)
+        VALUES ('${p}configuraciones', OLD.clave, 'UPDATE', COALESCE(@app_current_user, CURRENT_USER()),
+          JSON_OBJECT('valor_json', OLD.valor_json), JSON_OBJECT('valor_json', NEW.valor_json));
+      END`
+    }
+  ];
+}
+
+async function seedMasters(conn) {
+  const areas = [
+    ['SISTEMAS', 'Sistemas y Tecnología', 'Desarrollo, soporte, infraestructura y proyectos IT', 0],
+    ['PRODUCCION', 'Producción y Planta', 'Operaciones industriales y líneas de elaboración', 1],
+    ['ADMINISTRACION', 'Administración y Finanzas', 'Contabilidad, pagos, tesorería y facturación', 1],
+    ['COMERCIAL', 'Comercial y Ventas', 'Preventa, facturación comercial y distribución', 0],
+    ['LOGISTICA', 'Logística y Depósito', 'Control de stock, despachos y transporte', 1]
+  ];
+  for (const [cod, nom, desc, req] of areas) {
+    await conn.query(
+      `INSERT IGNORE INTO ${tbl('areas')} (codigo, nombre, descripcion, requiere_aprobacion_default) VALUES (?, ?, ?, ?)`,
+      [cod, nom, desc, req]
+    );
+  }
+
+  const roles = [
+    ['solicitante', 'Solicitante', 'Usuario estándar que registra y sigue sus solicitudes', 0],
+    ['responsable', 'Responsable / Líder', 'Jefe o líder de área notificado y aprobador de colaboradores', 0],
+    ['sysadmin', 'SysAdmin', 'Control total del sistema, configuraciones y auditoría', 1],
+    ['hardware', 'Hardware', 'Soporte y mantenimiento de equipamiento físico', 1],
+    ['software', 'Software', 'Desarrollo, ERP y mantenimiento de aplicaciones', 1],
+    ['helpdesk', 'Helpdesk', 'Mesa de ayuda de primer y segundo nivel', 1],
+    ['proyectos', 'Proyectos', 'Gestión de backlog, sprints, épicas y objetivos', 1]
+  ];
+  for (const [cod, nom, desc, sis] of roles) {
+    await conn.query(
+      `INSERT IGNORE INTO ${tbl('roles')} (codigo, nombre, descripcion, es_equipo_sistemas) VALUES (?, ?, ?, ?)`,
+      [cod, nom, desc, sis]
+    );
+  }
+
+  await conn.query(
+    `INSERT IGNORE INTO ${tbl('workflows')} (id, codigo, nombre, descripcion, es_default) VALUES (1, 'WF_ESTANDAR', 'Workflow Estándar Sistemas', 'Flujo ágil para soporte, requerimientos y tareas de proyecto', 1)`
+  );
+
+  const estados = [
+    [1, 1, 'NUEVA', 'Nueva', 'pendiente', '#64748b', 1, 1, 0, 1],
+    [2, 1, 'PEND_APROBACION', 'Pend. Aprobación', 'pendiente', '#f59e0b', 2, 0, 0, 1],
+    [3, 1, 'ANALISIS', 'En Análisis', 'en_curso', '#0284c7', 3, 0, 0, 1],
+    [4, 1, 'EN_PROGRESO', 'En Progreso', 'en_curso', '#2563eb', 4, 0, 0, 1],
+    [5, 1, 'BLOQUEADA', 'Bloqueada', 'bloqueado', '#e40521', 5, 0, 0, 1],
+    [6, 1, 'REVISION', 'En Revisión / UAT', 'revision', '#7c3aed', 6, 0, 0, 1],
+    [7, 1, 'RESUELTA', 'Resuelta / Cerrada', 'completado', '#10b981', 7, 0, 1, 1],
+    [8, 1, 'RECHAZADA', 'Rechazada / Cancelada', 'cancelado', '#ef4444', 8, 0, 1, 0]
+  ];
+  for (const row of estados) {
+    await conn.query(
+      `INSERT IGNORE INTO ${tbl('workflow_estados')} (id, workflow_id, codigo, nombre, tipo_estado, color_hex, orden, es_inicial, es_final, visible_en_kanban) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      row
+    );
+  }
+
+  const transiciones = [
+    [1, 1, 2], [1, 1, 3], [1, 1, 4], [1, 1, 8],
+    [1, 2, 3], [1, 2, 8],
+    [1, 3, 4], [1, 3, 5], [1, 3, 8],
+    [1, 4, 5], [1, 4, 6], [1, 4, 7],
+    [1, 5, 3], [1, 5, 4],
+    [1, 6, 4], [1, 6, 7],
+    [1, 7, 4]
+  ];
+  for (const [wf, org, dst] of transiciones) {
+    await conn.query(
+      `INSERT IGNORE INTO ${tbl('workflow_transiciones')} (workflow_id, estado_origen_id, estado_destino_id) VALUES (?, ?, ?)`,
+      [wf, org, dst]
+    );
+  }
+
+  const categorias = [
+    [1, 'SOPORTE_SW', 'Soporte sobre Sistemas Existentes', 'software'],
+    [2, 'SOPORTE_HW', 'Mantenimiento y Reparación de Hardware', 'hardware'],
+    [3, 'INFRA_RED', 'Infraestructura, Redes y Accesos', 'infraestructura'],
+    [4, 'PROYECTO_NUEVO', 'Nuevos Proyectos y Mejoras Evolutivas', 'proyecto']
+  ];
+  for (const row of categorias) {
+    await conn.query(
+      `INSERT IGNORE INTO ${tbl('categorias_solicitud')} (id, codigo, nombre, grupo) VALUES (?, ?, ?, ?)`,
+      row
+    );
+  }
+
+  const tipos = [
+    [1, 'SOPORTE_SOFTWARE', 'Soporte de Software / ERP', 'software', 'Incidencias o consultas sobre sistemas existentes', JSON.stringify([
+      { key: 'sistema_afectado', label: 'Sistema / Aplicación afectada', type: 'select', required: true, options: ['ERP Finnegans', 'DY Shigma', 'DY Comex', 'Control Ingresos/Egresos', 'Office 365 / Email', 'Otro'] },
+      { key: 'modulo_pantalla', label: 'Módulo o pantalla', type: 'text', required: false, placeholder: 'Ej: Facturación / Remitos' },
+      { key: 'usuarios_impactados', label: 'Cantidad de usuarios impactados', type: 'select', required: true, options: ['Solo yo', 'Mi sector', 'Toda la empresa'] },
+      { key: 'pasos_reproducir', label: 'Pasos para reproducir el problema', type: 'textarea', required: false, placeholder: 'Describí qué estabas haciendo cuando ocurrió' }
+    ]), 1, 16, 0],
+    [2, 'SOPORTE_HARDWARE', 'Soporte y Mantenimiento de Hardware', 'hardware', 'Fallas, mantenimiento o reemplazo de equipamiento físico', JSON.stringify([
+      { key: 'tipo_equipo', label: 'Tipo de equipo', type: 'select', required: true, options: ['Notebook / PC', 'Impresora / Etiquetadora', 'Colector / Lector código barras', 'Teléfono IP / Celular', 'Balanza / Periférico planta'] },
+      { key: 'codigo_inventario', label: 'Nro. de inventario / serie', type: 'text', required: false, placeholder: 'Ej: DY-PC-042' },
+      { key: 'ubicacion_fisica', label: 'Ubicación física', type: 'text', required: true, placeholder: 'Ej: Planta - Sector Empaque' },
+      { key: 'equipo_operativo', label: '¿El equipo sigue operativo?', type: 'select', required: true, options: ['No, totalmente detenido', 'Funciona con fallas', 'Sí, preventivo'] }
+    ]), 1, 24, 0],
+    [3, 'INFRAESTRUCTURA', 'Infraestructura, Redes y Accesos', 'infraestructura', 'Alta/baja de usuarios, VPN, permisos, Wi-Fi o servidores', JSON.stringify([
+      { key: 'tipo_requerimiento', label: 'Tipo de gestión', type: 'select', required: true, options: ['Nuevo acceso / usuario', 'Permiso carpeta / SharePoint', 'VPN / Acceso remoto', 'Wi-Fi / Conectividad', 'Otro infraestructura'] },
+      { key: 'usuario_beneficiario', label: 'Usuario o puesto beneficiario', type: 'text', required: true, placeholder: 'Nombre completo o email' },
+      { key: 'alcance_temporal', label: '¿Es acceso permanente o temporal?', type: 'select', required: true, options: ['Permanente', 'Temporal'] }
+    ]), 1, 24, 1],
+    [4, 'NUEVO_PROYECTO', 'Nuevo Proyecto o Mejora Evolutiva', 'proyecto', 'Requerimiento de nuevo desarrollo, automatización o integración', JSON.stringify([
+      { key: 'objetivo_negocio', label: 'Objetivo de negocio esperado', type: 'textarea', required: true, placeholder: '¿Qué problema resuelve o qué ahorro genera?' },
+      { key: 'impacto_estimado', label: 'Impacto en el negocio', type: 'select', required: true, options: ['Alto - Estratégico / Regulatorio', 'Medio - Eficiencia operativa', 'Bajo - Mejora visual / menor'] },
+      { key: 'frecuencia_uso', label: 'Frecuencia de uso esperada', type: 'select', required: false, options: ['Diaria', 'Semanal', 'Mensual', 'Eventual'] }
+    ]), 1, 120, 1],
+    [5, 'EPICA', 'Épica de Proyecto', 'proyecto', 'Iniciativa mayor que agrupa múltiples tareas', JSON.stringify([
+      { key: 'sponsor_area', label: 'Sponsor / Líder de negocio', type: 'text', required: false, placeholder: 'Responsable del área' },
+      { key: 'hito_clave', label: 'Hito clave / Entregable', type: 'text', required: false, placeholder: 'Ej: Salida a producción Fase 1' }
+    ]), 1, 240, 0],
+    [6, 'TAREA', 'Tarea Técnica / Operativa', 'proyecto', 'Unidad de trabajo ejecutable en Sprint o Kanban', JSON.stringify([
+      { key: 'componente', label: 'Componente / Repositorio', type: 'text', required: false, placeholder: 'Ej: Backend API / Frontend React' }
+    ]), 1, 48, 0],
+    [7, 'SUBTAREA', 'Subtarea', 'proyecto', 'Desglose puntual dentro de una tarea o solicitud', JSON.stringify([]), 1, 24, 0]
+  ];
+  for (const row of tipos) {
+    await conn.query(
+      `INSERT IGNORE INTO ${tbl('tipos_solicitud')} (id, codigo, nombre, categoria, descripcion, esquema_campos_json, workflow_id, sla_horas_objetivo, requiere_aprobacion_default) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      row
+    );
+  }
+
+  const configs = [
+    ['general.nombre_sistema', 'general', JSON.stringify({ valor: 'DY Planner' }), 'Nombre visible del portal'],
+    ['general.auto_asignar_codigo_prefijo', 'general', JSON.stringify({ valor: 'DY' }), 'Prefijo para códigos de solicitud'],
+    ['sla.horas_por_prioridad', 'sla', JSON.stringify({ critica: 4, alta: 16, media: 48, baja: 96 }), 'Horas SLA por prioridad Sistemas'],
+    ['adjuntos.extensiones_permitidas', 'adjuntos', JSON.stringify(['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.txt', '.csv', '.xlsx', '.xls', '.docx', '.doc', '.pptx', '.zip', '.log']), 'Extensiones permitidas'],
+    ['adjuntos.extensiones_bloqueadas', 'adjuntos', JSON.stringify(['.exe', '.bat', '.cmd', '.msi', '.ps1', '.vbs', '.js', '.mjs', '.cjs', '.sh', '.dll', '.scr', '.jar', '.hta', '.com', '.pif', '.reg']), 'Extensiones bloqueadas por seguridad'],
+    ['adjuntos.tamano_max_mb', 'adjuntos', JSON.stringify({ valor: 10 }), 'Tamaño máximo por archivo en MB'],
+    ['notificaciones.email_al_responder', 'notificaciones', JSON.stringify({ habilitado: true, copiar_lideres: true }), 'Enviar email al responder solicitud'],
+    ['notificaciones.teams_al_crear', 'teams', JSON.stringify({ habilitado: true }), 'Enviar tarjeta Teams al crear solicitudes críticas o aprobaciones'],
+    ['notificaciones.teams_al_responder', 'teams', JSON.stringify({ habilitado: true }), 'Enviar tarjeta Teams ante respuestas de Sistemas'],
+    ['informes.emails_destinatarios_periodicos', 'informes', JSON.stringify(['gabrielt@donyeyo.com.ar', 'sistemas@donyeyo.com.ar']), 'Destinatarios de informes periódicos'],
+    ['informes.frecuencia_envio', 'informes', JSON.stringify({ frecuencia: 'semanal', dia: 'lunes', hora: '08:30' }), 'Cadencia de informes']
+  ];
+  for (const [clave, cat, val, desc] of configs) {
+    await conn.query(
+      `INSERT IGNORE INTO ${tbl('configuraciones')} (clave, categoria, valor_json, descripcion, es_sensible) VALUES (?, ?, ?, ?, 0)`,
+      [clave, cat, val, desc]
+    );
+  }
+
+  // Usuario SysAdmin principal (Gabriel Tonelli)
+  const [[areaSis]] = await conn.query(`SELECT id FROM ${tbl('areas')} WHERE codigo = 'SISTEMAS' LIMIT 1`);
+  await conn.query(
+    `INSERT IGNORE INTO ${tbl('usuarios')} (email, nombre, area_id, cargo, activo) VALUES (?, ?, ?, ?, 1)`,
+    ['gabrielt@donyeyo.com.ar', 'Gabriel Tonelli', areaSis?.id || 1, 'Gerente de Sistemas']
+  );
+  const [[gab]] = await conn.query(`SELECT id FROM ${tbl('usuarios')} WHERE email = 'gabrielt@donyeyo.com.ar' LIMIT 1`);
+  if (gab) {
+    const [rRows] = await conn.query(`SELECT id FROM ${tbl('roles')} WHERE codigo IN ('sysadmin', 'proyectos', 'software')`);
+    for (const r of rRows) {
+      await conn.query(`INSERT IGNORE INTO ${tbl('usuario_roles')} (usuario_id, rol_id) VALUES (?, ?)`, [gab.id, r.id]);
+    }
+  }
+}
+
+async function runInit() {
+  const prefix = getTablePrefix();
+  const pool = getPool();
+  const conn = await pool.getConnection();
+
+  try {
+    console.log(`[db:init] Inicializando esquema con prefijo "${prefix}"...`);
+    await conn.query('SET FOREIGN_KEY_CHECKS = 0');
+    for (const ddl of buildCreateTablesDdl(prefix)) {
+      await conn.query(ddl);
+    }
+    await conn.query('SET FOREIGN_KEY_CHECKS = 1');
+
+    for (const trg of buildTriggers(prefix)) {
+      await conn.query(trg.drop);
+      await conn.query(trg.create);
+    }
+
+    await seedMasters(conn);
+    console.log(`[db:init] OK — 23 tablas "${prefix}*", triggers y maestros listos.`);
+  } finally {
+    conn.release();
+    await pool.end();
+  }
+}
+
+runInit().catch((err) => {
+  console.error('[db:init] Error:', err.message);
+  process.exit(1);
+});
