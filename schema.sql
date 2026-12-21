@@ -437,6 +437,13 @@ CREATE TABLE `pl_push_subscriptions` (
   KEY `idx_pl_ps_email` (`email`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE `pl_epica_cierre_pendiente` (
+  `epica_id` INT NOT NULL,
+  `workflow_id` INT NOT NULL,
+  `actualizado_en` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`epica_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE `pl_auditoria` (
   `id` BIGINT NOT NULL AUTO_INCREMENT,
   `tabla_nombre` VARCHAR(64) NOT NULL,
@@ -490,7 +497,87 @@ AFTER DELETE ON `pl_solicitudes`
 FOR EACH ROW
 BEGIN
   INSERT INTO `pl_auditoria` (`tabla_nombre`, `registro_id`, `operacion`, `usuario_actor`, `datos_anteriores_json`)
-  VALUES ('pl_solicitudes', CAST(OLD.id AS CHAR), 'DELETE', COALESCE(@app_current_user, CURRENT_USER()), JSON_OBJECT('codigo', OLD.codigo, 'titulo', OLD.titulo));
+  VALUES (
+    'pl_solicitudes',
+    CAST(OLD.id AS CHAR),
+    'DELETE',
+    COALESCE(@app_current_user, CURRENT_USER()),
+    JSON_OBJECT(
+      'codigo', OLD.codigo,
+      'nivel_jerarquia', OLD.nivel_jerarquia,
+      'titulo', OLD.titulo,
+      'padre_id', OLD.padre_id,
+      'epica_id', OLD.epica_id,
+      'equipo_sistemas', OLD.equipo_sistemas
+    )
+  );
+END$$
+
+DROP TRIGGER IF EXISTS `trg_pl_solicitudes_epica_autoclose_upd`$$
+CREATE TRIGGER `trg_pl_solicitudes_epica_autoclose_upd`
+AFTER UPDATE ON `pl_solicitudes`
+FOR EACH ROW
+BEGIN
+  DECLARE v_total INT DEFAULT 0;
+  DECLARE v_abiertas INT DEFAULT 0;
+  DECLARE v_old_total INT DEFAULT 0;
+  DECLARE v_old_abiertas INT DEFAULT 0;
+
+  IF NEW.nivel_jerarquia = 'tarea' AND NEW.epica_id IS NOT NULL THEN
+    SELECT COUNT(*),
+           SUM(CASE WHEN we.es_final = 0 THEN 1 ELSE 0 END)
+      INTO v_total, v_abiertas
+      FROM `pl_solicitudes` s
+      INNER JOIN `pl_workflow_estados` we ON we.id = s.estado_id
+     WHERE s.nivel_jerarquia = 'tarea' AND s.epica_id = NEW.epica_id;
+
+    IF v_total > 0 AND COALESCE(v_abiertas, 0) = 0 THEN
+      INSERT INTO `pl_epica_cierre_pendiente` (`epica_id`, `workflow_id`)
+      VALUES (NEW.epica_id, NEW.workflow_id)
+      ON DUPLICATE KEY UPDATE `actualizado_en` = CURRENT_TIMESTAMP;
+    ELSE
+      DELETE FROM `pl_epica_cierre_pendiente` WHERE `epica_id` = NEW.epica_id;
+    END IF;
+  END IF;
+
+  IF OLD.nivel_jerarquia = 'tarea' AND OLD.epica_id IS NOT NULL AND (NEW.epica_id IS NULL OR OLD.epica_id <> NEW.epica_id) THEN
+    SELECT COUNT(*),
+           SUM(CASE WHEN we.es_final = 0 THEN 1 ELSE 0 END)
+      INTO v_old_total, v_old_abiertas
+      FROM `pl_solicitudes` s
+      INNER JOIN `pl_workflow_estados` we ON we.id = s.estado_id
+     WHERE s.nivel_jerarquia = 'tarea' AND s.epica_id = OLD.epica_id;
+
+    IF v_old_total > 0 AND COALESCE(v_old_abiertas, 0) = 0 THEN
+      INSERT INTO `pl_epica_cierre_pendiente` (`epica_id`, `workflow_id`)
+      VALUES (OLD.epica_id, OLD.workflow_id)
+      ON DUPLICATE KEY UPDATE `actualizado_en` = CURRENT_TIMESTAMP;
+    END IF;
+  END IF;
+END$$
+
+DROP TRIGGER IF EXISTS `trg_pl_solicitudes_epica_autoclose_del`$$
+CREATE TRIGGER `trg_pl_solicitudes_epica_autoclose_del`
+AFTER DELETE ON `pl_solicitudes`
+FOR EACH ROW
+BEGIN
+  DECLARE v_total INT DEFAULT 0;
+  DECLARE v_abiertas INT DEFAULT 0;
+
+  IF OLD.nivel_jerarquia = 'tarea' AND OLD.epica_id IS NOT NULL THEN
+    SELECT COUNT(*),
+           SUM(CASE WHEN we.es_final = 0 THEN 1 ELSE 0 END)
+      INTO v_total, v_abiertas
+      FROM `pl_solicitudes` s
+      INNER JOIN `pl_workflow_estados` we ON we.id = s.estado_id
+     WHERE s.nivel_jerarquia = 'tarea' AND s.epica_id = OLD.epica_id;
+
+    IF v_total > 0 AND COALESCE(v_abiertas, 0) = 0 THEN
+      INSERT INTO `pl_epica_cierre_pendiente` (`epica_id`, `workflow_id`)
+      VALUES (OLD.epica_id, OLD.workflow_id)
+      ON DUPLICATE KEY UPDATE `actualizado_en` = CURRENT_TIMESTAMP;
+    END IF;
+  END IF;
 END$$
 
 DROP TRIGGER IF EXISTS `trg_pl_novedades_after_insert`$$

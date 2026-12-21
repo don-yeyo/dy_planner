@@ -2,7 +2,7 @@
 
 const { z } = require('zod');
 const { getObjetivoEstados, normalizeLegacyEstado } = require('../config/objetivos');
-const { normalizeAndValidateUserRoles } = require('../middleware/auth');
+const { normalizeAndValidateUserRoles } = require('../config/roles');
 
 const EQUIPOS_SISTEMAS = ['software', 'hardware'];
 
@@ -35,7 +35,7 @@ const optionalNullableInt = nullableInt.optional();
 
 const createSolicitudSchema = z.object({
   titulo: z.string().trim().min(3, 'El título debe tener al menos 3 caracteres.').max(255),
-  descripcion: z.string().trim().min(5, 'La descripción es obligatoria.'),
+  descripcion: z.string().trim().max(20000).optional().default(''),
   equipo_sistemas: z.enum(EQUIPOS_SISTEMAS).optional(),
   nivel_jerarquia: z.enum(NIVELES).default('solicitud'),
   tipo_solicitud_id: z.coerce.number().int().positive(),
@@ -58,11 +58,20 @@ const createSolicitudSchema = z.object({
   solucion_propuesta: z.string().trim().max(10000).nullable().optional(),
   datos_dinamicos_json: z.record(z.string(), z.any()).optional().default({}),
   seguidores_ids: z.array(z.coerce.number().int().positive()).optional().default([])
+}).superRefine((val, ctx) => {
+  if (val.nivel_jerarquia !== 'subtarea' && String(val.descripcion || '').trim().length < 5) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['descripcion'],
+      message: 'La descripción es obligatoria (mínimo 5 caracteres).'
+    });
+  }
 });
 
 const updateSolicitudSchema = z.object({
   titulo: z.string().trim().min(3).max(255).optional(),
   descripcion: z.string().trim().min(3).optional(),
+  nivel_jerarquia: z.enum(NIVELES).optional(),
   equipo_sistemas: z.enum(EQUIPOS_SISTEMAS).optional(),
   tipo_solicitud_id: z.coerce.number().int().positive().optional(),
   categoria_id: optionalNullableInt,
@@ -91,6 +100,20 @@ const updateSolicitudSchema = z.object({
 
 const aprobacionSchema = z.object({
   comentario: z.string().trim().max(500).optional().default('')
+});
+
+const aprobarSistemasSchema = z.object({
+  nivel_jerarquia: z.enum(['tarea', 'epica', 'subtarea']).default('tarea'),
+  padre_id: optionalNullableInt,
+  epica_id: optionalNullableInt,
+  sprint_id: optionalNullableInt,
+  prioridad_sistemas: z.enum(PRIORIDADES).nullable().optional(),
+  asignado_a_id: optionalNullableInt,
+  comentario: z.string().trim().max(500).optional().default('')
+});
+
+const deleteSolicitudSchema = z.object({
+  confirm_subtareas: z.boolean().optional().default(false)
 });
 
 const clonarSchema = z.object({
@@ -208,8 +231,27 @@ const vincularObjetivoSchema = z.object({
   solicitud_id: z.coerce.number().int().positive()
 });
 
+const createUserAdminSchema = z.object({
+  nombre: z.string().trim().min(2, 'El nombre y apellido debe tener al menos 2 caracteres.').max(160),
+  email: z.string().trim().toLowerCase().email('Email corporativo inválido.').max(160),
+  area_id: optionalNullableInt,
+  cargo: z.string().trim().max(120).nullable().optional(),
+  activo: z.boolean().optional().default(true),
+  roles: z
+    .array(z.string().trim().min(2).max(40))
+    .min(1)
+    .superRefine((vals, ctx) => {
+      try {
+        normalizeAndValidateUserRoles(vals);
+      } catch (err) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: err.message });
+      }
+    })
+});
+
 const updateUserAdminSchema = z.object({
   nombre: z.string().trim().min(2).max(160).optional(),
+  email: z.string().trim().toLowerCase().email('Email corporativo inválido.').max(160).optional(),
   area_id: optionalNullableInt,
   cargo: z.string().trim().max(120).nullable().optional(),
   activo: z.boolean().optional(),
@@ -278,6 +320,8 @@ module.exports = {
   createSolicitudSchema,
   updateSolicitudSchema,
   aprobacionSchema,
+  aprobarSistemasSchema,
+  deleteSolicitudSchema,
   clonarSchema,
   createRelacionSchema,
   createNovedadSchema,
@@ -290,6 +334,7 @@ module.exports = {
   updateObjetivoSchema,
   createObjetivoNovedadSchema,
   vincularObjetivoSchema,
+  createUserAdminSchema,
   updateUserAdminSchema,
   notificadorSchema,
   reglaAprobacionSchema,
