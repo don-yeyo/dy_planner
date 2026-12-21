@@ -7,17 +7,19 @@ import { EstadoBadge, PriorityBadge, NivelBadge } from '../components/Badges';
 import { formatHumanDate } from '../utils/dates';
 
 export function DashboardPage() {
-  const { user, isSystemsTeam } = useAuth();
+  const { user, canViewManagement, activeTeam } = useAuth();
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    plannerApi.getDashboard()
+    setLoading(true);
+    const params = activeTeam && activeTeam !== 'todos' ? { equipo_sistemas: activeTeam } : {};
+    plannerApi.getDashboard(params)
       .then(setData)
       .catch(() => setData(null))
       .finally(() => setLoading(false));
-  }, []);
+  }, [activeTeam]);
 
   if (loading) return <div className="card">Cargando tablero de inicio...</div>;
   if (!data) return <div className="card">No se pudo cargar el dashboard.</div>;
@@ -37,7 +39,7 @@ export function DashboardPage() {
           <Link to="/nueva-solicitud" className="btn btn-primary">
             <PlusCircle size={17} /> Nueva Solicitud
           </Link>
-          {isSystemsTeam && (
+          {canViewManagement && (
             <Link to="/kanban" className="btn btn-secondary">
               <Columns3 size={17} /> Ir al Kanban
             </Link>

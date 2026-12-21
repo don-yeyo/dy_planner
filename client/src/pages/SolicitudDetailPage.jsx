@@ -14,7 +14,7 @@ import {
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
-import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge } from '../components/Badges';
+import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge } from '../components/Badges';
 import { AttachmentUploader } from '../components/AttachmentUploader';
 import { Modal } from '../components/Modal';
 import { RichTextContent } from '../components/RichTextContent';
@@ -23,7 +23,7 @@ import { formatHumanDateTime } from '../utils/dates';
 export function SolicitudDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { isSystemsTeam, isLeader, refreshProfile } = useAuth();
+  const { isSystemsTeam, isGerencia, isLeader, refreshProfile } = useAuth();
   const { showAlert, showConfirm, showPrompt } = useDialog();
 
   const [sol, setSol] = useState(null);
@@ -48,6 +48,7 @@ export function SolicitudDetailPage() {
   const [justifPrio, setJustifPrio] = useState('');
   const [asignadoId, setAsignadoId] = useState('');
   const [sprintId, setSprintId] = useState('');
+  const [equipoDestino, setEquipoDestino] = useState('software');
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -62,6 +63,7 @@ export function SolicitudDetailPage() {
       setJustifPrio(detail.justificacion_prioridad || '');
       setAsignadoId(detail.asignado_a_id ? String(detail.asignado_a_id) : '');
       setSprintId(detail.sprint_id ? String(detail.sprint_id) : '');
+      setEquipoDestino(detail.equipo_sistemas || 'software');
 
       if (isSystemsTeam) {
         const list = await plannerApi.listSolicitudes({});
@@ -95,6 +97,7 @@ export function SolicitudDetailPage() {
   const handleSaveGestion = async () => {
     try {
       await plannerApi.updateSolicitud(sol.id, {
+        equipo_sistemas: equipoDestino,
         prioridad_sistemas: prioSistemas || null,
         justificacion_prioridad: justifPrio || null,
         asignado_a_id: asignadoId ? Number(asignadoId) : null,
@@ -211,6 +214,7 @@ export function SolicitudDetailPage() {
           </Link>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <h1 className="page-title">{sol.codigo} · {sol.titulo}</h1>
+            <TeamBadge equipo={sol.equipo_sistemas} />
             <NivelBadge nivel={sol.nivel_jerarquia} />
             <EstadoBadge nombre={sol.estado_nombre} color={sol.estado_color} />
             <AprobacionBadge estado={sol.estado_aprobacion} />
@@ -221,7 +225,7 @@ export function SolicitudDetailPage() {
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {sol.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam) && (
+          {sol.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam || isGerencia) && (
             <>
               <button type="button" className="btn btn-success btn-sm" onClick={() => handleAprobar(true)}>
                 <Check size={15} /> Aprobar
@@ -302,6 +306,13 @@ export function SolicitudDetailPage() {
               </div>
 
               <div className="form-grid">
+                <div className="form-field">
+                  <label className="form-label">Equipo destino (Derivar)</label>
+                  <select className="form-control" value={equipoDestino} onChange={(e) => setEquipoDestino(e.target.value)}>
+                    <option value="software">Software y Consultoría (Desarrollo)</option>
+                    <option value="hardware">Hardware, Redes e Infraestructura (Técnico)</option>
+                  </select>
+                </div>
                 <div className="form-field">
                   <label className="form-label">Prioridad de gestión (según objetivos)</label>
                   <select className="form-control" value={prioSistemas} onChange={(e) => setPrioSistemas(e.target.value)}>

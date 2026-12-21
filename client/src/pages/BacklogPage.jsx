@@ -14,6 +14,7 @@ import {
   Link2
 } from 'lucide-react';
 import { plannerApi } from '../services/api';
+import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { EstadoBadge, PriorityBadge, NivelBadge } from '../components/Badges';
 import { Modal } from '../components/Modal';
@@ -30,6 +31,7 @@ function PlanItemRow({
   sprints,
   catalogos,
   assignees,
+  readOnly = false,
   editingCell,
   setEditingCell,
   editingTitleVal,
@@ -76,8 +78,10 @@ function PlanItemRow({
       <div
         data-testid={`plan-item-row-${item.id}`}
         className={`backlog-item-row ${draggedItem?.id === item.id ? 'dragging' : ''}`}
-        draggable={!editingCell}
-        onDragStart={() => onDragStartItem({ id: item.id, sprintId: item.sprint_id || null, groupKey, index })}
+        draggable={!readOnly && !editingCell}
+        onDragStart={() => {
+          if (!readOnly) onDragStartItem({ id: item.id, sprintId: item.sprint_id || null, groupKey, index });
+        }}
         onDragEnd={onDragEndItem}
         onDragOver={(e) => {
           if (!draggedItem) return;
@@ -94,34 +98,38 @@ function PlanItemRow({
         }}
       >
         <div className="backlog-item-main">
-          <span className="drag-handle" title="Arrastrar para reordenar o mover entre Sprints y Backlog">
-            <GripVertical size={16} />
-          </span>
+          {!readOnly && (
+            <>
+              <span className="drag-handle" title="Arrastrar para reordenar o mover entre Sprints y Backlog">
+                <GripVertical size={16} />
+              </span>
 
-          <div className="reorder-btns">
-            <button
-              type="button"
-              className="icon-btn"
-              style={{ width: 24, height: 24, borderRadius: 6 }}
-              disabled={index === 0}
-              onClick={() => onMoveStep(groupKey, index, -1)}
-              aria-label="Subir ítem"
-              title="Subir ítem"
-            >
-              <ArrowUp size={12} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              style={{ width: 24, height: 24, borderRadius: 6 }}
-              disabled={index >= totalCount - 1}
-              onClick={() => onMoveStep(groupKey, index, 1)}
-              aria-label="Bajar ítem"
-              title="Bajar ítem"
-            >
-              <ArrowDown size={12} />
-            </button>
-          </div>
+              <div className="reorder-btns">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 24, height: 24, borderRadius: 6 }}
+                  disabled={index === 0}
+                  onClick={() => onMoveStep(groupKey, index, -1)}
+                  aria-label="Subir ítem"
+                  title="Subir ítem"
+                >
+                  <ArrowUp size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 24, height: 24, borderRadius: 6 }}
+                  disabled={index >= totalCount - 1}
+                  onClick={() => onMoveStep(groupKey, index, 1)}
+                  aria-label="Bajar ítem"
+                  title="Bajar ítem"
+                >
+                  <ArrowDown size={12} />
+                </button>
+              </div>
+            </>
+          )}
 
           <Link
             to={`/solicitudes/${item.id}`}
@@ -276,6 +284,8 @@ function PlanItemRow({
 }
 
 export function BacklogPage() {
+  const { isSystemsTeam, isGerencia, activeTeam, userTeam } = useAuth();
+  const readOnly = isGerencia && !isSystemsTeam;
   const { showAlert } = useDialog();
   const [searchParams, setSearchParams] = useSearchParams();
   const deepLinkHandledRef = useRef('');
@@ -310,15 +320,18 @@ export function BacklogPage() {
   const [newSprintId, setNewSprintId] = useState('');
 
   const loadData = useCallback(async () => {
+    const teamParam = activeTeam && activeTeam !== 'todos' ? activeTeam : undefined;
     const [spList, solList, tareaList, cats] = await Promise.all([
-      plannerApi.listSprints(),
+      plannerApi.listSprints(teamParam ? { equipo_sistemas: teamParam } : {}),
       plannerApi.listSolicitudes({
         q,
         nivel_jerarquia: filtroNivel,
         asignado_a_id: filtroAsignado,
+        equipo_sistemas: teamParam,
+        solo_mi_equipo: Boolean(teamParam),
         ordenar_por: 'backlog'
       }),
-      plannerApi.listSolicitudes({ nivel_jerarquia: 'tarea' }),
+      plannerApi.listSolicitudes({ nivel_jerarquia: 'tarea', equipo_sistemas: teamParam }),
       catalogos ? Promise.resolve(catalogos) : plannerApi.getCatalogos()
     ]);
 
@@ -334,7 +347,7 @@ export function BacklogPage() {
       if (prev !== null) return prev;
       return new Set(sortedSprints.filter((sp) => sp.estado !== 'cerrado').map((sp) => sp.id));
     });
-  }, [q, filtroNivel, filtroAsignado, catalogos]);
+  }, [q, filtroNivel, filtroAsignado, catalogos, activeTeam]);
 
   useEffect(() => {
     loadData();
@@ -364,6 +377,7 @@ export function BacklogPage() {
     try {
       const sp = await plannerApi.createSprint({
         nombre: spNombre,
+        equipo_sistemas: activeTeam !== 'todos' ? activeTeam : (userTeam || 'software'),
         objetivo_sprint: spObjetivo,
         fecha_inicio: spInicio,
         fecha_fin: spFin
@@ -437,6 +451,7 @@ export function BacklogPage() {
       await plannerApi.createSolicitud({
         titulo: newTitulo,
         descripcion: newDesc,
+        equipo_sistemas: activeTeam !== 'todos' ? activeTeam : (userTeam || 'software'),
         nivel_jerarquia: newNivel,
         tipo_solicitud_id: tipoObj.id,
         padre_id: newNivel === 'subtarea' && newPadreId ? Number(newPadreId) : null,
@@ -572,12 +587,17 @@ export function BacklogPage() {
       {/* Sección Sprints (uno debajo del otro a ancho completo) */}
       <div className="section-header-bar">
         <div>
-          <h1 className="page-title">Sprints</h1>
-          <p className="page-subtitle">Iteraciones apiladas con sus épicas y tareas ordenables</p>
+          <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            Sprints
+            {readOnly && <span className="badge badge-muted">Solo lectura · Gerencia</span>}
+          </h1>
+          <p className="page-subtitle">Iteraciones apiladas con sus épicas y tareas</p>
         </div>
-        <button type="button" className="btn btn-secondary" onClick={() => setSprintModal(true)}>
-          <Plus size={16} /> Nuevo Sprint
-        </button>
+        {!readOnly && (
+          <button type="button" className="btn btn-secondary" onClick={() => setSprintModal(true)}>
+            <Plus size={16} /> Nuevo Sprint
+          </button>
+        )}
       </div>
 
       <div className="sprints-stack" data-testid="sprints-stack">
@@ -645,21 +665,23 @@ export function BacklogPage() {
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => openCreateItemModal(sp.id)}>
-                    <Plus size={14} /> Agregar ítem
-                  </button>
-                  {sp.estado === 'planificado' && (
-                    <button type="button" className="btn btn-primary btn-sm" onClick={() => plannerApi.iniciarSprint(sp.id).then(loadData)}>
-                      <Play size={13} /> Iniciar Sprint
+                {!readOnly && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => openCreateItemModal(sp.id)}>
+                      <Plus size={14} /> Agregar ítem
                     </button>
-                  )}
-                  {sp.estado === 'activo' && (
-                    <button type="button" className="btn btn-success btn-sm" onClick={() => plannerApi.cerrarSprint(sp.id).then(loadData)}>
-                      <CheckCircle2 size={13} /> Cerrar Sprint
-                    </button>
-                  )}
-                </div>
+                    {sp.estado === 'planificado' && (
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => plannerApi.iniciarSprint(sp.id).then(loadData)}>
+                        <Play size={13} /> Iniciar Sprint
+                      </button>
+                    )}
+                    {sp.estado === 'activo' && (
+                      <button type="button" className="btn btn-success btn-sm" onClick={() => plannerApi.cerrarSprint(sp.id).then(loadData)}>
+                        <CheckCircle2 size={13} /> Cerrar Sprint
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {isOpen && (
@@ -679,6 +701,7 @@ export function BacklogPage() {
                         sprints={sprints}
                         catalogos={catalogos}
                         assignees={assignees}
+                        readOnly={readOnly}
                         editingCell={editingCell}
                         setEditingCell={setEditingCell}
                         editingTitleVal={editingTitleVal}
@@ -752,9 +775,11 @@ export function BacklogPage() {
           >
             <Link2 size={15} /> Enlace directo
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => openCreateItemModal('')}>
-            <Plus size={16} /> Nueva Épica / Tarea
-          </button>
+          {!readOnly && (
+            <button type="button" className="btn btn-primary" onClick={() => openCreateItemModal('')}>
+              <Plus size={16} /> Nueva Épica / Tarea
+            </button>
+          )}
         </div>
       </div>
 

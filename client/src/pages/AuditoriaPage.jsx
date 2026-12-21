@@ -1,10 +1,12 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Eye } from 'lucide-react';
 import { plannerApi } from '../services/api';
+import { useAuth } from '../config/AuthContext';
 import { ResponsiveTable } from '../components/ResponsiveTable';
 import { Modal } from '../components/Modal';
 
 export function AuditoriaPage() {
+  const { isSysadmin, activeTeam } = useAuth();
   const [items, setItems] = useState([]);
   const [tabla, setTabla] = useState('');
   const [operacion, setOperacion] = useState('');
@@ -12,13 +14,15 @@ export function AuditoriaPage() {
   const [selected, setSelected] = useState(null);
 
   const loadAuditoria = useCallback(async () => {
+    const teamParam = activeTeam && activeTeam !== 'todos' ? activeTeam : undefined;
     const data = await plannerApi.listAuditoria({
       tabla_nombre: tabla,
       operacion,
-      usuario_actor: actor
+      usuario_actor: actor,
+      equipo_sistemas: teamParam
     });
     setItems(data);
-  }, [tabla, operacion, actor]);
+  }, [tabla, operacion, actor, activeTeam]);
 
   useEffect(() => {
     loadAuditoria();
@@ -62,8 +66,8 @@ export function AuditoriaPage() {
                 <option value="novedades">novedades</option>
                 <option value="objetivos">objetivos</option>
                 <option value="sprints">sprints</option>
-                <option value="configuraciones">configuraciones</option>
-                <option value="usuarios">usuarios</option>
+                {isSysadmin && <option value="configuraciones">configuraciones</option>}
+                {isSysadmin && <option value="usuarios">usuarios</option>}
               </select>
               <select className="form-control" style={{ maxWidth: 160 }} value={operacion} onChange={(e) => setOperacion(e.target.value)}>
                 <option value="">Todas las ops.</option>

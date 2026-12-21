@@ -1,10 +1,12 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Download, Mail, Printer } from 'lucide-react';
 import { plannerApi } from '../services/api';
+import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { ResponsiveTable } from '../components/ResponsiveTable';
 
 export function InformesPage() {
+  const { isSystemsTeam, activeTeam } = useAuth();
   const { showAlert } = useDialog();
   const [tab, setTab] = useState('avances');
 
@@ -17,20 +19,23 @@ export function InformesPage() {
   const [gerencial, setGerencial] = useState(null);
 
   const loadReports = useCallback(async () => {
+    const teamParam = activeTeam && activeTeam !== 'todos' ? activeTeam : undefined;
+    const params = { desde, hasta, ...(teamParam ? { equipo_sistemas: teamParam } : {}) };
     const [av, ger] = await Promise.all([
-      plannerApi.getInformeAvances({ desde, hasta }),
-      plannerApi.getInformeGerencial({ desde, hasta })
+      plannerApi.getInformeAvances(params),
+      plannerApi.getInformeGerencial(params)
     ]);
     setAvances(av);
     setGerencial(ger);
-  }, [desde, hasta]);
+  }, [desde, hasta, activeTeam]);
 
   useEffect(() => {
     loadReports();
   }, [loadReports]);
 
   const handleExportCsv = async () => {
-    const res = await plannerApi.exportInformeCsv({ desde, hasta });
+    const teamParam = activeTeam && activeTeam !== 'todos' ? activeTeam : undefined;
+    const res = await plannerApi.exportInformeCsv({ desde, hasta, ...(teamParam ? { equipo_sistemas: teamParam } : {}) });
     const url = URL.createObjectURL(res.data);
     const link = document.createElement('a');
     link.href = url;
@@ -77,9 +82,11 @@ export function InformesPage() {
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}>
             <Printer size={15} /> Imprimir / PDF
           </button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={handleEnviar}>
-            <Mail size={15} /> Enviar a Destinatarios Configurados
-          </button>
+          {isSystemsTeam && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleEnviar}>
+              <Mail size={15} /> Enviar a Destinatarios Configurados
+            </button>
+          )}
         </div>
       </div>
 

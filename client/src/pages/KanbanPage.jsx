@@ -1,12 +1,15 @@
 import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
 import { ArrowRight, Lock } from 'lucide-react';
 import { plannerApi } from '../services/api';
+import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { PriorityBadge, NivelBadge } from '../components/Badges';
 import { UserAvatar } from '../components/UserAvatar';
 import { SolicitudDetailModal } from '../components/SolicitudDetailModal';
 
 export function KanbanPage() {
+  const { isSystemsTeam, isGerencia, activeTeam } = useAuth();
+  const readOnly = isGerencia && !isSystemsTeam;
   const { showAlert } = useDialog();
   const [board, setBoard] = useState({ columnas: [] });
   const [catalogos, setCatalogos] = useState(null);
@@ -26,13 +29,14 @@ export function KanbanPage() {
   const pointerPosRef = useRef({ x: 0, y: 0, active: false });
 
   const loadBoard = useCallback(async () => {
+    const teamParam = activeTeam && activeTeam !== 'todos' ? activeTeam : undefined;
     const [data, cats] = await Promise.all([
-      plannerApi.getKanban({ sprint_id: sprintId, asignado_a_id: asignadoId, q }),
+      plannerApi.getKanban({ sprint_id: sprintId, asignado_a_id: asignadoId, q, equipo_sistemas: teamParam }),
       catalogos ? Promise.resolve(catalogos) : plannerApi.getCatalogos()
     ]);
     setBoard(data);
     if (!catalogos) setCatalogos(cats);
-  }, [sprintId, asignadoId, q, catalogos]);
+  }, [sprintId, asignadoId, q, catalogos, activeTeam]);
 
   useEffect(() => {
     loadBoard();
@@ -175,9 +179,14 @@ export function KanbanPage() {
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Tablero Kanban</h1>
+          <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            Tablero Kanban
+            {readOnly && <span className="badge badge-muted">Solo lectura · Gerencia</span>}
+          </h1>
           <p className="page-subtitle">
-            Arrastrá tarjetas dentro o entre columnas para ordenarlas, o hacé clic en una tarjeta para ver su detalle
+            {readOnly
+              ? 'Vista de seguimiento de solo lectura. Hacé clic en una tarjeta para ver su detalle y comentar.'
+              : 'Arrastrá tarjetas dentro o entre columnas para ordenarlas, o hacé clic en una tarjeta para ver su detalle'}
           </p>
         </div>
       </div>
@@ -321,8 +330,10 @@ export function KanbanPage() {
                     <div
                       data-testid={`kanban-card-${card.id}`}
                       className={`kanban-card ${draggedCard?.id === card.id ? 'dragging' : ''}`}
-                      draggable={!editingField}
-                      onDragStart={() => setDraggedCard({ id: card.id, estadoId: col.id, index: cardIdx })}
+                      draggable={!readOnly && !editingField}
+                      onDragStart={() => {
+                        if (!readOnly) setDraggedCard({ id: card.id, estadoId: col.id, index: cardIdx });
+                      }}
                       onDragEnd={clearDragState}
                       onDragOver={(e) => {
                         if (!draggedCard) return;
@@ -372,6 +383,10 @@ export function KanbanPage() {
                             }
                           }}
                         />
+                      ) : readOnly ? (
+                        <div style={{ fontWeight: 600, fontSize: '0.88rem', width: '100%' }}>
+                          {card.titulo}
+                        </div>
                       ) : (
                         <button
                           type="button"
@@ -404,6 +419,8 @@ export function KanbanPage() {
                             <option value="alta">Alta</option>
                             <option value="critica">Crítica</option>
                           </select>
+                        ) : readOnly ? (
+                          <PriorityBadge value={card.prioridad_sistemas || card.prioridad_usuario} />
                         ) : (
                           <button
                             type="button"
@@ -441,6 +458,8 @@ export function KanbanPage() {
                               <option key={t.id} value={t.id}>{t.nombre}</option>
                             ))}
                           </select>
+                        ) : readOnly ? (
+                          <UserAvatar name={card.asignado_nombre} size={20} />
                         ) : (
                           <button
                             type="button"
@@ -456,7 +475,7 @@ export function KanbanPage() {
                           </button>
                         )}
 
-                        {nextCol && (
+                        {!readOnly && nextCol && (
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"

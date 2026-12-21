@@ -5,14 +5,14 @@ import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { ResponsiveTable } from '../components/ResponsiveTable';
-import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge } from '../components/Badges';
+import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge } from '../components/Badges';
 import { UserAvatar } from '../components/UserAvatar';
 import { CommentThread } from '../components/CommentThread';
 import { formatHumanDateTime } from '../utils/dates';
 
 export function PortalPage() {
-  const { isSystemsTeam, isLeader, refreshProfile } = useAuth();
-  const { showPrompt, showAlert } = useDialog();
+  const { isSystemsTeam, isGerencia, canViewManagement, isLeader, userTeam, activeTeam, refreshProfile } = useAuth();
+  const { showPrompt, showConfirm, showAlert } = useDialog();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const onlyPendingApprovals = searchParams.get('aprobaciones') === '1';
@@ -38,12 +38,14 @@ export function PortalPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const params = isSystemsTeam
+      const teamParam = canViewManagement && activeTeam && activeTeam !== 'todos' ? activeTeam : undefined;
+      const params = canViewManagement
         ? {
             estado_id: estadoId || undefined,
             categoria: categoria || undefined,
             area_id: areaId || undefined,
-            asignado_a_id: asignadoId || undefined
+            asignado_a_id: asignadoId || undefined,
+            equipo_sistemas: teamParam
           }
         : {};
 
@@ -62,7 +64,7 @@ export function PortalPage() {
     } finally {
       setLoading(false);
     }
-  }, [isSystemsTeam, estadoId, categoria, areaId, asignadoId, catalogos]);
+  }, [canViewManagement, activeTeam, estadoId, categoria, areaId, asignadoId, catalogos]);
 
   useEffect(() => {
     loadData();
@@ -215,8 +217,21 @@ export function PortalPage() {
     );
   };
 
+  const handleDerivarEquipo = async (e, row) => {
+    e.stopPropagation();
+    const currentTeam = row.equipo_sistemas || 'software';
+    const nextTeam = currentTeam === 'software' ? 'hardware' : 'software';
+    const nextLabel = nextTeam === 'hardware' ? 'Hardware, Redes e Infraestructura (Técnico)' : 'Software y Consultoría (Desarrollo)';
+    const ok = await showConfirm({
+      title: `Derivar ${row.codigo}`,
+      message: `¿Derivar esta solicitud al equipo ${nextLabel}? Se quitará del Sprint actual y se limpiará el asignado si pertenece al otro equipo.`
+    });
+    if (!ok) return;
+    await handleInlinePatch(row.id, { equipo_sistemas: nextTeam });
+  };
+
   const assignees = catalogos?.tecnicos || catalogos?.usuarios_basicos || [];
-  const showAprobacionCol = isSystemsTeam || isLeader || items.some((s) => s.estado_aprobacion && s.estado_aprobacion !== 'no_requerida');
+  const showAprobacionCol = canViewManagement || isLeader || items.some((s) => s.estado_aprobacion && s.estado_aprobacion !== 'no_requerida');
 
   const columns = [
     {
@@ -226,7 +241,7 @@ export function PortalPage() {
       render: (r) => (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
           <Link
-            to={isSystemsTeam ? `/solicitudes/${r.id}` : `/tracking/${r.id}`}
+            to={canViewManagement ? `/solicitudes/${r.id}` : `/tracking/${r.id}`}
             style={{ fontWeight: 800, color: 'var(--primary)' }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -303,6 +318,31 @@ export function PortalPage() {
         );
       }
     },
+    ...(canViewManagement
+      ? [
+          {
+            key: 'equipo_sistemas',
+            label: 'Equipo',
+            hideMobile: true,
+            render: (r) => {
+              const highlightOther = Boolean(userTeam && r.equipo_sistemas && r.equipo_sistemas !== userTeam);
+              if (isSystemsTeam) {
+                return (
+                  <button
+                    type="button"
+                    className="inline-editable-trigger"
+                    title="Clic para derivar al otro equipo"
+                    onClick={(e) => handleDerivarEquipo(e, r)}
+                  >
+                    <TeamBadge equipo={r.equipo_sistemas} highlightOther={highlightOther} />
+                  </button>
+                );
+              }
+              return <TeamBadge equipo={r.equipo_sistemas} highlightOther={false} />;
+            }
+          }
+        ]
+      : []),
     ...(isSystemsTeam
       ? [{ key: 'nivel_jerarquia', label: 'Nivel', hideMobile: true, render: (r) => <NivelBadge nivel={r.nivel_jerarquia} /> }]
       : []),
@@ -395,7 +435,7 @@ export function PortalPage() {
         return <PriorityBadge value={r.prioridad_sistemas} />;
       }
     },
-    ...(isSystemsTeam || isLeader
+    ...(canViewManagement || isLeader
       ? [{ key: 'solicitante_nombre', label: 'Solicitante', hideMobile: true, sortable: true }]
       : []),
     {
@@ -465,7 +505,7 @@ export function PortalPage() {
             render: (r) => (
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                 <AprobacionBadge estado={r.estado_aprobacion} />
-                {r.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam) && (
+                {r.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam || isGerencia) && (
                   <>
                     <button
                       type="button"
@@ -518,7 +558,7 @@ export function PortalPage() {
             </button>
           )}
 
-          {isSystemsTeam && (
+          {canViewManagement && (
             <>
               <select className="form-control" style={{ maxWidth: 170 }} value={categoria} onChange={(e) => setCategoria(e.target.value)} aria-label="Filtrar por categoría">
                 <option value="">Todas las categorías</option>

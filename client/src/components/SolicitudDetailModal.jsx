@@ -5,7 +5,7 @@ import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { Modal } from './Modal';
-import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge } from './Badges';
+import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge } from './Badges';
 import { UserAvatar } from './UserAvatar';
 import { RichTextContent } from './RichTextContent';
 import { formatHumanDateTime } from '../utils/dates';
@@ -23,6 +23,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
   const [prioridad, setPrioridad] = useState('');
   const [asignadoId, setAsignadoId] = useState('');
   const [sprintId, setSprintId] = useState('');
+  const [equipoDestino, setEquipoDestino] = useState('software');
   const [saving, setSaving] = useState(false);
 
   const [novContenido, setNovContenido] = useState('');
@@ -45,6 +46,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
       setPrioridad(detail.prioridad_sistemas || detail.prioridad_usuario || '');
       setAsignadoId(detail.asignado_a_id ? String(detail.asignado_a_id) : '');
       setSprintId(detail.sprint_id ? String(detail.sprint_id) : '');
+      setEquipoDestino(detail.equipo_sistemas || 'software');
     } catch (err) {
       await showAlert({
         title: 'Error',
@@ -68,6 +70,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
     try {
       const payload = {
         titulo: titulo.trim() || sol.titulo,
+        equipo_sistemas: equipoDestino,
         asignado_a_id: asignadoId ? Number(asignadoId) : null,
         sprint_id: sprintId ? Number(sprintId) : null
       };
@@ -146,6 +149,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
         <div data-testid="solicitud-detail-modal">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <TeamBadge equipo={sol.equipo_sistemas} />
               <NivelBadge nivel={sol.nivel_jerarquia} />
               <EstadoBadge nombre={sol.estado_nombre} color={sol.estado_color} />
               <PriorityBadge value={sol.prioridad_sistemas || sol.prioridad_usuario} />
@@ -182,6 +186,13 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
                 />
               </div>
               <div className="form-grid">
+                <div className="form-field">
+                  <label className="form-label">Equipo destino (Derivar)</label>
+                  <select className="form-control" value={equipoDestino} onChange={(e) => setEquipoDestino(e.target.value)}>
+                    <option value="software">Software y Consultoría (Desarrollo)</option>
+                    <option value="hardware">Hardware, Redes e Infraestructura (Técnico)</option>
+                  </select>
+                </div>
                 <div className="form-field">
                   <label className="form-label">Estado</label>
                   <select className="form-control" value={estadoId} onChange={(e) => setEstadoId(e.target.value)}>

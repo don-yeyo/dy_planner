@@ -44,3 +44,28 @@ export function AprobacionBadge({ estado }) {
     </span>
   );
 }
+
+export function TeamBadge({ equipo, highlightOther = false }) {
+  const isHw = equipo === 'hardware';
+  const shortLabel = isHw ? 'Técnico' : 'Desarrollo';
+  const longLabel = isHw ? 'Hardware, Redes e Infraestructura' : 'Software y Consultoría';
+  const bg = highlightOther
+    ? 'rgba(245, 158, 11, 0.22)'
+    : (isHw ? 'rgba(14, 165, 233, 0.16)' : 'rgba(99, 102, 241, 0.16)');
+  const color = highlightOther
+    ? '#b45309'
+    : (isHw ? '#0369a1' : '#4338ca');
+  return (
+    <span
+      className="badge"
+      title={highlightOther ? `Dirigida a otro equipo: ${longLabel}` : longLabel}
+      style={{
+        background: bg,
+        color,
+        border: highlightOther ? '1px dashed #b45309' : `1px solid ${color}33`
+      }}
+    >
+      {highlightOther ? `Otro eq.: ${shortLabel}` : shortLabel}
+    </span>
+  );
+}

@@ -12,7 +12,7 @@ import { formatHumanDateTime } from '../utils/dates';
 export function SolicitudTrackingPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { isSystemsTeam, isLeader, refreshProfile } = useAuth();
+  const { isSystemsTeam, isGerencia, isLeader, refreshProfile } = useAuth();
   const { showAlert, showPrompt } = useDialog();
 
   const [sol, setSol] = useState(null);
@@ -100,7 +100,7 @@ export function SolicitudTrackingPage() {
           <ArrowLeft size={14} /> Volver
         </Link>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {sol.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam) && (
+          {sol.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam || isGerencia) && (
             <>
               <button type="button" className="btn btn-success btn-sm" onClick={() => handleAprobar(true)}>
                 <Check size={14} /> Aprobar

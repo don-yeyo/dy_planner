@@ -30,7 +30,8 @@ function todayIsoDate() {
 }
 
 export function ObjetivosPage() {
-  const { user } = useAuth();
+  const { user, isSystemsTeam, isGerencia, activeTeam, userTeam } = useAuth();
+  const readOnly = isGerencia && !isSystemsTeam;
   const { showAlert, showConfirm } = useDialog();
   const navigate = useNavigate();
 
@@ -71,6 +72,7 @@ export function ObjetivosPage() {
   const [novDrafts, setNovDrafts] = useState({});
 
   const loadData = useCallback(async () => {
+    const teamParam = activeTeam && activeTeam !== 'todos' ? activeTeam : undefined;
     const [objs, cats, sols] = await Promise.all([
       plannerApi.listObjetivos({
         anio,
@@ -78,17 +80,18 @@ export function ObjetivosPage() {
         estado_cierre: estadoCierre,
         estado: estadoFilter,
         propietario_id: propietarioId,
+        equipo_sistemas: teamParam,
         q
       }),
       catalogos ? Promise.resolve(catalogos) : plannerApi.getCatalogos(),
-      plannerApi.listSolicitudes({})
+      plannerApi.listSolicitudes(teamParam ? { equipo_sistemas: teamParam, solo_mi_equipo: true } : {})
     ]);
     setObjetivos(objs);
     setSolicitudes(sols);
     if (!catalogos) {
       setCatalogos(cats);
     }
-  }, [anio, mes, estadoCierre, estadoFilter, propietarioId, q, catalogos]);
+  }, [anio, mes, estadoCierre, estadoFilter, propietarioId, q, catalogos, activeTeam]);
 
   useEffect(() => {
     loadData();
@@ -147,7 +150,8 @@ export function ObjetivosPage() {
       fecha_inicio: formFechaInicio,
       peso_porcentaje: Number(formPeso || 25),
       estado: formEstado || objetivoEstados[0],
-      propietarios_ids: formOwnersIds
+      propietarios_ids: formOwnersIds,
+      equipo_sistemas: editingObj?.equipo_sistemas || (activeTeam !== 'todos' ? activeTeam : (userTeam || 'software'))
     };
 
     try {
@@ -264,14 +268,19 @@ export function ObjetivosPage() {
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Objetivos</h1>
+          <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            Objetivos
+            {readOnly && <span className="badge badge-muted">Solo lectura · Gerencia</span>}
+          </h1>
           <p className="page-subtitle">
             Seguimiento continuo de objetivos, múltiples propietarios, log de novedades y vinculación con Épicas y Tareas
           </p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={openCreateModal}>
-          <Plus size={16} /> Nuevo Objetivo
-        </button>
+        {!readOnly && (
+          <button type="button" className="btn btn-primary" onClick={openCreateModal}>
+            <Plus size={16} /> Nuevo Objetivo
+          </button>
+        )}
       </div>
 
       <div className="card" style={{ marginBottom: 16 }}>
@@ -370,47 +379,49 @@ export function ObjetivosPage() {
                     <h3 style={{ margin: '4px 0' }}>{obj.titulo}</h3>
                   </div>
 
-                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => openEditModal(obj)}
-                      title="Editar objetivo"
-                      aria-label="Editar objetivo"
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    {!obj.fecha_fin ? (
+                  {!readOnly && (
+                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                       <button
                         type="button"
                         className="icon-btn"
-                        onClick={() => openFinishModal(obj)}
-                        title="Finalizar objetivo"
-                        aria-label="Finalizar objetivo"
+                        onClick={() => openEditModal(obj)}
+                        title="Editar objetivo"
+                        aria-label="Editar objetivo"
                       >
-                        <CheckCircle2 size={15} />
+                        <Pencil size={14} />
                       </button>
-                    ) : (
+                      {!obj.fecha_fin ? (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={() => openFinishModal(obj)}
+                          title="Finalizar objetivo"
+                          aria-label="Finalizar objetivo"
+                        >
+                          <CheckCircle2 size={15} />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={() => handleReopenObjetivo(obj)}
+                          title="Reabrir objetivo"
+                          aria-label="Reabrir objetivo"
+                        >
+                          <RotateCcw size={14} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="icon-btn"
-                        onClick={() => handleReopenObjetivo(obj)}
-                        title="Reabrir objetivo"
-                        aria-label="Reabrir objetivo"
+                        onClick={() => handleDelete(obj)}
+                        title="Eliminar objetivo"
+                        aria-label="Eliminar objetivo"
                       >
-                        <RotateCcw size={14} />
+                        <Trash2 size={14} />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => handleDelete(obj)}
-                      title="Eliminar objetivo"
-                      aria-label="Eliminar objetivo"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', margin: '8px 0' }}>
@@ -437,6 +448,7 @@ export function ObjetivosPage() {
                       min="0"
                       max="100"
                       step="5"
+                      disabled={readOnly}
                       value={obj.progreso_porcentaje}
                       onChange={(e) => handleProgressChange(obj, e.target.value)}
                       style={{ width: '100%' }}
@@ -447,6 +459,7 @@ export function ObjetivosPage() {
                     <select
                       className="form-control"
                       style={{ minHeight: 32, padding: '4px 8px', fontSize: '0.8rem' }}
+                      disabled={readOnly}
                       value={obj.estado}
                       onChange={(e) => handleEstadoChange(obj, e.target.value)}
                     >
@@ -462,18 +475,20 @@ export function ObjetivosPage() {
                     <strong style={{ fontSize: '0.84rem' }}>
                       Épicas y Tareas asociadas ({obj.vinculadas?.length || 0})
                     </strong>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLinkModalObj(obj)}>
-                        <Link2 size={13} /> Asociar
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => navigate(`/nueva-solicitud?objetivo_id=${obj.id}&nivel=tarea`)}
-                      >
-                        <PlusCircle size={13} /> Crear Épica / Tarea
-                      </button>
-                    </div>
+                    {!readOnly && (
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLinkModalObj(obj)}>
+                          <Link2 size={13} /> Asociar
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => navigate(`/nueva-solicitud?objetivo_id=${obj.id}&nivel=tarea`)}
+                        >
+                          <PlusCircle size={13} /> Crear Épica / Tarea
+                        </button>
+                      </div>
+                    )}
                   </div>
                   {(obj.vinculadas || []).map((v) => (
                     <div
@@ -502,13 +517,15 @@ export function ObjetivosPage() {
                           </span>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => plannerApi.desvincularObjetivo(obj.id, v.id).then(loadData)}
-                      >
-                        Quitar
-                      </button>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => plannerApi.desvincularObjetivo(obj.id, v.id).then(loadData)}
+                        >
+                          Quitar
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -544,18 +561,20 @@ export function ObjetivosPage() {
                     </div>
                   )}
 
-                  <form onSubmit={(e) => handleAddNovedad(e, obj)} style={{ display: 'flex', gap: 6 }}>
-                    <input
-                      type="text"
-                      className="form-control"
-                      placeholder="Registrar anotación o progreso del objetivo..."
-                      value={novDrafts[obj.id] || ''}
-                      onChange={(e) => setNovDrafts((prev) => ({ ...prev, [obj.id]: e.target.value }))}
-                    />
-                    <button type="submit" className="btn btn-secondary btn-sm">
-                      Anotar
-                    </button>
-                  </form>
+                  {!readOnly && (
+                    <form onSubmit={(e) => handleAddNovedad(e, obj)} style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        type="text"
+                        className="form-control"
+                        placeholder="Registrar anotación o progreso del objetivo..."
+                        value={novDrafts[obj.id] || ''}
+                        onChange={(e) => setNovDrafts((prev) => ({ ...prev, [obj.id]: e.target.value }))}
+                      />
+                      <button type="submit" className="btn btn-secondary btn-sm">
+                        Anotar
+                      </button>
+                    </form>
+                  )}
                 </div>
               </div>
             );
