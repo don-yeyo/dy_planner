@@ -137,6 +137,10 @@ const createNovedadSchema = z.object({
   notificar_teams: z.boolean().optional()
 });
 
+const updateNovedadSchema = z.object({
+  contenido: z.string().trim().min(1, 'El contenido del comentario es obligatorio.').max(20000)
+});
+
 const createSprintSchema = z.object({
   codigo: z.string().trim().min(2).max(40).optional(),
   nombre: z.string().trim().min(3).max(120),
@@ -325,6 +329,7 @@ module.exports = {
   clonarSchema,
   createRelacionSchema,
   createNovedadSchema,
+  updateNovedadSchema,
   createSprintSchema,
   updateSprintSchema,
   moverKanbanSchema,

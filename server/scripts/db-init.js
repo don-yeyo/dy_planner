@@ -511,6 +511,17 @@ function buildTriggers(p) {
       END`
     },
     {
+      drop: `DROP TRIGGER IF EXISTS \`trg_${p}novedades_after_update\``,
+      create: `CREATE TRIGGER \`trg_${p}novedades_after_update\` AFTER UPDATE ON \`${p}novedades\` FOR EACH ROW BEGIN
+        IF OLD.contenido <> NEW.contenido THEN
+          INSERT INTO \`${p}auditoria\` (tabla_nombre, registro_id, operacion, usuario_actor, datos_anteriores_json, datos_nuevos_json)
+          VALUES ('${p}novedades', CAST(NEW.id AS CHAR), 'UPDATE', COALESCE(@app_current_user, CURRENT_USER()),
+            JSON_OBJECT('solicitud_id', OLD.solicitud_id, 'contenido', OLD.contenido),
+            JSON_OBJECT('solicitud_id', NEW.solicitud_id, 'contenido', NEW.contenido));
+        END IF;
+      END`
+    },
+    {
       drop: `DROP TRIGGER IF EXISTS \`trg_${p}objetivos_after_insert\``,
       create: `CREATE TRIGGER \`trg_${p}objetivos_after_insert\` AFTER INSERT ON \`${p}objetivos\` FOR EACH ROW BEGIN
         INSERT INTO \`${p}auditoria\` (tabla_nombre, registro_id, operacion, usuario_actor, datos_nuevos_json)

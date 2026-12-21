@@ -589,6 +589,24 @@ BEGIN
   VALUES ('pl_novedades', CAST(NEW.id AS CHAR), 'INSERT', COALESCE(@app_current_user, CURRENT_USER()), JSON_OBJECT('solicitud_id', NEW.solicitud_id, 'tipo_novedad', NEW.tipo_novedad, 'visibilidad', NEW.visibilidad, 'horas_hombre', NEW.horas_hombre));
 END$$
 
+DROP TRIGGER IF EXISTS `trg_pl_novedades_after_update`$$
+CREATE TRIGGER `trg_pl_novedades_after_update`
+AFTER UPDATE ON `pl_novedades`
+FOR EACH ROW
+BEGIN
+  IF OLD.contenido <> NEW.contenido THEN
+    INSERT INTO `pl_auditoria` (`tabla_nombre`, `registro_id`, `operacion`, `usuario_actor`, `datos_anteriores_json`, `datos_nuevos_json`)
+    VALUES (
+      'pl_novedades',
+      CAST(NEW.id AS CHAR),
+      'UPDATE',
+      COALESCE(@app_current_user, CURRENT_USER()),
+      JSON_OBJECT('solicitud_id', OLD.solicitud_id, 'contenido', OLD.contenido),
+      JSON_OBJECT('solicitud_id', NEW.solicitud_id, 'contenido', NEW.contenido)
+    );
+  END IF;
+END$$
+
 DROP TRIGGER IF EXISTS `trg_pl_objetivos_after_insert`$$
 CREATE TRIGGER `trg_pl_objetivos_after_insert`
 AFTER INSERT ON `pl_objetivos`
