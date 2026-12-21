@@ -24,14 +24,15 @@ async function seedDemo() {
       const tipoMap = Object.fromEntries(tipos.map((t) => [t.codigo, t.id]));
 
       const demoUsers = [
-        { email: 'gabrielt@donyeyo.com.ar', nombre: 'Gabriel Tonelli', area: 'SISTEMAS', cargo: 'Gerente de Sistemas', roles: ['sysadmin', 'proyectos', 'software'] },
-        { email: 'lucia.fernandez@donyeyo.com.ar', nombre: 'Lucía Fernández', area: 'SISTEMAS', cargo: 'Analista Helpdesk & Hardware', roles: ['helpdesk', 'hardware'] },
-        { email: 'martin.gomez@donyeyo.com.ar', nombre: 'Martín Gómez', area: 'SISTEMAS', cargo: 'Desarrollador Fullstack', roles: ['software', 'proyectos'] },
-        { email: 'carlos.pereyra@donyeyo.com.ar', nombre: 'Carlos Pereyra', area: 'PRODUCCION', cargo: 'Jefe de Producción', roles: ['responsable', 'solicitante'] },
+        { email: 'gabrielt@donyeyo.com.ar', nombre: 'Gabriel Tonelli', area: 'SISTEMAS', cargo: 'Gerente de Sistemas', roles: ['software', 'sysadmin'] },
+        { email: 'lucia.fernandez@donyeyo.com.ar', nombre: 'Lucía Fernández', area: 'SISTEMAS', cargo: 'Técnica Hardware, Redes e Infraestructura', roles: ['hardware'] },
+        { email: 'martin.gomez@donyeyo.com.ar', nombre: 'Martín Gómez', area: 'SISTEMAS', cargo: 'Desarrollador Software y Consultoría', roles: ['software'] },
+        { email: 'gerencia@donyeyo.com.ar', nombre: 'Laura Giménez', area: 'ADMINISTRACION', cargo: 'Gerencia General', roles: ['gerencia'] },
+        { email: 'carlos.pereyra@donyeyo.com.ar', nombre: 'Carlos Pereyra', area: 'PRODUCCION', cargo: 'Jefe de Producción', roles: ['responsable'] },
         { email: 'ana.martinez@donyeyo.com.ar', nombre: 'Ana Martínez', area: 'PRODUCCION', cargo: 'Supervisora de Empaque', roles: ['solicitante'] },
         { email: 'sofia.ruiz@donyeyo.com.ar', nombre: 'Sofía Ruiz', area: 'ADMINISTRACION', cargo: 'Analista Contable', roles: ['solicitante'] },
-        { email: 'roberto.diaz@donyeyo.com.ar', nombre: 'Roberto Díaz', area: 'ADMINISTRACION', cargo: 'Gerente Administrativo', roles: ['responsable', 'solicitante'] },
-        { email: 'diego.morales@donyeyo.com.ar', nombre: 'Diego Morales', area: 'LOGISTICA', cargo: 'Coordinador de Depósito', roles: ['responsable', 'solicitante'] }
+        { email: 'roberto.diaz@donyeyo.com.ar', nombre: 'Roberto Díaz', area: 'ADMINISTRACION', cargo: 'Gerente Administrativo', roles: ['responsable'] },
+        { email: 'diego.morales@donyeyo.com.ar', nombre: 'Diego Morales', area: 'LOGISTICA', cargo: 'Coordinador de Depósito', roles: ['responsable'] }
       ];
 
       const userIdMap = {};
@@ -78,17 +79,18 @@ async function seedDemo() {
         return;
       }
 
-      // Sprints
+      // Sprints por equipo de Sistemas
       const sprints = [
-        ['SPR-2026-11', 'Sprint 11 · Noviembre', 'Cierre automatización de remitos y soporte planta', '2026-11-16', '2026-11-29', 'cerrado'],
-        ['SPR-2026-12', 'Sprint 12 · Diciembre', 'Lanzamiento portal DY Planner y estabilización hardware', '2026-12-07', '2026-12-20', 'activo'],
-        ['SPR-2027-01', 'Sprint 13 · Enero 2027', 'Integración ERP Finnegans y tablero gerencial', '2027-01-04', '2027-01-17', 'planificado']
+        ['SPR-SW-2026-11', 'Sprint 11 · Noviembre (Desarrollo)', 'software', 'Cierre automatización de remitos', '2026-11-16', '2026-11-29', 'cerrado'],
+        ['SPR-SW-2026-12', 'Sprint 12 · Diciembre (Desarrollo)', 'software', 'Lanzamiento portal DY Planner y API SharePoint', '2026-12-07', '2026-12-20', 'activo'],
+        ['SPR-SW-2027-01', 'Sprint 13 · Enero 2027 (Desarrollo)', 'software', 'Integración ERP Finnegans y tablero gerencial', '2027-01-04', '2027-01-17', 'planificado'],
+        ['SPR-HW-2026-12', 'Sprint 12 · Diciembre (Técnico)', 'hardware', 'Estabilización Wi-Fi planta e impresoras Zebra', '2026-12-07', '2026-12-20', 'activo']
       ];
       const sprintIdMap = {};
-      for (const [cod, nom, obj, ini, fin, est] of sprints) {
+      for (const [cod, nom, eq, obj, ini, fin, est] of sprints) {
         const [res] = await conn.query(
-          `INSERT INTO ${tbl('sprints')} (codigo, nombre, objetivo_sprint, fecha_inicio, fecha_fin, estado, creado_por_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [cod, nom, obj, ini, fin, est, userIdMap['gabrielt@donyeyo.com.ar']]
+          `INSERT INTO ${tbl('sprints')} (codigo, nombre, equipo_sistemas, objetivo_sprint, fecha_inicio, fecha_fin, estado, creado_por_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [cod, nom, eq, obj, ini, fin, est, userIdMap['gabrielt@donyeyo.com.ar']]
         );
         sprintIdMap[cod] = res.insertId;
       }
@@ -144,12 +146,15 @@ async function seedDemo() {
         ]
       ];
       const objIds = [];
-      for (const [owners, fInicio, fFin, tit, desc, peso, est, prog, novInicial] of objetivos) {
-        const dt = new Date(`${fInicio}T00:00:00`);
-        const [res] = await conn.query(
-          `INSERT INTO ${tbl('objetivos')} (usuario_id, anio, mes, fecha_inicio, fecha_fin, titulo, descripcion, peso_porcentaje, estado, progreso_porcentaje, creado_por_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [owners[0], dt.getFullYear(), dt.getMonth() + 1, fInicio, fFin, tit, desc, peso, est, prog, userIdMap['gabrielt@donyeyo.com.ar']]
-        );
+        for (const [owners, fInicio, fFin, tit, desc, peso, est, prog, novInicial] of objetivos) {
+          const dt = new Date(`${fInicio}T00:00:00`);
+          const eqObj = owners.includes(userIdMap['lucia.fernandez@donyeyo.com.ar']) && !owners.includes(userIdMap['martin.gomez@donyeyo.com.ar'])
+            ? 'hardware'
+            : 'software';
+          const [res] = await conn.query(
+            `INSERT INTO ${tbl('objetivos')} (usuario_id, equipo_sistemas, anio, mes, fecha_inicio, fecha_fin, titulo, descripcion, peso_porcentaje, estado, progreso_porcentaje, creado_por_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [owners[0], eqObj, dt.getFullYear(), dt.getMonth() + 1, fInicio, fFin, tit, desc, peso, est, prog, userIdMap['gabrielt@donyeyo.com.ar']]
+          );
         const objId = res.insertId;
         objIds.push(objId);
         for (const uid of owners) {
@@ -267,17 +272,25 @@ async function seedDemo() {
       for (const it of items) {
         const padreId = it.padreIdx !== undefined ? createdIds[it.padreIdx] : null;
         const epicaId = it.epicaIdx !== undefined ? createdIds[it.epicaIdx] : null;
+        const equipo = it.tipo === 'SOPORTE_HARDWARE' || it.tipo === 'INFRAESTRUCTURA' ? 'hardware' : 'software';
+        const resolvedSprintCode = it.sprint
+          ? (it.sprint === 'SPR-2026-12'
+              ? (equipo === 'hardware' ? 'SPR-HW-2026-12' : 'SPR-SW-2026-12')
+              : it.sprint === 'SPR-2026-11'
+                ? 'SPR-SW-2026-11'
+                : 'SPR-SW-2027-01')
+          : null;
         const [res] = await conn.query(
           `INSERT INTO ${tbl('solicitudes')}
-             (codigo, nivel_jerarquia, padre_id, epica_id, tipo_solicitud_id, categoria_id, area_id,
+             (codigo, equipo_sistemas, nivel_jerarquia, padre_id, epica_id, tipo_solicitud_id, categoria_id, area_id,
               solicitante_id, asignado_a_id, creado_por_id, sprint_id, objetivo_id, workflow_id, estado_id,
               titulo, descripcion, datos_dinamicos_json, prioridad_usuario, prioridad_sistemas, justificacion_prioridad,
               requiere_aprobacion, estado_aprobacion, aprobado_por_id, estimacion_horas, horas_registradas, fecha_limite_sla)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 48 HOUR))`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 48 HOUR))`,
           [
-            it.codigo, it.nivel, padreId, epicaId, tipoMap[it.tipo], it.cat, areaMap[it.area],
+            it.codigo, equipo, it.nivel, padreId, epicaId, tipoMap[it.tipo], it.cat, areaMap[it.area],
             userIdMap[it.sol], it.asig ? userIdMap[it.asig] : null, userIdMap[it.sol],
-            it.sprint ? sprintIdMap[it.sprint] : null, it.obj || null, estMap[it.estado],
+            resolvedSprintCode ? sprintIdMap[resolvedSprintCode] : null, it.obj || null, estMap[it.estado],
             it.titulo, it.desc, JSON.stringify(it.dyn), it.pu, it.ps, it.just,
             it.est_aprob !== 'no_requerida' ? 1 : 0, it.est_aprob,
             it.aprob ? userIdMap[it.aprob] : null, it.est_h, it.reg_h

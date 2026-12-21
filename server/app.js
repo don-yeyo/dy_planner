@@ -126,7 +126,9 @@ app.get('/api/me', requireAuth, async (req, res, next) => {
 
 app.get('/api/dashboard', requireAuth, async (req, res, next) => {
   try {
-    const data = await getRepository().getDashboardData(req.currentUser);
+    const data = await getRepository().getDashboardData(req.currentUser, {
+      equipo_sistemas: req.query.equipo_sistemas || null
+    });
     res.json(data);
   } catch (err) {
     next(err);

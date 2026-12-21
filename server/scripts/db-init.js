@@ -161,6 +161,7 @@ function buildCreateTablesDdl(p) {
       \`id\` INT NOT NULL AUTO_INCREMENT,
       \`codigo\` VARCHAR(40) NOT NULL,
       \`nombre\` VARCHAR(120) NOT NULL,
+      \`equipo_sistemas\` ENUM('software','hardware') NOT NULL DEFAULT 'software',
       \`objetivo_sprint\` TEXT DEFAULT NULL,
       \`fecha_inicio\` DATE NOT NULL,
       \`fecha_fin\` DATE NOT NULL,
@@ -176,6 +177,7 @@ function buildCreateTablesDdl(p) {
     `CREATE TABLE IF NOT EXISTS \`${p}objetivos\` (
       \`id\` INT NOT NULL AUTO_INCREMENT,
       \`usuario_id\` INT DEFAULT NULL,
+      \`equipo_sistemas\` ENUM('software','hardware') NOT NULL DEFAULT 'software',
       \`anio\` SMALLINT DEFAULT NULL,
       \`mes\` TINYINT DEFAULT NULL,
       \`fecha_inicio\` DATE NOT NULL,
@@ -222,6 +224,7 @@ function buildCreateTablesDdl(p) {
     `CREATE TABLE IF NOT EXISTS \`${p}solicitudes\` (
       \`id\` INT NOT NULL AUTO_INCREMENT,
       \`codigo\` VARCHAR(32) NOT NULL,
+      \`equipo_sistemas\` ENUM('software','hardware') NOT NULL DEFAULT 'software',
       \`nivel_jerarquia\` ENUM('solicitud','epica','tarea','subtarea') NOT NULL DEFAULT 'solicitud',
       \`padre_id\` INT DEFAULT NULL,
       \`epica_id\` INT DEFAULT NULL,
@@ -484,17 +487,17 @@ async function seedMasters(conn) {
   }
 
   const roles = [
-    ['solicitante', 'Solicitante', 'Usuario estándar que registra y sigue sus solicitudes', 0],
-    ['responsable', 'Responsable / Líder', 'Jefe o líder de área notificado y aprobador de colaboradores', 0],
-    ['sysadmin', 'SysAdmin', 'Control total del sistema, configuraciones y auditoría', 1],
-    ['hardware', 'Hardware', 'Soporte y mantenimiento de equipamiento físico', 1],
-    ['software', 'Software', 'Desarrollo, ERP y mantenimiento de aplicaciones', 1],
-    ['helpdesk', 'Helpdesk', 'Mesa de ayuda de primer y segundo nivel', 1],
-    ['proyectos', 'Proyectos', 'Gestión de backlog, sprints, épicas y objetivos', 1]
+    ['solicitante', 'Solicitante', 'Usuario externo a Sistemas: crea y sigue sus solicitudes', 0],
+    ['responsable', 'Responsable', 'Superior externo a Sistemas: aprueba y sigue solicitudes de su área/equipo', 0],
+    ['hardware', 'Hardware, Redes e Infraestructura', 'Equipo Técnico de Sistemas: infraestructura, redes, equipamiento y soporte', 1],
+    ['software', 'Software y Consultoría', 'Equipo de Desarrollo de Sistemas: desarrollos, ERP, automatizaciones y consultoría', 1],
+    ['gerencia', 'Gerencia', 'Externo a Sistemas: lectura integral de equipos, informes y aprobación global', 0],
+    ['sysadmin', 'Sysadmin', 'Control total del sistema (exclusivo de Software y Consultoría)', 1]
   ];
   for (const [cod, nom, desc, sis] of roles) {
     await conn.query(
-      `INSERT IGNORE INTO ${tbl('roles')} (codigo, nombre, descripcion, es_equipo_sistemas) VALUES (?, ?, ?, ?)`,
+      `INSERT INTO ${tbl('roles')} (codigo, nombre, descripcion, es_equipo_sistemas) VALUES (?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE nombre = VALUES(nombre), descripcion = VALUES(descripcion), es_equipo_sistemas = VALUES(es_equipo_sistemas)`,
       [cod, nom, desc, sis]
     );
   }
@@ -616,7 +619,7 @@ async function seedMasters(conn) {
   );
   const [[gab]] = await conn.query(`SELECT id FROM ${tbl('usuarios')} WHERE email = 'gabrielt@donyeyo.com.ar' LIMIT 1`);
   if (gab) {
-    const [rRows] = await conn.query(`SELECT id FROM ${tbl('roles')} WHERE codigo IN ('sysadmin', 'proyectos', 'software')`);
+    const [rRows] = await conn.query(`SELECT id FROM ${tbl('roles')} WHERE codigo IN ('software', 'sysadmin')`);
     for (const r of rRows) {
       await conn.query(`INSERT IGNORE INTO ${tbl('usuario_roles')} (usuario_id, rol_id) VALUES (?, ?)`, [gab.id, r.id]);
     }
@@ -688,6 +691,94 @@ async function migrateSolicitudesOrderColumn(conn, p) {
   }
 }
 
+async function migrateTeamsAndRolesSchema(conn, p) {
+  // 1. Agregar equipo_sistemas a solicitudes, sprints y objetivos
+  const targets = [
+    { table: `${p}solicitudes`, after: 'codigo', index: `idx_${p}sol_equipo` },
+    { table: `${p}sprints`, after: 'nombre', index: `idx_${p}sprints_equipo` },
+    { table: `${p}objetivos`, after: 'usuario_id', index: `idx_${p}obj_equipo` }
+  ];
+
+  for (const t of targets) {
+    const [cols] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'equipo_sistemas'`,
+      [t.table]
+    );
+    if (cols.length === 0) {
+      await conn.query(
+        `ALTER TABLE \`${t.table}\` ADD COLUMN \`equipo_sistemas\` ENUM('software','hardware') NOT NULL DEFAULT 'software' AFTER \`${t.after}\``
+      );
+      if (t.table === `${p}solicitudes`) {
+        await conn.query(
+          `UPDATE \`${p}solicitudes\` s
+           INNER JOIN \`${p}tipos_solicitud\` ts ON ts.id = s.tipo_solicitud_id
+           SET s.equipo_sistemas = 'hardware'
+           WHERE ts.categoria IN ('hardware', 'infraestructura')`
+        );
+      }
+    }
+    const [idxRows] = await conn.query(
+      `SELECT 1 FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1`,
+      [t.table, t.index]
+    );
+    if (idxRows.length === 0) {
+      await conn.query(`ALTER TABLE \`${t.table}\` ADD KEY \`${t.index}\` (\`equipo_sistemas\`)`);
+    }
+  }
+
+  // 2. Asegurar roles nuevos antes de migrar usuarios
+  const roleDefs = [
+    ['solicitante', 'Solicitante', 'Usuario externo a Sistemas: crea y sigue sus solicitudes', 0],
+    ['responsable', 'Responsable', 'Superior externo a Sistemas: aprueba y sigue solicitudes de su área/equipo', 0],
+    ['hardware', 'Hardware, Redes e Infraestructura', 'Equipo Técnico de Sistemas: infraestructura, redes, equipamiento y soporte', 1],
+    ['software', 'Software y Consultoría', 'Equipo de Desarrollo de Sistemas: desarrollos, ERP, automatizaciones y consultoría', 1],
+    ['gerencia', 'Gerencia', 'Externo a Sistemas: lectura integral de equipos, informes y aprobación global', 0],
+    ['sysadmin', 'Sysadmin', 'Control total del sistema (exclusivo de Software y Consultoría)', 1]
+  ];
+  for (const [cod, nom, desc, sis] of roleDefs) {
+    await conn.query(
+      `INSERT INTO \`${p}roles\` (codigo, nombre, descripcion, es_equipo_sistemas) VALUES (?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE nombre = VALUES(nombre), descripcion = VALUES(descripcion), es_equipo_sistemas = VALUES(es_equipo_sistemas)`,
+      [cod, nom, desc, sis]
+    );
+  }
+
+  const [roleRows] = await conn.query(`SELECT id, codigo FROM \`${p}roles\``);
+  const roleIdByCode = Object.fromEntries(roleRows.map((r) => [r.codigo, r.id]));
+
+  // 3. Migrar asignaciones de usuarios (helpdesk -> hardware, proyectos -> software, exclusividad + sysadmin solo en software)
+  const [users] = await conn.query(`SELECT id FROM \`${p}usuarios\``);
+  const priority = ['software', 'hardware', 'gerencia', 'responsable', 'solicitante'];
+
+  for (const u of users) {
+    const [uRoleRows] = await conn.query(
+      `SELECT r.codigo FROM \`${p}usuario_roles\` ur INNER JOIN \`${p}roles\` r ON r.id = ur.rol_id WHERE ur.usuario_id = ?`,
+      [u.id]
+    );
+    const mapped = uRoleRows.map((r) => {
+      if (r.codigo === 'helpdesk') return 'hardware';
+      if (r.codigo === 'proyectos') return 'software';
+      return r.codigo;
+    });
+    const hasSysadmin = mapped.includes('sysadmin');
+    let baseRole = hasSysadmin ? 'software' : (priority.find((c) => mapped.includes(c)) || 'solicitante');
+    const desiredCodes = hasSysadmin ? ['software', 'sysadmin'] : [baseRole];
+
+    await conn.query(`DELETE FROM \`${p}usuario_roles\` WHERE usuario_id = ?`, [u.id]);
+    for (const code of desiredCodes) {
+      if (roleIdByCode[code]) {
+        await conn.query(
+          `INSERT IGNORE INTO \`${p}usuario_roles\` (usuario_id, rol_id) VALUES (?, ?)`,
+          [u.id, roleIdByCode[code]]
+        );
+      }
+    }
+  }
+
+  // 4. Eliminar roles obsoletos helpdesk y proyectos
+  await conn.query(`DELETE FROM \`${p}roles\` WHERE codigo IN ('helpdesk', 'proyectos')`);
+}
+
 async function runInit() {
   const prefix = getTablePrefix();
   const pool = getPool();
@@ -701,6 +792,7 @@ async function runInit() {
     }
     await migrateObjetivosSchema(conn, prefix);
     await migrateSolicitudesOrderColumn(conn, prefix);
+    await migrateTeamsAndRolesSchema(conn, prefix);
     await conn.query('SET FOREIGN_KEY_CHECKS = 1');
 
     for (const trg of buildTriggers(prefix)) {
@@ -709,7 +801,7 @@ async function runInit() {
     }
 
     await seedMasters(conn);
-    console.log(`[db:init] OK — 25 tablas "${prefix}*", migración de objetivos, triggers y maestros listos.`);
+    console.log(`[db:init] OK — 25 tablas "${prefix}*", migración de roles/equipos, objetivos, triggers y maestros listos.`);
   } finally {
     conn.release();
     await pool.end();

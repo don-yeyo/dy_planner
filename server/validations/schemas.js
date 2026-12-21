@@ -2,6 +2,9 @@
 
 const { z } = require('zod');
 const { getObjetivoEstados, normalizeLegacyEstado } = require('../config/objetivos');
+const { normalizeAndValidateUserRoles } = require('../middleware/auth');
+
+const EQUIPOS_SISTEMAS = ['software', 'hardware'];
 
 const NIVELES = ['solicitud', 'epica', 'tarea', 'subtarea'];
 const PRIORIDADES = ['baja', 'media', 'alta', 'critica'];
@@ -33,6 +36,7 @@ const optionalNullableInt = nullableInt.optional();
 const createSolicitudSchema = z.object({
   titulo: z.string().trim().min(3, 'El título debe tener al menos 3 caracteres.').max(255),
   descripcion: z.string().trim().min(5, 'La descripción es obligatoria.'),
+  equipo_sistemas: z.enum(EQUIPOS_SISTEMAS).optional(),
   nivel_jerarquia: z.enum(NIVELES).default('solicitud'),
   tipo_solicitud_id: z.coerce.number().int().positive(),
   categoria_id: optionalNullableInt,
@@ -59,6 +63,7 @@ const createSolicitudSchema = z.object({
 const updateSolicitudSchema = z.object({
   titulo: z.string().trim().min(3).max(255).optional(),
   descripcion: z.string().trim().min(3).optional(),
+  equipo_sistemas: z.enum(EQUIPOS_SISTEMAS).optional(),
   tipo_solicitud_id: z.coerce.number().int().positive().optional(),
   categoria_id: optionalNullableInt,
   area_id: optionalNullableInt,
@@ -112,6 +117,7 @@ const createNovedadSchema = z.object({
 const createSprintSchema = z.object({
   codigo: z.string().trim().min(2).max(40).optional(),
   nombre: z.string().trim().min(3).max(120),
+  equipo_sistemas: z.enum(EQUIPOS_SISTEMAS).optional(),
   objetivo_sprint: z.string().trim().max(2000).optional().default(''),
   fecha_inicio: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   fecha_fin: z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -119,6 +125,7 @@ const createSprintSchema = z.object({
 
 const updateSprintSchema = z.object({
   nombre: z.string().trim().min(3).max(120).optional(),
+  equipo_sistemas: z.enum(EQUIPOS_SISTEMAS).optional(),
   objetivo_sprint: z.string().trim().max(2000).optional(),
   fecha_inicio: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   fecha_fin: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -154,6 +161,7 @@ const nullableDate = z
 const createObjetivoSchema = z.object({
   usuario_id: optionalNullableInt,
   propietarios_ids: z.array(z.coerce.number().int().positive()).optional(),
+  equipo_sistemas: z.enum(EQUIPOS_SISTEMAS).optional(),
   anio: z.coerce.number().int().min(2020).max(2040).optional(),
   mes: z.coerce.number().int().min(1).max(12).optional(),
   fecha_inicio: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha de inicio inválida (YYYY-MM-DD)').optional(),
@@ -205,7 +213,17 @@ const updateUserAdminSchema = z.object({
   area_id: optionalNullableInt,
   cargo: z.string().trim().max(120).nullable().optional(),
   activo: z.boolean().optional(),
-  roles: z.array(z.string().trim().min(2).max(40)).min(1).optional()
+  roles: z
+    .array(z.string().trim().min(2).max(40))
+    .min(1)
+    .superRefine((vals, ctx) => {
+      try {
+        normalizeAndValidateUserRoles(vals);
+      } catch (err) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: err.message });
+      }
+    })
+    .optional()
 });
 
 const notificadorSchema = z.object({
@@ -248,6 +266,7 @@ const enviarInformeSchema = z.object({
   tipo: z.enum(['avances', 'gerencial']),
   desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   hasta: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  equipo_sistemas: z.enum(EQUIPOS_SISTEMAS).optional(),
   solicitud_id: optionalNullableInt,
   area_id: optionalNullableInt,
   asignado_a_id: optionalNullableInt,

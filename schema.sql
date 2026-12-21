@@ -191,6 +191,7 @@ CREATE TABLE `pl_sprints` (
   `id` INT NOT NULL AUTO_INCREMENT,
   `codigo` VARCHAR(40) NOT NULL,
   `nombre` VARCHAR(120) NOT NULL,
+  `equipo_sistemas` ENUM('software','hardware') NOT NULL DEFAULT 'software',
   `objetivo_sprint` TEXT DEFAULT NULL,
   `fecha_inicio` DATE NOT NULL,
   `fecha_fin` DATE NOT NULL,
@@ -201,12 +202,14 @@ CREATE TABLE `pl_sprints` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_pl_sprints_codigo` (`codigo`),
   KEY `idx_pl_sprints_estado` (`estado`),
+  KEY `idx_pl_sprints_equipo` (`equipo_sistemas`),
   CONSTRAINT `fk_pl_sprints_creador` FOREIGN KEY (`creado_por_id`) REFERENCES `pl_usuarios` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `pl_objetivos` (
   `id` INT NOT NULL AUTO_INCREMENT,
   `usuario_id` INT DEFAULT NULL,
+  `equipo_sistemas` ENUM('software','hardware') NOT NULL DEFAULT 'software',
   `anio` SMALLINT DEFAULT NULL,
   `mes` TINYINT DEFAULT NULL,
   `fecha_inicio` DATE NOT NULL,
@@ -222,6 +225,7 @@ CREATE TABLE `pl_objetivos` (
   PRIMARY KEY (`id`),
   KEY `idx_pl_obj_usuario_periodo` (`usuario_id`, `anio`, `mes`),
   KEY `idx_pl_obj_fechas` (`fecha_inicio`, `fecha_fin`),
+  KEY `idx_pl_obj_equipo` (`equipo_sistemas`),
   CONSTRAINT `chk_pl_obj_progreso` CHECK (`progreso_porcentaje` BETWEEN 0 AND 100),
   CONSTRAINT `fk_pl_obj_usuario` FOREIGN KEY (`usuario_id`) REFERENCES `pl_usuarios` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
   CONSTRAINT `fk_pl_obj_creador` FOREIGN KEY (`creado_por_id`) REFERENCES `pl_usuarios` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
@@ -253,6 +257,7 @@ CREATE TABLE `pl_objetivo_novedades` (
 CREATE TABLE `pl_solicitudes` (
   `id` INT NOT NULL AUTO_INCREMENT,
   `codigo` VARCHAR(32) NOT NULL,
+  `equipo_sistemas` ENUM('software','hardware') NOT NULL DEFAULT 'software',
   `nivel_jerarquia` ENUM('solicitud','epica','tarea','subtarea') NOT NULL DEFAULT 'solicitud',
   `padre_id` INT DEFAULT NULL,
   `epica_id` INT DEFAULT NULL,
@@ -299,6 +304,7 @@ CREATE TABLE `pl_solicitudes` (
   KEY `idx_pl_sol_sprint` (`sprint_id`),
   KEY `idx_pl_sol_estado` (`estado_id`),
   KEY `idx_pl_sol_area` (`area_id`),
+  KEY `idx_pl_sol_equipo` (`equipo_sistemas`),
   KEY `idx_pl_sol_creado` (`creado_en`),
   CONSTRAINT `fk_pl_sol_padre` FOREIGN KEY (`padre_id`) REFERENCES `pl_solicitudes` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
   CONSTRAINT `fk_pl_sol_epica` FOREIGN KEY (`epica_id`) REFERENCES `pl_solicitudes` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
