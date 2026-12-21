@@ -7,7 +7,15 @@ const DialogContext = createContext(null);
 
 export function DialogProvider({ children }) {
   const [alertState, setAlertState] = useState({ isOpen: false, title: '', message: '', variant: 'info' });
-  const [confirmState, setConfirmState] = useState({ isOpen: false, title: '', message: '', variant: 'primary', confirmText: 'Confirmar' });
+  const [confirmState, setConfirmState] = useState({
+    isOpen: false,
+    title: '',
+    message: '',
+    warningNote: '',
+    checkboxLabel: '',
+    variant: 'primary',
+    confirmText: 'Confirmar'
+  });
   const [promptState, setPromptState] = useState({ isOpen: false, title: '', message: '', placeholder: '', required: false });
 
   const resolverRef = useRef(null);
@@ -19,10 +27,17 @@ export function DialogProvider({ children }) {
     });
   }, []);
 
-  const showConfirm = useCallback(({ title = 'Confirmar', message, variant = 'primary', confirmText = 'Confirmar' }) => {
+  const showConfirm = useCallback(({
+    title = 'Confirmar',
+    message,
+    warningNote = '',
+    checkboxLabel = '',
+    variant = 'primary',
+    confirmText = 'Confirmar'
+  }) => {
     return new Promise((resolve) => {
       resolverRef.current = resolve;
-      setConfirmState({ isOpen: true, title, message, variant, confirmText });
+      setConfirmState({ isOpen: true, title, message, warningNote, checkboxLabel, variant, confirmText });
     });
   }, []);
 
@@ -67,6 +82,8 @@ export function DialogProvider({ children }) {
         onConfirm={() => closeConfirm(true)}
         title={confirmState.title}
         message={confirmState.message}
+        warningNote={confirmState.warningNote}
+        checkboxLabel={confirmState.checkboxLabel}
         variant={confirmState.variant}
         confirmText={confirmState.confirmText}
       />

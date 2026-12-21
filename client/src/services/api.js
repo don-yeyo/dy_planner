@@ -21,7 +21,14 @@ export const plannerApi = {
   createSolicitud: (payload) => api.post('/solicitudes', payload).then((r) => r.data),
   updateSolicitud: (id, payload) => api.patch(`/solicitudes/${id}`, payload).then((r) => r.data.solicitud),
   aprobarSolicitud: (id, comentario) => api.post(`/solicitudes/${id}/aprobar`, { comentario }).then((r) => r.data.solicitud),
+  aprobarSistemas: (id, payload) => api.post(`/solicitudes/${id}/aprobar-sistemas`, payload).then((r) => r.data.solicitud),
   rechazarSolicitud: (id, comentario) => api.post(`/solicitudes/${id}/rechazar`, { comentario }).then((r) => r.data.solicitud),
+  getSolicitudDeleteInfo: (id) => api.get(`/solicitudes/${id}/delete-info`).then((r) => r.data),
+  deleteSolicitud: (id, { confirm_subtareas = false } = {}) =>
+    api.delete(`/solicitudes/${id}`, {
+      params: confirm_subtareas ? { confirm_subtareas: 1 } : undefined,
+      data: { confirm_subtareas }
+    }).then((r) => r.data),
   clonarSolicitud: (id, payload) => api.post(`/solicitudes/${id}/clonar`, payload).then((r) => r.data.solicitud),
   addRelacion: (id, payload) => api.post(`/solicitudes/${id}/relaciones`, payload).then((r) => r.data.relacion),
   deleteRelacion: (id, relId) => api.delete(`/solicitudes/${id}/relaciones/${relId}`).then((r) => r.data),
@@ -63,7 +70,9 @@ export const plannerApi = {
   testPush: () => api.post('/notifications/test-push').then((r) => r.data),
 
   listUsuarios: () => api.get('/usuarios').then((r) => r.data.items),
+  createUsuario: (payload) => api.post('/usuarios', payload).then((r) => r.data.usuario),
   updateUsuario: (id, payload) => api.patch(`/usuarios/${id}`, payload).then((r) => r.data.usuario),
+  deleteUsuario: (id) => api.delete(`/usuarios/${id}`).then((r) => r.data),
   listNotificadores: () => api.get('/notificadores').then((r) => r.data.items),
   saveNotificador: (payload) => api.post('/notificadores', payload).then((r) => r.data.notificador),
   deleteNotificador: (id) => api.delete(`/notificadores/${id}`).then((r) => r.data),

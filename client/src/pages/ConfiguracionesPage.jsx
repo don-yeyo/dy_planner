@@ -1,10 +1,13 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Save, Mail, MessageSquare, Plus, Trash2, Bell, Pencil, Check, X } from 'lucide-react';
+import { Save, Mail, MessageSquare, Plus, Trash2, Bell, Pencil, Check, X, UserPlus, UserX, UserCheck } from 'lucide-react';
 import { plannerApi } from '../services/api';
+import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
+import { Modal } from '../components/Modal';
 import { subscribeToWebPush } from '../services/pushClient';
 
 export function ConfiguracionesPage() {
+  const { user: currentUser } = useAuth();
   const { showAlert, showConfirm } = useDialog();
   const [tab, setTab] = useState('general');
 
@@ -51,6 +54,16 @@ export function ConfiguracionesPage() {
   const [editingTipoId, setEditingTipoId] = useState(null);
   const [editingTipoNombre, setEditingTipoNombre] = useState('');
   const [editingTipoSla, setEditingTipoSla] = useState('24');
+
+  // CRUD Usuarios (alta / edición)
+  const [userModalOpen, setUserModalOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState(null); // null = alta nueva
+  const [usrNombre, setUsrNombre] = useState('');
+  const [usrEmail, setUsrEmail] = useState('');
+  const [usrAreaId, setUsrAreaId] = useState('');
+  const [usrRolBase, setUsrRolBase] = useState('solicitante');
+  const [usrSysadmin, setUsrSysadmin] = useState(false);
+  const [savingUser, setSavingUser] = useState(false);
 
   const loadAll = useCallback(async () => {
     const [cfgData, cats, usrs, notifs, rules] = await Promise.all([
@@ -143,6 +156,99 @@ export function ConfiguracionesPage() {
       await loadAll();
     } catch (err) {
       await showAlert({ title: 'Error al actualizar permisos', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
+  };
+
+  const openNewUserModal = () => {
+    setEditingUser(null);
+    setUsrNombre('');
+    setUsrEmail('');
+    setUsrAreaId('');
+    setUsrRolBase('solicitante');
+    setUsrSysadmin(false);
+    setUserModalOpen(true);
+  };
+
+  const openEditUserModal = (usr) => {
+    const base = resolveBaseRole(usr.roles || []);
+    setEditingUser(usr);
+    setUsrNombre(usr.nombre || '');
+    setUsrEmail(usr.email || '');
+    setUsrAreaId(usr.area_id ? String(usr.area_id) : '');
+    setUsrRolBase(base);
+    setUsrSysadmin(base === 'software' && (usr.roles || []).includes('sysadmin'));
+    setUserModalOpen(true);
+  };
+
+  const handleSaveUserModal = async (e) => {
+    e.preventDefault();
+    setSavingUser(true);
+    try {
+      const roles = usrRolBase === 'software' && usrSysadmin ? ['software', 'sysadmin'] : [usrRolBase];
+      const payload = {
+        nombre: usrNombre.trim(),
+        email: usrEmail.trim().toLowerCase(),
+        area_id: usrAreaId ? Number(usrAreaId) : null,
+        roles
+      };
+      if (editingUser) {
+        await plannerApi.updateUsuario(editingUser.id, payload);
+      } else {
+        await plannerApi.createUsuario(payload);
+      }
+      setUserModalOpen(false);
+      await loadAll();
+      await showAlert({
+        title: editingUser ? 'Usuario actualizado' : 'Usuario creado',
+        message: editingUser
+          ? `Se actualizaron los datos de ${payload.nombre}.`
+          : `Se dio de alta a ${payload.nombre} (${payload.email}).`,
+        variant: 'success'
+      });
+    } catch (err) {
+      await showAlert({
+        title: editingUser ? 'No se pudo actualizar' : 'No se pudo crear el usuario',
+        message: err?.response?.data?.error || err.message,
+        variant: 'warning'
+      });
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const handleToggleUserActive = async (usr) => {
+    const nextActivo = !usr.activo;
+    try {
+      await plannerApi.updateUsuario(usr.id, { activo: nextActivo });
+      await loadAll();
+    } catch (err) {
+      await showAlert({
+        title: 'Error',
+        message: err?.response?.data?.error || err.message,
+        variant: 'error'
+      });
+    }
+  };
+
+  const handleDeleteUser = async (usr) => {
+    const ok = await showConfirm({
+      title: `Eliminar usuario ${usr.nombre}`,
+      message: `¿Seguro que deseás eliminar a ${usr.nombre} (${usr.email})?\nSi posee historial asociado, el sistema bloqueará la eliminación para preservar la integridad referencial.`,
+      warningNote: 'Esta acción no se puede deshacer. Como alternativa para usuarios con historial, podés desactivarlos.',
+      variant: 'danger',
+      confirmText: 'Eliminar'
+    });
+    if (!ok) return;
+    try {
+      await plannerApi.deleteUsuario(usr.id);
+      await loadAll();
+    } catch (err) {
+      const msg = err?.response?.data?.error || err.message;
+      await showAlert({
+        title: 'No se puede eliminar',
+        message: msg,
+        variant: 'warning'
+      });
     }
   };
 
@@ -416,18 +522,39 @@ export function ConfiguracionesPage() {
 
       {tab === 'usuarios' && (
         <div className="card">
-          <h3 style={{ marginTop: 0 }}>Usuarios, Áreas y Rol Exclusivo</h3>
-          <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: 0 }}>
-            Cada usuario tiene un único rol base. Solo el rol <strong>Software y Consultoría</strong> puede activar permisos de <strong>Sysadmin</strong>.
-          </p>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
+            <div>
+              <h3 style={{ margin: 0 }}>Usuarios, Áreas y Rol Exclusivo</h3>
+              <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', margin: '4px 0 0' }}>
+                Cada usuario tiene un único rol base. Solo el rol <strong>Software y Consultoría</strong> puede activar permisos de <strong>Sysadmin</strong>.
+              </p>
+            </div>
+            <button type="button" className="btn btn-primary btn-sm" onClick={openNewUserModal} data-testid="btn-new-user">
+              <UserPlus size={15} /> Nuevo Usuario
+            </button>
+          </div>
           {usuarios.map((u) => {
             const baseRole = resolveBaseRole(u.roles || []);
             const isSysadminFlag = (u.roles || []).includes('sysadmin');
+            const isSelf = Number(currentUser?.id) === Number(u.id);
             return (
-              <div key={u.id} style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border)', marginBottom: 10 }}>
+              <div
+                key={u.id}
+                style={{
+                  padding: 12,
+                  borderRadius: 12,
+                  border: '1px solid var(--border)',
+                  marginBottom: 10,
+                  opacity: u.activo === false ? 0.65 : 1
+                }}
+              >
                 <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
                   <div style={{ minWidth: 200 }}>
-                    <strong>{u.nombre}</strong> ({u.email})
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <strong>{u.nombre}</strong>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '0.84rem' }}>({u.email})</span>
+                      {u.activo === false && <span className="badge badge-muted">Inactivo</span>}
+                    </div>
                     <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                       Área actual: {u.area_nombre || 'Sin área'}
                     </div>
@@ -465,6 +592,40 @@ export function ConfiguracionesPage() {
                         />
                         Sysadmin
                       </label>
+                    )}
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ width: 30, height: 30 }}
+                      title="Editar nombre, email, área o rol"
+                      aria-label={`Editar usuario ${u.nombre}`}
+                      onClick={() => openEditUserModal(u)}
+                    >
+                      <Pencil size={14} />
+                    </button>
+                    {!isSelf && (
+                      <>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 30, height: 30 }}
+                          title={u.activo === false ? 'Reactivar usuario' : 'Desactivar usuario'}
+                          aria-label={u.activo === false ? `Reactivar usuario ${u.nombre}` : `Desactivar usuario ${u.nombre}`}
+                          onClick={() => handleToggleUserActive(u)}
+                        >
+                          {u.activo === false ? <UserCheck size={14} /> : <UserX size={14} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn-danger"
+                          style={{ width: 30, height: 30 }}
+                          title="Eliminar usuario"
+                          aria-label={`Eliminar usuario ${u.nombre}`}
+                          onClick={() => handleDeleteUser(u)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -825,6 +986,91 @@ export function ConfiguracionesPage() {
           </div>
         </div>
       )}
+
+      <Modal
+        isOpen={userModalOpen}
+        onClose={() => setUserModalOpen(false)}
+        title={editingUser ? `Editar usuario: ${editingUser.nombre}` : 'Nuevo Usuario'}
+      >
+        <form onSubmit={handleSaveUserModal}>
+          <div className="form-field" style={{ marginBottom: 12 }}>
+            <label className="form-label" htmlFor="usr-nombre">Nombre y Apellido *</label>
+            <input
+              id="usr-nombre"
+              type="text"
+              className="form-control"
+              value={usrNombre}
+              onChange={(e) => setUsrNombre(e.target.value)}
+              placeholder="Ej: Juan Pérez"
+              required
+            />
+          </div>
+          <div className="form-field" style={{ marginBottom: 12 }}>
+            <label className="form-label" htmlFor="usr-email">Email corporativo *</label>
+            <input
+              id="usr-email"
+              type="email"
+              className="form-control"
+              value={usrEmail}
+              onChange={(e) => setUsrEmail(e.target.value)}
+              placeholder="jperez@donyeyo.com.ar"
+              required
+            />
+          </div>
+          <div className="form-grid" style={{ marginBottom: 12 }}>
+            <div className="form-field">
+              <label className="form-label" htmlFor="usr-area">Área</label>
+              <select
+                id="usr-area"
+                className="form-control"
+                value={usrAreaId}
+                onChange={(e) => setUsrAreaId(e.target.value)}
+              >
+                <option value="">Sin área</option>
+                {(catalogos?.areas || []).map((a) => (
+                  <option key={a.id} value={a.id}>{a.nombre}</option>
+                ))}
+              </select>
+            </div>
+            <div className="form-field">
+              <label className="form-label" htmlFor="usr-rol">Rol *</label>
+              <select
+                id="usr-rol"
+                className="form-control"
+                value={usrRolBase}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setUsrRolBase(next);
+                  if (next !== 'software') setUsrSysadmin(false);
+                }}
+                required
+              >
+                <option value="solicitante">Solicitante</option>
+                <option value="responsable">Responsable</option>
+                <option value="hardware">Hardware, Redes e Infraestructura (Técnico)</option>
+                <option value="software">Software y Consultoría (Desarrollo)</option>
+                <option value="gerencia">Gerencia</option>
+              </select>
+            </div>
+          </div>
+          {usrRolBase === 'software' && (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '0.86rem', fontWeight: 600, marginBottom: 12, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={usrSysadmin}
+                onChange={(e) => setUsrSysadmin(e.target.checked)}
+              />
+              Otorgar permisos de Sysadmin
+            </label>
+          )}
+          <div className="modal-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => setUserModalOpen(false)}>Cancelar</button>
+            <button type="submit" className="btn btn-primary" disabled={savingUser}>
+              {savingUser ? 'Guardando...' : editingUser ? 'Guardar cambios' : 'Crear usuario'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

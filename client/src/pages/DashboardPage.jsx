@@ -4,6 +4,7 @@ import { PlusCircle, Columns3, CheckCircle2, AlertTriangle, Clock } from 'lucide
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { EstadoBadge, PriorityBadge, NivelBadge } from '../components/Badges';
+import { EstadoPieChart } from '../components/EstadoPieChart';
 import { formatHumanDate } from '../utils/dates';
 
 export function DashboardPage() {
@@ -23,8 +24,6 @@ export function DashboardPage() {
 
   if (loading) return <div className="card">Cargando tablero de inicio...</div>;
   if (!data) return <div className="card">No se pudo cargar el dashboard.</div>;
-
-  const maxEstado = Math.max(1, ...(data.por_estado || []).map((e) => e.cantidad));
 
   return (
     <div>
@@ -94,30 +93,7 @@ export function DashboardPage() {
       <div className="grid-2" style={{ marginBottom: 18 }}>
         <div className="card">
           <h3 style={{ marginTop: 0 }}>Distribución por Estado</h3>
-          {(data.por_estado || []).length === 0 ? (
-            <p style={{ color: 'var(--text-muted)' }}>Sin registros.</p>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {data.por_estado.map((item) => (
-                <div key={item.nombre}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', marginBottom: 4 }}>
-                    <span>{item.nombre}</span>
-                    <strong>{item.cantidad}</strong>
-                  </div>
-                  <div className="progress-track">
-                    <div
-                      style={{
-                        height: '100%',
-                        width: `${Math.round((item.cantidad / maxEstado) * 100)}%`,
-                        backgroundColor: item.color || '#0d2c5c',
-                        borderRadius: 999
-                      }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <EstadoPieChart data={data.por_estado || []} />
         </div>
 
         <div className="card">
