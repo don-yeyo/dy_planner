@@ -19,6 +19,7 @@ const BASE_TABLES = [
   'objetivo_propietarios',
   'objetivo_novedades',
   'solicitudes',
+  'epica_cierre_pendiente',
   'objetivo_solicitudes',
   'solicitud_relaciones',
   'solicitud_seguidores',

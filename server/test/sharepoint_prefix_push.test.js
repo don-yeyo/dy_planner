@@ -13,6 +13,7 @@ test('Prefijo de tablas configurable (default pl_ y validación segura)', () => 
   delete process.env.DB_TABLE_PREFIX;
   assert.equal(getTablePrefix(), 'pl_');
   assert.equal(tbl('solicitudes'), 'pl_solicitudes');
+  assert.equal(tbl('epica_cierre_pendiente'), 'pl_epica_cierre_pendiente');
 
   process.env.DB_TABLE_PREFIX = 'dy_';
   assert.equal(tbl('novedades'), 'dy_novedades');
