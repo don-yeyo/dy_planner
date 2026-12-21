@@ -11,15 +11,19 @@ import {
   ArrowDown,
   Layers,
   Calendar,
-  Link2
+  Link2,
+  Trash2,
+  CheckSquare
 } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { EstadoBadge, PriorityBadge, NivelBadge } from '../components/Badges';
+import { PrioritySelect } from '../components/PrioritySelect';
 import { Modal } from '../components/Modal';
 import { UserAvatar } from '../components/UserAvatar';
 import { formatHumanDate } from '../utils/dates';
+import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
 
 const SPRINT_STATUS_ORDER = { activo: 0, planificado: 1, cerrado: 2 };
 
@@ -37,6 +41,7 @@ function PlanItemRow({
   editingTitleVal,
   setEditingTitleVal,
   onInlinePatch,
+  onDeleteItem,
   onMoveStep,
   draggedItem,
   onDragStartItem,
@@ -50,6 +55,7 @@ function PlanItemRow({
   const isEditingPrio = editingCell?.id === item.id && editingCell?.field === 'prioridad';
   const isEditingAsignado = editingCell?.id === item.id && editingCell?.field === 'asignado';
 
+  const isEpic = item.nivel_jerarquia === 'epica';
   const showDropBefore =
     draggedItem &&
     dropTarget?.groupKey === groupKey &&
@@ -77,7 +83,7 @@ function PlanItemRow({
       )}
       <div
         data-testid={`plan-item-row-${item.id}`}
-        className={`backlog-item-row ${draggedItem?.id === item.id ? 'dragging' : ''}`}
+        className={`backlog-item-row ${isEpic ? 'epic-row' : ''} ${draggedItem?.id === item.id ? 'dragging' : ''}`}
         draggable={!readOnly && !editingCell}
         onDragStart={() => {
           if (!readOnly) onDragStartItem({ id: item.id, sprintId: item.sprint_id || null, groupKey, index });
@@ -169,8 +175,8 @@ function PlanItemRow({
             ) : (
               <button
                 type="button"
-                className="inline-editable-trigger"
-                style={{ fontWeight: 600, fontSize: '0.86rem', maxWidth: '100%' }}
+                className={`inline-editable-trigger ${isEpic ? 'epic-row-title' : ''}`}
+                style={{ fontWeight: isEpic ? 800 : 600, fontSize: isEpic ? '0.9rem' : '0.86rem', maxWidth: '100%' }}
                 title="Clic para editar título"
                 onClick={() => {
                   setEditingTitleVal(item.titulo);
@@ -180,11 +186,18 @@ function PlanItemRow({
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.titulo}</span>
               </button>
             )}
-            {(item.epica_codigo || (item.padre_codigo && item.nivel_jerarquia === 'subtarea')) && (
-              <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-                {item.epica_codigo ? `Épica: ${item.epica_codigo}` : ''}
-                {item.epica_codigo && item.padre_codigo ? ' · ' : ''}
-                {item.padre_codigo && item.nivel_jerarquia === 'subtarea' ? `Padre: ${item.padre_codigo}` : ''}
+            {(item.epica_codigo || Number(item.subtareas_total) > 0) && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
+                {item.epica_codigo && (
+                  <span className="epic-tag-badge" title={item.epica_titulo || item.epica_codigo}>
+                    {item.epica_codigo}{item.epica_titulo ? ` · ${item.epica_titulo}` : ''}
+                  </span>
+                )}
+                {Number(item.subtareas_total) > 0 && (
+                  <span className={`subtask-counter-badge ${item.subtareas_completadas === item.subtareas_total ? 'done' : ''}`}>
+                    <CheckSquare size={11} /> {item.subtareas_completadas}/{item.subtareas_total}
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -216,19 +229,16 @@ function PlanItemRow({
           )}
 
           {isEditingPrio ? (
-            <select
-              className="form-control"
-              style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.78rem', maxWidth: 110 }}
-              value={item.prioridad_sistemas || item.prioridad_usuario || ''}
+            <PrioritySelect
+              compact
+              allowEmpty
               autoFocus
+              ariaLabel="Cambiar prioridad"
+              value={item.prioridad_sistemas || item.prioridad_usuario || ''}
               onBlur={() => setEditingCell(null)}
-              onChange={(e) => onInlinePatch(item.id, { prioridad_sistemas: e.target.value || null })}
-            >
-              <option value="baja">Baja</option>
-              <option value="media">Media</option>
-              <option value="alta">Alta</option>
-              <option value="critica">Crítica</option>
-            </select>
+              onChange={(val) => onInlinePatch(item.id, { prioridad_sistemas: val || null })}
+              style={{ maxWidth: 120 }}
+            />
           ) : (
             <button
               type="button"
@@ -270,6 +280,7 @@ function PlanItemRow({
             style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.78rem', maxWidth: 165 }}
             value={item.sprint_id || ''}
             aria-label={`Sprint de ${item.codigo}`}
+            disabled={readOnly}
             onChange={(e) => onInlinePatch(item.id, { sprint_id: e.target.value ? Number(e.target.value) : null })}
           >
             <option value="">Backlog</option>
@@ -277,6 +288,20 @@ function PlanItemRow({
               <option key={sp.id} value={sp.id}>{sp.nombre}</option>
             ))}
           </select>
+
+          {!readOnly && (
+            <button
+              type="button"
+              className="icon-btn icon-btn-danger"
+              style={{ width: 28, height: 28, borderRadius: 7 }}
+              title={isEpic ? 'Eliminar épica' : 'Eliminar tarea'}
+              aria-label={`Eliminar ${item.codigo}`}
+              data-testid={`delete-item-${item.id}`}
+              onClick={() => onDeleteItem?.(item)}
+            >
+              <Trash2 size={14} />
+            </button>
+          )}
         </div>
       </div>
     </Fragment>
@@ -286,16 +311,16 @@ function PlanItemRow({
 export function BacklogPage() {
   const { isSystemsTeam, isGerencia, activeTeam, userTeam } = useAuth();
   const readOnly = isGerencia && !isSystemsTeam;
-  const { showAlert } = useDialog();
+  const { showAlert, showConfirm } = useDialog();
   const [searchParams, setSearchParams] = useSearchParams();
   const deepLinkHandledRef = useRef('');
   const [sprints, setSprints] = useState([]);
   const [items, setItems] = useState([]);
-  const [tareasAccesibles, setTareasAccesibles] = useState([]);
+  const [tareasAbiertas, setTareasAbiertas] = useState([]);
   const [catalogos, setCatalogos] = useState(null);
 
   const [q, setQ] = useState('');
-  const [filtroNivel, setFiltroNivel] = useState('');
+  const [showEpics, setShowEpics] = useState(false);
   const [filtroAsignado, setFiltroAsignado] = useState('');
 
   const [expandedSprints, setExpandedSprints] = useState(null);
@@ -325,7 +350,7 @@ export function BacklogPage() {
       plannerApi.listSprints(teamParam ? { equipo_sistemas: teamParam } : {}),
       plannerApi.listSolicitudes({
         q,
-        nivel_jerarquia: filtroNivel,
+        niveles: 'epica,tarea',
         asignado_a_id: filtroAsignado,
         equipo_sistemas: teamParam,
         solo_mi_equipo: Boolean(teamParam),
@@ -339,28 +364,32 @@ export function BacklogPage() {
       (a, b) => (SPRINT_STATUS_ORDER[a.estado] ?? 9) - (SPRINT_STATUS_ORDER[b.estado] ?? 9) || b.id - a.id
     );
     setSprints(sortedSprints);
-    setItems(solList);
-    setTareasAccesibles(tareaList || []);
+    setItems((solList || []).filter((i) => i.nivel_jerarquia === 'epica' || i.nivel_jerarquia === 'tarea'));
+    setTareasAbiertas((tareaList || []).filter((t) => !t.estado_es_final));
     if (!catalogos) setCatalogos(cats);
 
     setExpandedSprints((prev) => {
       if (prev !== null) return prev;
       return new Set(sortedSprints.filter((sp) => sp.estado !== 'cerrado').map((sp) => sp.id));
     });
-  }, [q, filtroNivel, filtroAsignado, catalogos, activeTeam]);
+  }, [q, filtroAsignado, catalogos, activeTeam]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   const epicas = useMemo(() => items.filter((i) => i.nivel_jerarquia === 'epica'), [items]);
-  const backlogItems = useMemo(() => items.filter((i) => !i.sprint_id), [items]);
+  const visibleItems = useMemo(
+    () => (showEpics ? items : items.filter((i) => i.nivel_jerarquia !== 'epica')),
+    [items, showEpics]
+  );
+  const backlogItems = useMemo(() => visibleItems.filter((i) => !i.sprint_id), [visibleItems]);
   const assignees = catalogos?.tecnicos || catalogos?.usuarios_basicos || [];
 
   const getGroupItems = (groupKey) => {
     if (groupKey === 'backlog') return backlogItems;
     const spId = Number(groupKey.replace('sprint-', ''));
-    return items.filter((i) => i.sprint_id === spId);
+    return visibleItems.filter((i) => i.sprint_id === spId);
   };
 
   const toggleSprintExpand = (spId) => {
@@ -445,18 +474,21 @@ export function BacklogPage() {
       });
       return;
     }
+    const objetivoParam = searchParams.get('objetivo_id');
     try {
-      const tipoCode = newNivel === 'epica' ? 'EPICA' : newNivel === 'subtarea' ? 'SUBTAREA' : 'TAREA';
+      const tipoCode = newNivel === 'epica' ? 'EPICA' : 'TAREA';
       const tipoObj = catalogos.tipos_solicitud.find((t) => t.codigo === tipoCode) || catalogos.tipos_solicitud[0];
+      const padreObj = newNivel === 'subtarea' ? tareasAbiertas.find((t) => String(t.id) === String(newPadreId)) : null;
       await plannerApi.createSolicitud({
         titulo: newTitulo,
         descripcion: newDesc,
         equipo_sistemas: activeTeam !== 'todos' ? activeTeam : (userTeam || 'software'),
         nivel_jerarquia: newNivel,
-        tipo_solicitud_id: tipoObj.id,
+        tipo_solicitud_id: padreObj?.tipo_solicitud_id || tipoObj.id,
         padre_id: newNivel === 'subtarea' && newPadreId ? Number(newPadreId) : null,
         epica_id: newEpicaId ? Number(newEpicaId) : null,
-        sprint_id: newSprintId ? Number(newSprintId) : null
+        sprint_id: newSprintId ? Number(newSprintId) : null,
+        objetivo_id: objetivoParam ? Number(objetivoParam) : null
       });
       setItemModal(false);
       clearNewQueryParam();
@@ -464,6 +496,11 @@ export function BacklogPage() {
     } catch (err) {
       await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
     }
+  };
+
+  const handleDeleteItem = async (item) => {
+    const deleted = await confirmAndDeleteSolicitud({ id: item.id, showAlert, showConfirm });
+    if (deleted) await loadData();
   };
 
   const handleInlinePatch = async (rowId, patch) => {
@@ -561,13 +598,6 @@ export function BacklogPage() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
-          <select className="form-control" style={{ maxWidth: 190 }} value={filtroNivel} onChange={(e) => setFiltroNivel(e.target.value)}>
-            <option value="">Todos los niveles</option>
-            <option value="epica">Épicas</option>
-            <option value="tarea">Tareas</option>
-            <option value="subtarea">Subtareas</option>
-            <option value="solicitud">Solicitudes</option>
-          </select>
           <select
             className="form-control"
             style={{ maxWidth: 230 }}
@@ -581,6 +611,14 @@ export function BacklogPage() {
               <option key={t.id} value={t.id}>{t.nombre}</option>
             ))}
           </select>
+          <label className="switch-toggle" data-testid="toggle-show-epics">
+            <input
+              type="checkbox"
+              checked={showEpics}
+              onChange={(e) => setShowEpics(e.target.checked)}
+            />
+            <span>Mostrar épicas ({epicas.length})</span>
+          </label>
         </div>
       </div>
 
@@ -707,6 +745,7 @@ export function BacklogPage() {
                         editingTitleVal={editingTitleVal}
                         setEditingTitleVal={setEditingTitleVal}
                         onInlinePatch={handleInlinePatch}
+                        onDeleteItem={handleDeleteItem}
                         onMoveStep={handleMoveStep}
                         draggedItem={draggedItem}
                         onDragStartItem={setDraggedItem}
@@ -819,11 +858,13 @@ export function BacklogPage() {
                 sprints={sprints}
                 catalogos={catalogos}
                 assignees={assignees}
+                readOnly={readOnly}
                 editingCell={editingCell}
                 setEditingCell={setEditingCell}
                 editingTitleVal={editingTitleVal}
                 setEditingTitleVal={setEditingTitleVal}
                 onInlinePatch={handleInlinePatch}
+                onDeleteItem={handleDeleteItem}
                 onMoveStep={handleMoveStep}
                 draggedItem={draggedItem}
                 onDragStartItem={setDraggedItem}
@@ -897,8 +938,8 @@ export function BacklogPage() {
                 onChange={(e) => {
                   const val = e.target.value;
                   setNewNivel(val);
-                  if (val === 'subtarea' && !newPadreId && tareasAccesibles[0]) {
-                    setNewPadreId(String(tareasAccesibles[0].id));
+                  if (val === 'subtarea' && !newPadreId && tareasAbiertas[0]) {
+                    setNewPadreId(String(tareasAbiertas[0].id));
                   } else if (val !== 'subtarea') {
                     setNewPadreId('');
                   }
@@ -906,7 +947,7 @@ export function BacklogPage() {
               >
                 <option value="epica">Épica</option>
                 <option value="tarea">Tarea</option>
-                {tareasAccesibles.length > 0 && <option value="subtarea">Subtarea</option>}
+                {tareasAbiertas.length > 0 && <option value="subtarea">Subtarea</option>}
               </select>
             </div>
             <div className="form-field">
@@ -918,12 +959,12 @@ export function BacklogPage() {
             </div>
           </div>
 
-          {newNivel === 'subtarea' && tareasAccesibles.length > 0 && (
+          {newNivel === 'subtarea' && tareasAbiertas.length > 0 && (
             <div className="form-field" style={{ marginBottom: 10 }}>
-              <label className="form-label">Tarea padre asociada *</label>
+              <label className="form-label">Tarea padre abierta *</label>
               <select className="form-control" value={newPadreId} onChange={(e) => setNewPadreId(e.target.value)} required>
                 <option value="">Seleccionar tarea...</option>
-                {tareasAccesibles.map((tar) => (
+                {tareasAbiertas.map((tar) => (
                   <option key={tar.id} value={tar.id}>{tar.codigo} · {tar.titulo}</option>
                 ))}
               </select>

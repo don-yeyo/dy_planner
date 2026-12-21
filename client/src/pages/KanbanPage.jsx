@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
-import { ArrowRight, Lock } from 'lucide-react';
+import { ArrowRight, Lock, CheckSquare } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
-import { PriorityBadge, NivelBadge } from '../components/Badges';
+import { PriorityBadge } from '../components/Badges';
+import { PrioritySelect } from '../components/PrioritySelect';
 import { UserAvatar } from '../components/UserAvatar';
 import { SolicitudDetailModal } from '../components/SolicitudDetailModal';
 
@@ -350,12 +351,26 @@ export function KanbanPage() {
                         if (!editingField) setSelectedCardId(card.id);
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <span style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--primary)' }}>
                           {card.codigo}
                         </span>
-                        <NivelBadge nivel={card.nivel_jerarquia} />
+                        {Number(card.subtareas_total) > 0 && (
+                          <span
+                            className={`subtask-counter-badge ${card.subtareas_completadas === card.subtareas_total ? 'done' : ''}`}
+                            data-testid={`kanban-subtask-counter-${card.id}`}
+                            title="Subtareas completadas"
+                          >
+                            <CheckSquare size={11} /> {card.subtareas_completadas}/{card.subtareas_total}
+                          </span>
+                        )}
                       </div>
+
+                      {card.epica_codigo && (
+                        <div className="epic-tag-badge" title={card.epica_titulo || card.epica_codigo} data-testid={`kanban-epic-badge-${card.id}`}>
+                          {card.epica_codigo}{card.epica_titulo ? ` · ${card.epica_titulo}` : ''}
+                        </div>
+                      )}
 
                       {isEditingTitle ? (
                         <input
@@ -405,20 +420,16 @@ export function KanbanPage() {
 
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                         {isEditingPrio ? (
-                          <select
-                            className="form-control"
-                            style={{ maxWidth: 140, minHeight: 28, padding: '2px 8px', fontSize: '0.78rem' }}
-                            value={card.prioridad_sistemas || card.prioridad_usuario || ''}
+                          <PrioritySelect
+                            compact
                             autoFocus
+                            ariaLabel="Cambiar prioridad"
+                            value={card.prioridad_sistemas || card.prioridad_usuario || ''}
                             onClick={(e) => e.stopPropagation()}
                             onBlur={() => setEditingField(null)}
-                            onChange={(e) => saveInlineField(card.id, { prioridad_sistemas: e.target.value || null })}
-                          >
-                            <option value="baja">Baja</option>
-                            <option value="media">Media</option>
-                            <option value="alta">Alta</option>
-                            <option value="critica">Crítica</option>
-                          </select>
+                            onChange={(val) => saveInlineField(card.id, { prioridad_sistemas: val || null })}
+                            style={{ maxWidth: 130 }}
+                          />
                         ) : readOnly ? (
                           <PriorityBadge value={card.prioridad_sistemas || card.prioridad_usuario} />
                         ) : (

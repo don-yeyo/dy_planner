@@ -9,16 +9,21 @@ import {
   X,
   Lock,
   Trash2,
-  ArrowLeft
+  ArrowLeft,
+  CheckCircle2
 } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge } from '../components/Badges';
+import { PrioritySelect } from '../components/PrioritySelect';
+import { SubtareasChecklist } from '../components/SubtareasChecklist';
+import { AprobarSistemasModal } from '../components/AprobarSistemasModal';
 import { AttachmentUploader } from '../components/AttachmentUploader';
 import { Modal } from '../components/Modal';
 import { RichTextContent } from '../components/RichTextContent';
 import { formatHumanDateTime } from '../utils/dates';
+import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
 
 export function SolicitudDetailPage() {
   const { id } = useParams();
@@ -49,6 +54,7 @@ export function SolicitudDetailPage() {
   const [asignadoId, setAsignadoId] = useState('');
   const [sprintId, setSprintId] = useState('');
   const [equipoDestino, setEquipoDestino] = useState('software');
+  const [triageOpen, setTriageOpen] = useState(false);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -225,15 +231,20 @@ export function SolicitudDetailPage() {
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {isSystemsTeam && sol.nivel_jerarquia === 'solicitud' && !sol.estado_es_final && ['NUEVA', 'PEND_APROBACION'].includes(sol.estado_codigo) && (
+            <button type="button" className="btn btn-success btn-sm" onClick={() => setTriageOpen(true)}>
+              <CheckCircle2 size={15} /> Aprobar e incorporar
+            </button>
+          )}
+          {sol.estado_aprobacion === 'pendiente' && (isLeader || isGerencia) && (
+            <button type="button" className="btn btn-success btn-sm" onClick={() => handleAprobar(true)}>
+              <Check size={15} /> Aprobar
+            </button>
+          )}
           {sol.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam || isGerencia) && (
-            <>
-              <button type="button" className="btn btn-success btn-sm" onClick={() => handleAprobar(true)}>
-                <Check size={15} /> Aprobar
-              </button>
-              <button type="button" className="btn btn-danger btn-sm" onClick={() => handleAprobar(false)}>
-                <X size={15} /> Rechazar
-              </button>
-            </>
+            <button type="button" className="btn btn-danger btn-sm" onClick={() => handleAprobar(false)}>
+              <X size={15} /> Rechazar
+            </button>
           )}
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyTrackingLink}>
             <Link2 size={15} /> Copiar enlace tracking
@@ -244,6 +255,18 @@ export function SolicitudDetailPage() {
           {isSystemsTeam && (
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRelModalOpen(true)}>
               <Link2 size={15} /> Relacionar / Bloqueos
+            </button>
+          )}
+          {isSystemsTeam && ['epica', 'tarea', 'subtarea'].includes(sol.nivel_jerarquia) && (
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={async () => {
+                const deleted = await confirmAndDeleteSolicitud({ id: sol.id, showAlert, showConfirm });
+                if (deleted) navigate('/backlog');
+              }}
+            >
+              <Trash2 size={15} /> Eliminar
             </button>
           )}
         </div>
@@ -315,13 +338,12 @@ export function SolicitudDetailPage() {
                 </div>
                 <div className="form-field">
                   <label className="form-label">Prioridad de gestión (según objetivos)</label>
-                  <select className="form-control" value={prioSistemas} onChange={(e) => setPrioSistemas(e.target.value)}>
-                    <option value="">Sin definir</option>
-                    <option value="baja">Baja</option>
-                    <option value="media">Media</option>
-                    <option value="alta">Alta</option>
-                    <option value="critica">Crítica</option>
-                  </select>
+                  <PrioritySelect
+                    ariaLabel="Prioridad de gestión"
+                    allowEmpty
+                    value={prioSistemas}
+                    onChange={setPrioSistemas}
+                  />
                 </div>
                 <div className="form-field">
                   <label className="form-label">Asignado a</label>
@@ -360,7 +382,18 @@ export function SolicitudDetailPage() {
             </div>
           )}
 
-          {(sol.relaciones?.length > 0 || sol.subtareas?.length > 0 || sol.adjuntos?.length > 0) && (
+          {sol.nivel_jerarquia === 'tarea' && (
+            <div className="card">
+              <SubtareasChecklist
+                parentSolicitud={sol}
+                catalogos={catalogos}
+                canEdit={isSystemsTeam}
+                onChanged={loadDetail}
+              />
+            </div>
+          )}
+
+          {(sol.relaciones?.length > 0 || (sol.nivel_jerarquia !== 'tarea' && sol.subtareas?.length > 0) || sol.adjuntos?.length > 0) && (
             <div className="card">
               {sol.relaciones?.length > 0 && (
                 <div style={{ marginBottom: 14 }}>
@@ -389,9 +422,9 @@ export function SolicitudDetailPage() {
                 </div>
               )}
 
-              {sol.subtareas?.length > 0 && (
+              {sol.nivel_jerarquia !== 'tarea' && sol.subtareas?.length > 0 && (
                 <div style={{ marginBottom: 14 }}>
-                  <h4 style={{ marginTop: 0, marginBottom: 8 }}>Subtareas / Ítems hijos</h4>
+                  <h4 style={{ marginTop: 0, marginBottom: 8 }}>Tareas asociadas</h4>
                   {sol.subtareas.map((sub) => (
                     <div key={sub.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 10px', borderRadius: 10, background: 'var(--surface-hover)', marginBottom: 6 }}>
                       <Link to={`/solicitudes/${sub.id}`} style={{ fontWeight: 600 }}>{sub.codigo} · {sub.titulo}</Link>
@@ -542,6 +575,16 @@ export function SolicitudDetailPage() {
           </div>
         </form>
       </Modal>
+
+      <AprobarSistemasModal
+        solicitud={triageOpen ? sol : null}
+        catalogos={catalogos}
+        onClose={() => setTriageOpen(false)}
+        onApproved={async () => {
+          setTriageOpen(false);
+          await Promise.all([loadDetail(), refreshProfile?.()]);
+        }}
+      />
     </div>
   );
 }

@@ -1,18 +1,21 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { ExternalLink, Send, Download, Lock, Save } from 'lucide-react';
+import { ExternalLink, Send, Download, Lock, Save, Trash2 } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { Modal } from './Modal';
 import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge } from './Badges';
+import { PrioritySelect } from './PrioritySelect';
+import { SubtareasChecklist } from './SubtareasChecklist';
 import { UserAvatar } from './UserAvatar';
 import { RichTextContent } from './RichTextContent';
 import { formatHumanDateTime } from '../utils/dates';
+import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
 
 export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
   const { isSystemsTeam } = useAuth();
-  const { showAlert } = useDialog();
+  const { showAlert, showConfirm } = useDialog();
 
   const [sol, setSol] = useState(null);
   const [catalogos, setCatalogos] = useState(null);
@@ -203,13 +206,12 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
                 </div>
                 <div className="form-field">
                   <label className="form-label">Prioridad</label>
-                  <select className="form-control" value={prioridad} onChange={(e) => setPrioridad(e.target.value)}>
-                    <option value="">Sin definir</option>
-                    <option value="baja">Baja</option>
-                    <option value="media">Media</option>
-                    <option value="alta">Alta</option>
-                    <option value="critica">Crítica</option>
-                  </select>
+                  <PrioritySelect
+                    ariaLabel="Prioridad"
+                    allowEmpty
+                    value={prioridad}
+                    onChange={setPrioridad}
+                  />
                 </div>
                 <div className="form-field">
                   <label className="form-label">Asignado a</label>
@@ -230,12 +232,39 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
                   </select>
                 </div>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, gap: 8, flexWrap: 'wrap' }}>
+                {['epica', 'tarea'].includes(sol.nivel_jerarquia) ? (
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={async () => {
+                      const deleted = await confirmAndDeleteSolicitud({ id: sol.id, showAlert, showConfirm });
+                      if (deleted) {
+                        onUpdated?.();
+                        onClose?.();
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} /> Eliminar {sol.nivel_jerarquia === 'epica' ? 'épica' : 'tarea'}
+                  </button>
+                ) : <span />}
                 <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
                   <Save size={14} /> {saving ? 'Guardando...' : 'Guardar cambios'}
                 </button>
               </div>
             </form>
+          )}
+
+          {sol.nivel_jerarquia === 'tarea' && (
+            <SubtareasChecklist
+              parentSolicitud={sol}
+              catalogos={catalogos}
+              canEdit={isSystemsTeam}
+              onChanged={async () => {
+                await loadDetail();
+                onUpdated?.();
+              }}
+            />
           )}
 
           {sol.adjuntos?.length > 0 && (
