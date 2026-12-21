@@ -13,7 +13,8 @@ import {
   Calendar,
   Link2,
   Trash2,
-  CheckSquare
+  CheckSquare,
+  X
 } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
@@ -26,6 +27,7 @@ import { formatHumanDate } from '../utils/dates';
 import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
 
 const SPRINT_STATUS_ORDER = { activo: 0, planificado: 1, cerrado: 2 };
+const LAST_ASSIGNEE_KEY = 'dy_planner_last_assignee';
 
 function PlanItemRow({
   item,
@@ -33,6 +35,7 @@ function PlanItemRow({
   totalCount,
   groupKey,
   sprints,
+  epicas,
   catalogos,
   assignees,
   readOnly = false,
@@ -54,6 +57,7 @@ function PlanItemRow({
   const isEditingEstado = editingCell?.id === item.id && editingCell?.field === 'estado';
   const isEditingPrio = editingCell?.id === item.id && editingCell?.field === 'prioridad';
   const isEditingAsignado = editingCell?.id === item.id && editingCell?.field === 'asignado';
+  const isEditingEpica = editingCell?.id === item.id && editingCell?.field === 'epica';
 
   const isEpic = item.nivel_jerarquia === 'epica';
   const showDropBefore =
@@ -186,13 +190,65 @@ function PlanItemRow({
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.titulo}</span>
               </button>
             )}
-            {(item.epica_codigo || Number(item.subtareas_total) > 0) && (
+            {(!isEpic && (item.epica_codigo || !readOnly || Number(item.subtareas_total) > 0)) && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
-                {item.epica_codigo && (
-                  <span className="epic-tag-badge" title={item.epica_titulo || item.epica_codigo}>
-                    {item.epica_codigo}{item.epica_titulo ? ` · ${item.epica_titulo}` : ''}
+                {isEditingEpica ? (
+                  <select
+                    className="form-control"
+                    style={{ minHeight: 24, padding: '1px 6px', fontSize: '0.73rem', maxWidth: 220 }}
+                    value={item.epica_id || ''}
+                    autoFocus
+                    aria-label={`Asignar épica a ${item.codigo}`}
+                    onBlur={() => setEditingCell(null)}
+                    onChange={(e) => onInlinePatch(item.id, { epica_id: e.target.value ? Number(e.target.value) : null })}
+                  >
+                    <option value="">Sin épica</option>
+                    {(epicas || []).map((ep) => (
+                      <option key={ep.id} value={ep.id}>{ep.codigo} · {ep.titulo}</option>
+                    ))}
+                  </select>
+                ) : item.epica_codigo ? (
+                  <span className="epic-tag-badge epic-tag-wrap" title={item.epica_titulo || item.epica_codigo} data-testid={`epic-badge-${item.id}`}>
+                    {readOnly ? (
+                      <span>{item.epica_codigo}{item.epica_titulo ? ` · ${item.epica_titulo}` : ''}</span>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="epic-tag-btn"
+                          title="Clic para reasignar épica"
+                          onClick={() => setEditingCell({ id: item.id, field: 'epica' })}
+                        >
+                          {item.epica_codigo}{item.epica_titulo ? ` · ${item.epica_titulo}` : ''}
+                        </button>
+                        <button
+                          type="button"
+                          className="epic-tag-remove"
+                          title="Quitar épica de esta tarea"
+                          aria-label={`Quitar épica de ${item.codigo}`}
+                          data-testid={`unlink-epic-${item.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInlinePatch(item.id, { epica_id: null });
+                          }}
+                        >
+                          <X size={11} />
+                        </button>
+                      </>
+                    )}
                   </span>
-                )}
+                ) : (!readOnly && (epicas || []).length > 0) ? (
+                  <button
+                    type="button"
+                    className="inline-editable-trigger"
+                    style={{ fontSize: '0.7rem', color: 'var(--text-muted)', padding: '1px 6px' }}
+                    title="Asignar una épica"
+                    onClick={() => setEditingCell({ id: item.id, field: 'epica' })}
+                  >
+                    + Épica
+                  </button>
+                ) : null}
+
                 {Number(item.subtareas_total) > 0 && (
                   <span className={`subtask-counter-badge ${item.subtareas_completadas === item.subtareas_total ? 'done' : ''}`}>
                     <CheckSquare size={11} /> {item.subtareas_completadas}/{item.subtareas_total}
@@ -309,7 +365,7 @@ function PlanItemRow({
 }
 
 export function BacklogPage() {
-  const { isSystemsTeam, isGerencia, activeTeam, userTeam } = useAuth();
+  const { user, isSystemsTeam, isGerencia, activeTeam, userTeam } = useAuth();
   const readOnly = isGerencia && !isSystemsTeam;
   const { showAlert, showConfirm } = useDialog();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -343,10 +399,12 @@ export function BacklogPage() {
   const [newEpicaId, setNewEpicaId] = useState('');
   const [newPadreId, setNewPadreId] = useState('');
   const [newSprintId, setNewSprintId] = useState('');
+  const [newPrioridadSistemas, setNewPrioridadSistemas] = useState('');
+  const [newAsignadoId, setNewAsignadoId] = useState('');
 
   const loadData = useCallback(async () => {
     const teamParam = activeTeam && activeTeam !== 'todos' ? activeTeam : undefined;
-    const [spList, solList, tareaList, cats] = await Promise.all([
+    const [spList, solList, cats] = await Promise.all([
       plannerApi.listSprints(teamParam ? { equipo_sistemas: teamParam } : {}),
       plannerApi.listSolicitudes({
         q,
@@ -354,18 +412,19 @@ export function BacklogPage() {
         asignado_a_id: filtroAsignado,
         equipo_sistemas: teamParam,
         solo_mi_equipo: Boolean(teamParam),
-        ordenar_por: 'backlog'
+        ordenar_por: 'backlog',
+        incluir_novedades: '0'
       }),
-      plannerApi.listSolicitudes({ nivel_jerarquia: 'tarea', equipo_sistemas: teamParam }),
       catalogos ? Promise.resolve(catalogos) : plannerApi.getCatalogos()
     ]);
 
     const sortedSprints = [...spList].sort(
       (a, b) => (SPRINT_STATUS_ORDER[a.estado] ?? 9) - (SPRINT_STATUS_ORDER[b.estado] ?? 9) || b.id - a.id
     );
+    const planificables = (solList || []).filter((i) => i.nivel_jerarquia === 'epica' || i.nivel_jerarquia === 'tarea');
     setSprints(sortedSprints);
-    setItems((solList || []).filter((i) => i.nivel_jerarquia === 'epica' || i.nivel_jerarquia === 'tarea'));
-    setTareasAbiertas((tareaList || []).filter((t) => !t.estado_es_final));
+    setItems(planificables);
+    setTareasAbiertas(planificables.filter((t) => t.nivel_jerarquia === 'tarea' && !t.estado_es_final));
     if (!catalogos) setCatalogos(cats);
 
     setExpandedSprints((prev) => {
@@ -437,8 +496,17 @@ export function BacklogPage() {
     setNewDesc('');
     setNewEpicaId('');
     setNewPadreId('');
+    setNewPrioridadSistemas('');
+    let remembered = '';
+    try {
+      const saved = localStorage.getItem(LAST_ASSIGNEE_KEY);
+      remembered = saved !== null ? saved : (user?.id ? String(user.id) : '');
+    } catch {
+      remembered = user?.id ? String(user.id) : '';
+    }
+    setNewAsignadoId(remembered);
     setItemModal(true);
-  }, []);
+  }, [user?.id]);
 
   const closeCreateItemModal = useCallback(() => {
     setItemModal(false);
@@ -488,8 +556,15 @@ export function BacklogPage() {
         padre_id: newNivel === 'subtarea' && newPadreId ? Number(newPadreId) : null,
         epica_id: newEpicaId ? Number(newEpicaId) : null,
         sprint_id: newSprintId ? Number(newSprintId) : null,
+        prioridad_sistemas: newPrioridadSistemas || null,
+        asignado_a_id: newAsignadoId ? Number(newAsignadoId) : null,
         objetivo_id: objetivoParam ? Number(objetivoParam) : null
       });
+      try {
+        localStorage.setItem(LAST_ASSIGNEE_KEY, newAsignadoId);
+      } catch {
+        // Ignorar si storage está bloqueado
+      }
       setItemModal(false);
       clearNewQueryParam();
       await loadData();
@@ -505,10 +580,40 @@ export function BacklogPage() {
 
   const handleInlinePatch = async (rowId, patch) => {
     setEditingCell(null);
+    const prevItems = items;
+    setItems((curr) =>
+      curr.map((it) => {
+        if (it.id !== rowId) return it;
+        const next = { ...it, ...patch };
+        if (patch.epica_id !== undefined) {
+          if (patch.epica_id === null) {
+            next.epica_codigo = null;
+            next.epica_titulo = null;
+          } else {
+            const ep = epicas.find((e) => e.id === Number(patch.epica_id));
+            next.epica_codigo = ep?.codigo || it.epica_codigo;
+            next.epica_titulo = ep?.titulo || it.epica_titulo;
+          }
+        }
+        if (patch.asignado_a_id !== undefined) {
+          const usr = assignees.find((a) => a.id === Number(patch.asignado_a_id));
+          next.asignado_nombre = usr?.nombre || null;
+        }
+        if (patch.estado_id !== undefined) {
+          const est = (catalogos?.workflow_estados || []).find((e) => e.id === Number(patch.estado_id));
+          if (est) {
+            next.estado_nombre = est.nombre;
+            next.estado_color = est.color_hex;
+          }
+        }
+        return next;
+      })
+    );
     try {
       await plannerApi.updateSolicitud(rowId, patch);
-      await loadData();
+      loadData();
     } catch (err) {
+      setItems(prevItems);
       await showAlert({
         title: 'No se pudo actualizar',
         message: err?.response?.data?.error || err.message,
@@ -737,6 +842,7 @@ export function BacklogPage() {
                         totalCount={sprintItems.length}
                         groupKey={groupKey}
                         sprints={sprints}
+                        epicas={epicas}
                         catalogos={catalogos}
                         assignees={assignees}
                         readOnly={readOnly}
@@ -856,6 +962,7 @@ export function BacklogPage() {
                 totalCount={backlogItems.length}
                 groupKey="backlog"
                 sprints={sprints}
+                epicas={epicas}
                 catalogos={catalogos}
                 assignees={assignees}
                 readOnly={readOnly}
@@ -980,6 +1087,33 @@ export function BacklogPage() {
               </select>
             </div>
           )}
+
+          <div className="form-grid" style={{ marginBottom: 10 }}>
+            <div className="form-field">
+              <label className="form-label" htmlFor="new-item-prioridad">Prioridad Sistemas (opcional)</label>
+              <PrioritySelect
+                id="new-item-prioridad"
+                ariaLabel="Prioridad Sistemas"
+                allowEmpty
+                value={newPrioridadSistemas}
+                onChange={setNewPrioridadSistemas}
+              />
+            </div>
+            <div className="form-field">
+              <label className="form-label" htmlFor="new-item-asignado">Asignado a</label>
+              <select
+                id="new-item-asignado"
+                className="form-control"
+                value={newAsignadoId}
+                onChange={(e) => setNewAsignadoId(e.target.value)}
+              >
+                <option value="">Sin asignar</option>
+                {assignees.map((t) => (
+                  <option key={t.id} value={t.id}>{t.nombre}</option>
+                ))}
+              </select>
+            </div>
+          </div>
 
           <div className="form-field" style={{ marginBottom: 10 }}>
             <label className="form-label">Título *</label>

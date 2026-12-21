@@ -10,7 +10,8 @@ import {
   Lock,
   Trash2,
   ArrowLeft,
-  CheckCircle2
+  CheckCircle2,
+  Pencil
 } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
@@ -28,7 +29,7 @@ import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
 export function SolicitudDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { isSystemsTeam, isGerencia, isLeader, refreshProfile } = useAuth();
+  const { user, isSystemsTeam, isGerencia, isLeader, refreshProfile } = useAuth();
   const { showAlert, showConfirm, showPrompt } = useDialog();
 
   const [sol, setSol] = useState(null);
@@ -53,11 +54,18 @@ export function SolicitudDetailPage() {
   const [justifPrio, setJustifPrio] = useState('');
   const [asignadoId, setAsignadoId] = useState('');
   const [sprintId, setSprintId] = useState('');
+  const [epicaId, setEpicaId] = useState('');
+  const [epicasList, setEpicasList] = useState([]);
   const [equipoDestino, setEquipoDestino] = useState('software');
   const [triageOpen, setTriageOpen] = useState(false);
 
-  const loadDetail = useCallback(async () => {
-    setLoading(true);
+  // Edición de comentarios (<= 6hs)
+  const [editingNovId, setEditingNovId] = useState(null);
+  const [editingNovText, setEditingNovText] = useState('');
+  const [savingNovEdit, setSavingNovEdit] = useState(false);
+
+  const loadDetail = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     try {
       const [detail, cats] = await Promise.all([
         plannerApi.getSolicitud(id),
@@ -69,11 +77,13 @@ export function SolicitudDetailPage() {
       setJustifPrio(detail.justificacion_prioridad || '');
       setAsignadoId(detail.asignado_a_id ? String(detail.asignado_a_id) : '');
       setSprintId(detail.sprint_id ? String(detail.sprint_id) : '');
+      setEpicaId(detail.epica_id ? String(detail.epica_id) : '');
       setEquipoDestino(detail.equipo_sistemas || 'software');
 
       if (isSystemsTeam) {
-        const list = await plannerApi.listSolicitudes({});
+        const list = await plannerApi.listSolicitudes({ incluir_novedades: '0' });
         setAllSolicitudes(list.filter((item) => item.id !== detail.id));
+        setEpicasList(list.filter((item) => item.nivel_jerarquia === 'epica' && item.id !== detail.id));
       }
     } catch (err) {
       await showAlert({
@@ -83,7 +93,7 @@ export function SolicitudDetailPage() {
       });
       navigate('/portal');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [id, isSystemsTeam, navigate, showAlert]);
 
@@ -107,13 +117,67 @@ export function SolicitudDetailPage() {
         prioridad_sistemas: prioSistemas || null,
         justificacion_prioridad: justifPrio || null,
         asignado_a_id: asignadoId ? Number(asignadoId) : null,
-        sprint_id: sprintId ? Number(sprintId) : null
+        sprint_id: sprintId ? Number(sprintId) : null,
+        ...(sol.nivel_jerarquia === 'tarea' ? { epica_id: epicaId ? Number(epicaId) : null } : {})
       });
-      await showAlert({ title: 'Guardado', message: 'Prioridad y asignación actualizadas.', variant: 'success' });
-      await loadDetail();
+      await showAlert({ title: 'Guardado', message: 'Gestión actualizada correctamente.', variant: 'success' });
+      await loadDetail({ silent: true });
     } catch (err) {
       await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
     }
+  };
+
+  const handleUnlinkEpicFromTask = async () => {
+    const ok = await showConfirm({
+      title: 'Desasociar épica',
+      message: `¿Seguro que deseás desasociar ${sol.codigo} de la épica ${sol.epica_codigo || ''}?`,
+      confirmText: 'Desasociar'
+    });
+    if (!ok) return;
+    try {
+      await plannerApi.updateSolicitud(sol.id, { epica_id: null });
+      await loadDetail({ silent: true });
+    } catch (err) {
+      await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
+  };
+
+  const handleUnlinkTaskFromEpic = async (task) => {
+    const ok = await showConfirm({
+      title: 'Desasociar tarea',
+      message: `¿Seguro que deseás desasociar la tarea ${task.codigo} · "${task.titulo}" de esta épica?`,
+      confirmText: 'Desasociar'
+    });
+    if (!ok) return;
+    try {
+      await plannerApi.updateSolicitud(task.id, { epica_id: null });
+      await loadDetail({ silent: true });
+    } catch (err) {
+      await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
+  };
+
+  const handleSaveNovEdit = async (novId) => {
+    const clean = editingNovText.trim();
+    if (!clean) return;
+    setSavingNovEdit(true);
+    try {
+      await plannerApi.updateNovedad(sol.id, novId, { contenido: clean });
+      setEditingNovId(null);
+      setEditingNovText('');
+      await loadDetail({ silent: true });
+    } catch (err) {
+      await showAlert({ title: 'No se pudo editar', message: err?.response?.data?.error || err.message, variant: 'warning' });
+    } finally {
+      setSavingNovEdit(false);
+    }
+  };
+
+  const canEditNov = (nov) => {
+    if (!nov || !user?.id) return false;
+    if (['sistema', 'cambio_estado', 'aprobacion'].includes(nov.tipo_novedad)) return false;
+    if (Number(nov.autor_id) !== Number(user.id)) return false;
+    return Date.now() - new Date(nov.creado_en).getTime() <= 6 * 60 * 60 * 1000;
   };
 
   const handleClonar = async () => {
@@ -211,12 +275,16 @@ export function SolicitudDetailPage() {
 
   if (loading || !sol) return <div className="card">Cargando solicitud...</div>;
 
+  const isAgileItem = ['tarea', 'epica', 'subtarea'].includes(sol.nivel_jerarquia);
+  const backPath = isAgileItem ? '/backlog' : '/portal';
+  const backLabel = isAgileItem ? 'Volver a Backlog y Sprints' : 'Volver a Solicitudes';
+
   return (
     <div>
       <div className="page-header">
         <div>
-          <Link to="/portal" className="btn btn-secondary btn-sm" style={{ marginBottom: 8 }}>
-            <ArrowLeft size={14} /> Volver al Portal
+          <Link to={backPath} className="btn btn-secondary btn-sm" style={{ marginBottom: 8 }} data-testid="detail-back-link">
+            <ArrowLeft size={14} /> {backLabel}
           </Link>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <h1 className="page-title">{sol.codigo} · {sol.titulo}</h1>
@@ -224,6 +292,24 @@ export function SolicitudDetailPage() {
             <NivelBadge nivel={sol.nivel_jerarquia} />
             <EstadoBadge nombre={sol.estado_nombre} color={sol.estado_color} />
             <AprobacionBadge estado={sol.estado_aprobacion} />
+            {sol.nivel_jerarquia === 'tarea' && sol.epica_codigo && (
+              <span className="epic-tag-badge epic-tag-wrap" data-testid="detail-epic-badge">
+                <Link to={`/solicitudes/${sol.epica_id}`} style={{ color: 'inherit', textDecoration: 'none' }}>
+                  Épica: {sol.epica_codigo}{sol.epica_titulo ? ` · ${sol.epica_titulo}` : ''}
+                </Link>
+                {isSystemsTeam && (
+                  <button
+                    type="button"
+                    className="epic-tag-remove"
+                    title="Desasociar épica"
+                    aria-label="Desasociar épica"
+                    onClick={handleUnlinkEpicFromTask}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </span>
+            )}
           </div>
           <p className="page-subtitle">
             Solicitante: {sol.solicitante_nombre} · Área: {sol.area_nombre || 'Sin área'} · Horas acumuladas: <strong>{sol.horas_registradas} hs</strong>
@@ -363,6 +449,17 @@ export function SolicitudDetailPage() {
                     ))}
                   </select>
                 </div>
+                {sol.nivel_jerarquia === 'tarea' && (
+                  <div className="form-field">
+                    <label className="form-label">Épica asociada</label>
+                    <select className="form-control" value={epicaId} onChange={(e) => setEpicaId(e.target.value)}>
+                      <option value="">Sin épica</option>
+                      {epicasList.map((ep) => (
+                        <option key={ep.id} value={ep.id}>{ep.codigo} · {ep.titulo}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
               <div className="form-field" style={{ marginTop: 10 }}>
                 <label className="form-label">Justificación de prioridad / impacto objetivos</label>
@@ -388,7 +485,7 @@ export function SolicitudDetailPage() {
                 parentSolicitud={sol}
                 catalogos={catalogos}
                 canEdit={isSystemsTeam}
-                onChanged={loadDetail}
+                onChanged={() => loadDetail({ silent: true })}
               />
             </div>
           )}
@@ -426,9 +523,25 @@ export function SolicitudDetailPage() {
                 <div style={{ marginBottom: 14 }}>
                   <h4 style={{ marginTop: 0, marginBottom: 8 }}>Tareas asociadas</h4>
                   {sol.subtareas.map((sub) => (
-                    <div key={sub.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 10px', borderRadius: 10, background: 'var(--surface-hover)', marginBottom: 6 }}>
-                      <Link to={`/solicitudes/${sub.id}`} style={{ fontWeight: 600 }}>{sub.codigo} · {sub.titulo}</Link>
-                      <EstadoBadge nombre={sub.estado_nombre} color={sub.estado_color} />
+                    <div key={sub.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 10, background: 'var(--surface-hover)', marginBottom: 6 }}>
+                      <Link to={`/solicitudes/${sub.id}`} style={{ fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {sub.codigo} · {sub.titulo}
+                      </Link>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        <EstadoBadge nombre={sub.estado_nombre} color={sub.estado_color} />
+                        {isSystemsTeam && sol.nivel_jerarquia === 'epica' && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ padding: '2px 8px', fontSize: '0.74rem' }}
+                            title="Desasociar tarea de esta épica"
+                            data-testid={`unlink-task-${sub.id}`}
+                            onClick={() => handleUnlinkTaskFromEpic(sub)}
+                          >
+                            <X size={12} /> Desasociar
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -470,10 +583,45 @@ export function SolicitudDetailPage() {
                       {Number(nov.horas_hombre) > 0 && (
                         <span className="badge badge-muted">{nov.horas_hombre} hs</span>
                       )}
-                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{formatHumanDateTime(nov.creado_en)}</span>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        {formatHumanDateTime(nov.creado_en)}
+                        {nov.actualizado_en && new Date(nov.actualizado_en).getTime() - new Date(nov.creado_en).getTime() > 1500 && (
+                          <span className="comment-edited-tag">(editado)</span>
+                        )}
+                      </span>
+                      {canEditNov(nov) && editingNovId !== nov.id && (
+                        <button
+                          type="button"
+                          className="comment-edit-btn"
+                          onClick={() => {
+                            setEditingNovId(nov.id);
+                            setEditingNovText(nov.contenido || '');
+                          }}
+                          title="Editar comentario (hasta 6 hs)"
+                        >
+                          <Pencil size={11} /> Editar
+                        </button>
+                      )}
                     </div>
                   </div>
-                  <div style={{ fontSize: '0.88rem' }}><RichTextContent text={nov.contenido} /></div>
+                  {editingNovId === nov.id ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                      <textarea
+                        className="form-control"
+                        rows={2}
+                        value={editingNovText}
+                        onChange={(e) => setEditingNovText(e.target.value)}
+                      />
+                      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingNovId(null)}>Cancelar</button>
+                        <button type="button" className="btn btn-primary btn-sm" disabled={savingNovEdit || !editingNovText.trim()} onClick={() => handleSaveNovEdit(nov.id)}>
+                          {savingNovEdit ? 'Guardando...' : 'Guardar'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: '0.88rem' }}><RichTextContent text={nov.contenido} /></div>
+                  )}
                   {nov.url_referencia && (
                     <div style={{ marginTop: 4, fontSize: '0.8rem' }}>
                       <a href={nov.url_referencia} target="_blank" rel="noreferrer" style={{ color: '#2563eb' }}>

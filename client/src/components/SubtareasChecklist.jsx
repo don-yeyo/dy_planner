@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Plus, Trash2, CheckSquare } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useDialog } from '../config/DialogContext';
@@ -14,24 +14,39 @@ export function SubtareasChecklist({
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [editingText, setEditingText] = useState('');
+  const [optimisticDone, setOptimisticDone] = useState({});
+
+  useEffect(() => {
+    setOptimisticDone({});
+  }, [parentSolicitud?.id, parentSolicitud?.subtareas]);
 
   if (!parentSolicitud || parentSolicitud.nivel_jerarquia !== 'tarea') return null;
 
   const subtareas = (parentSolicitud.subtareas || []).filter((sub) => sub.nivel_jerarquia === 'subtarea');
-  const completedCount = subtareas.filter((sub) => Boolean(sub.estado_es_final)).length;
-  const wfEstados = (catalogos?.workflow_estados || []).filter((e) => e.workflow_id === parentSolicitud.workflow_id || !e.workflow_id);
-  const resolvedEstado = wfEstados.find((e) => e.codigo === 'RESUELTA') || wfEstados.find((e) => e.es_final);
-  const openEstado = wfEstados.find((e) => e.codigo === 'EN_PROGRESO') || wfEstados.find((e) => !e.es_final);
+  const isSubDone = (sub) => (optimisticDone[sub.id] !== undefined ? optimisticDone[sub.id] : Boolean(sub.estado_es_final));
+  const completedCount = subtareas.filter(isSubDone).length;
+
+  const wfEstados = (catalogos?.workflow_estados || []).filter((e) => !e.workflow_id || e.workflow_id === parentSolicitud.workflow_id);
+  const resolvedEstado = wfEstados.find((e) => e.codigo === 'RESUELTA') || wfEstados.find((e) => Boolean(e.es_final) && e.tipo_estado === 'completado') || wfEstados.find((e) => Boolean(e.es_final));
+  const openEstado = wfEstados.find((e) => e.codigo === 'EN_PROGRESO') || wfEstados.find((e) => e.codigo === 'NUEVA') || wfEstados.find((e) => !e.es_final);
   const parentClosed = Boolean(parentSolicitud.estado_es_final);
 
   const handleToggle = async (sub) => {
     if (!canEdit) return;
-    const nextEstadoId = sub.estado_es_final ? openEstado?.id : resolvedEstado?.id;
+    const currentlyDone = isSubDone(sub);
+    const nextEstadoId = currentlyDone ? openEstado?.id : resolvedEstado?.id;
     if (!nextEstadoId) return;
+
+    setOptimisticDone((prev) => ({ ...prev, [sub.id]: !currentlyDone }));
     try {
       await plannerApi.updateSolicitud(sub.id, { estado_id: nextEstadoId });
-      await onChanged?.();
+      await onChanged?.({ silent: true });
     } catch (err) {
+      setOptimisticDone((prev) => {
+        const copy = { ...prev };
+        delete copy[sub.id];
+        return copy;
+      });
       await showAlert({
         title: 'No se pudo actualizar la subtarea',
         message: err?.response?.data?.error || err.message,
@@ -46,7 +61,7 @@ export function SubtareasChecklist({
     if (!clean || clean === sub.titulo) return;
     try {
       await plannerApi.updateSolicitud(sub.id, { titulo: clean });
-      await onChanged?.();
+      await onChanged?.({ silent: true });
     } catch (err) {
       await showAlert({
         title: 'No se pudo editar la subtarea',
@@ -66,7 +81,7 @@ export function SubtareasChecklist({
     if (!ok) return;
     try {
       await plannerApi.deleteSolicitud(sub.id);
-      await onChanged?.();
+      await onChanged?.({ silent: true });
     } catch (err) {
       await showAlert({
         title: 'No se pudo eliminar',
@@ -95,7 +110,7 @@ export function SubtareasChecklist({
         prioridad_usuario: parentSolicitud.prioridad_usuario || 'media'
       });
       setNewTitle('');
-      await onChanged?.();
+      await onChanged?.({ silent: true });
     } catch (err) {
       await showAlert({
         title: 'No se pudo agregar la subtarea',
@@ -135,16 +150,17 @@ export function SubtareasChecklist({
       ) : (
         <div className="subtask-checklist-list" style={{ marginBottom: canEdit && !parentClosed ? 10 : 0 }}>
           {subtareas.map((sub) => {
+            const done = isSubDone(sub);
             const isEditing = editingId === sub.id;
             return (
               <div
                 key={sub.id}
-                className={`subtask-checklist-item ${sub.estado_es_final ? 'completed' : ''}`}
+                className={`subtask-checklist-item ${done ? 'completed' : ''}`}
                 data-testid={`subtask-item-${sub.id}`}
               >
                 <input
                   type="checkbox"
-                  checked={Boolean(sub.estado_es_final)}
+                  checked={done}
                   disabled={!canEdit}
                   onChange={() => handleToggle(sub)}
                   aria-label={`Marcar subtarea ${sub.titulo}`}

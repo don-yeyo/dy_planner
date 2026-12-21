@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { ExternalLink, Send, Download, Lock, Save, Trash2 } from 'lucide-react';
+import { ExternalLink, Send, Download, Lock, Save, Trash2, X, Pencil } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
@@ -14,11 +14,12 @@ import { formatHumanDateTime } from '../utils/dates';
 import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
 
 export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
-  const { isSystemsTeam } = useAuth();
+  const { user, isSystemsTeam } = useAuth();
   const { showAlert, showConfirm } = useDialog();
 
   const [sol, setSol] = useState(null);
   const [catalogos, setCatalogos] = useState(null);
+  const [epicasList, setEpicasList] = useState([]);
   const [loading, setLoading] = useState(false);
 
   const [titulo, setTitulo] = useState('');
@@ -26,6 +27,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
   const [prioridad, setPrioridad] = useState('');
   const [asignadoId, setAsignadoId] = useState('');
   const [sprintId, setSprintId] = useState('');
+  const [epicaId, setEpicaId] = useState('');
   const [equipoDestino, setEquipoDestino] = useState('software');
   const [saving, setSaving] = useState(false);
 
@@ -34,21 +36,27 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
   const [novHoras, setNovHoras] = useState('0');
   const [sendingNov, setSendingNov] = useState(false);
 
-  const loadDetail = useCallback(async () => {
+  const [editingNovId, setEditingNovId] = useState(null);
+  const [editingNovText, setEditingNovText] = useState('');
+
+  const loadDetail = useCallback(async ({ silent = false } = {}) => {
     if (!solicitudId) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
-      const [detail, cats] = await Promise.all([
+      const [detail, cats, eps] = await Promise.all([
         plannerApi.getSolicitud(solicitudId),
-        plannerApi.getCatalogos()
+        plannerApi.getCatalogos(),
+        isSystemsTeam ? plannerApi.listSolicitudes({ nivel_jerarquia: 'epica', incluir_novedades: '0' }).catch(() => []) : Promise.resolve([])
       ]);
       setSol(detail);
       setCatalogos(cats);
+      setEpicasList((eps || []).filter((ep) => ep.id !== detail.id));
       setTitulo(detail.titulo || '');
       setEstadoId(String(detail.estado_id || ''));
       setPrioridad(detail.prioridad_sistemas || detail.prioridad_usuario || '');
       setAsignadoId(detail.asignado_a_id ? String(detail.asignado_a_id) : '');
       setSprintId(detail.sprint_id ? String(detail.sprint_id) : '');
+      setEpicaId(detail.epica_id ? String(detail.epica_id) : '');
       setEquipoDestino(detail.equipo_sistemas || 'software');
     } catch (err) {
       await showAlert({
@@ -58,9 +66,9 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
       });
       onClose?.();
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  }, [solicitudId, onClose, showAlert]);
+  }, [solicitudId, isSystemsTeam, onClose, showAlert]);
 
   useEffect(() => {
     loadDetail();
@@ -75,7 +83,8 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
         titulo: titulo.trim() || sol.titulo,
         equipo_sistemas: equipoDestino,
         asignado_a_id: asignadoId ? Number(asignadoId) : null,
-        sprint_id: sprintId ? Number(sprintId) : null
+        sprint_id: sprintId ? Number(sprintId) : null,
+        ...(sol.nivel_jerarquia === 'tarea' ? { epica_id: epicaId ? Number(epicaId) : null } : {})
       };
       if (estadoId && Number(estadoId) !== sol.estado_id) {
         payload.estado_id = Number(estadoId);
@@ -86,7 +95,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
         payload.prioridad_usuario = prioridad;
       }
       await plannerApi.updateSolicitud(sol.id, payload);
-      await loadDetail();
+      await loadDetail({ silent: true });
       onUpdated?.();
     } catch (err) {
       await showAlert({
@@ -112,7 +121,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
       });
       setNovContenido('');
       setNovHoras('0');
-      await loadDetail();
+      await loadDetail({ silent: true });
       onUpdated?.();
     } catch (err) {
       await showAlert({
@@ -157,6 +166,26 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
               <EstadoBadge nombre={sol.estado_nombre} color={sol.estado_color} />
               <PriorityBadge value={sol.prioridad_sistemas || sol.prioridad_usuario} />
               <AprobacionBadge estado={sol.estado_aprobacion} />
+              {sol.nivel_jerarquia === 'tarea' && sol.epica_codigo && (
+                <span className="epic-tag-badge epic-tag-wrap">
+                  <span>{sol.epica_codigo}{sol.epica_titulo ? ` · ${sol.epica_titulo}` : ''}</span>
+                  {isSystemsTeam && (
+                    <button
+                      type="button"
+                      className="epic-tag-remove"
+                      title="Quitar épica"
+                      aria-label="Quitar épica"
+                      onClick={async () => {
+                        await plannerApi.updateSolicitud(sol.id, { epica_id: null });
+                        await loadDetail({ silent: true });
+                        onUpdated?.();
+                      }}
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
+                </span>
+              )}
             </div>
             <Link to={`/solicitudes/${sol.id}`} className="btn btn-secondary btn-sm" onClick={onClose}>
               <ExternalLink size={14} /> Abrir vista completa
@@ -231,6 +260,17 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
                     ))}
                   </select>
                 </div>
+                {sol.nivel_jerarquia === 'tarea' && (
+                  <div className="form-field">
+                    <label className="form-label">Épica asociada</label>
+                    <select className="form-control" value={epicaId} onChange={(e) => setEpicaId(e.target.value)}>
+                      <option value="">Sin épica</option>
+                      {epicasList.map((ep) => (
+                        <option key={ep.id} value={ep.id}>{ep.codigo} · {ep.titulo}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10, gap: 8, flexWrap: 'wrap' }}>
                 {['epica', 'tarea'].includes(sol.nivel_jerarquia) ? (
@@ -260,8 +300,8 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
               parentSolicitud={sol}
               catalogos={catalogos}
               canEdit={isSystemsTeam}
-              onChanged={async () => {
-                await loadDetail();
+              onChanged={async ({ silent } = {}) => {
+                await loadDetail({ silent: Boolean(silent) });
                 onUpdated?.();
               }}
             />
@@ -288,19 +328,63 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
               <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: 0 }}>Sin novedades registradas.</p>
             ) : (
               <div style={{ maxHeight: 220, overflowY: 'auto', marginBottom: 12 }}>
-                {sol.novedades.map((nov) => (
-                  <div key={nov.id} className={`timeline-item ${nov.visibilidad === 'interna' ? 'internal' : ''}`}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: '0.78rem', marginBottom: 2 }}>
-                      <strong>{nov.autor_nombre} · {nov.tipo_novedad.replace(/_/g, ' ')}</strong>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        {nov.visibilidad === 'interna' && <span className="badge badge-alta"><Lock size={10} /> Privada</span>}
-                        {Number(nov.horas_hombre) > 0 && <span className="badge badge-muted">{nov.horas_hombre} hs</span>}
-                        <span style={{ color: 'var(--text-muted)' }}>{formatHumanDateTime(nov.creado_en)}</span>
+                {sol.novedades.map((nov) => {
+                  const editable =
+                    user?.id &&
+                    Number(nov.autor_id) === Number(user.id) &&
+                    !['sistema', 'cambio_estado', 'aprobacion'].includes(nov.tipo_novedad) &&
+                    Date.now() - new Date(nov.creado_en).getTime() <= 6 * 60 * 60 * 1000;
+                  const edited = nov.actualizado_en && new Date(nov.actualizado_en).getTime() - new Date(nov.creado_en).getTime() > 1500;
+                  return (
+                    <div key={nov.id} className={`timeline-item ${nov.visibilidad === 'interna' ? 'internal' : ''}`}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: '0.78rem', marginBottom: 2 }}>
+                        <strong>{nov.autor_nombre} · {nov.tipo_novedad.replace(/_/g, ' ')}</strong>
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          {nov.visibilidad === 'interna' && <span className="badge badge-alta"><Lock size={10} /> Privada</span>}
+                          {Number(nov.horas_hombre) > 0 && <span className="badge badge-muted">{nov.horas_hombre} hs</span>}
+                          <span style={{ color: 'var(--text-muted)' }}>
+                            {formatHumanDateTime(nov.creado_en)}
+                            {edited && <span className="comment-edited-tag">(editado)</span>}
+                          </span>
+                          {editable && editingNovId !== nov.id && (
+                            <button
+                              type="button"
+                              className="comment-edit-btn"
+                              onClick={() => { setEditingNovId(nov.id); setEditingNovText(nov.contenido || ''); }}
+                            >
+                              <Pencil size={10} /> Editar
+                            </button>
+                          )}
+                        </div>
                       </div>
+                      {editingNovId === nov.id ? (
+                        <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                          <input
+                            type="text"
+                            className="form-control"
+                            value={editingNovText}
+                            onChange={(e) => setEditingNovText(e.target.value)}
+                          />
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingNovId(null)}>Cancelar</button>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={async () => {
+                              if (!editingNovText.trim()) return;
+                              await plannerApi.updateNovedad(sol.id, nov.id, { contenido: editingNovText.trim() });
+                              setEditingNovId(null);
+                              await loadDetail({ silent: true });
+                            }}
+                          >
+                            Guardar
+                          </button>
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '0.84rem' }}><RichTextContent text={nov.contenido} /></div>
+                      )}
                     </div>
-                    <div style={{ fontSize: '0.84rem' }}><RichTextContent text={nov.contenido} /></div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 

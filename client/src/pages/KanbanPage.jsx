@@ -162,15 +162,31 @@ export function KanbanPage() {
 
   const saveInlineField = async (cardId, patch) => {
     setEditingField(null);
+    setBoard((prev) => ({
+      ...prev,
+      columnas: prev.columnas.map((col) => ({
+        ...col,
+        items: col.items.map((c) => {
+          if (c.id !== cardId) return c;
+          const next = { ...c, ...patch };
+          if (patch.asignado_a_id !== undefined) {
+            const tech = (catalogos?.tecnicos || catalogos?.usuarios_basicos || []).find((t) => t.id === Number(patch.asignado_a_id));
+            next.asignado_nombre = tech?.nombre || null;
+          }
+          return next;
+        })
+      }))
+    }));
     try {
       await plannerApi.updateSolicitud(cardId, patch);
-      await loadBoard();
+      loadBoard();
     } catch (err) {
       await showAlert({
         title: 'No se pudo actualizar la tarea',
         message: err?.response?.data?.error || err.message,
         variant: 'warning'
       });
+      loadBoard();
     }
   };
 
