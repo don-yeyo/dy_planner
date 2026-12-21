@@ -2479,3 +2479,128 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 .form-field-full {
   grid-column: 1 / -1;
 }
+
+/* Grilla alineada de Usuarios en Configuraciones */
+.user-row-card {
+  display: grid;
+  grid-template-columns: minmax(210px, 1fr) minmax(300px, 460px);
+  gap: 14px 20px;
+  align-items: start;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+  background: var(--surface);
+}
+
+.user-row-card.inactive {
+  opacity: 0.65;
+}
+
+.user-row-identity {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.user-row-email {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  word-break: break-all;
+}
+
+.user-row-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.user-row-line {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.user-row-line-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.user-row-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.user-row-role-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.user-row-sysadmin-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.user-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.user-row-actions-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon-btn-user-delete {
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.35);
+  background: rgba(220, 38, 38, 0.08);
+}
+
+.icon-btn-user-delete:hover {
+  color: #b91c1c;
+  border-color: #dc2626;
+  background: rgba(220, 38, 38, 0.16);
+}
+
+.dark-theme .icon-btn-user-delete {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.4);
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.dark-theme .icon-btn-user-delete:hover {
+  color: #fecaca;
+  border-color: #f87171;
+  background: rgba(239, 68, 68, 0.24);
+}
+
+@media (max-width: 768px) {
+  .user-row-card {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .user-row-role-wrap {
+    flex-wrap: wrap;
+  }
+}

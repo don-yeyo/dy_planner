@@ -540,29 +540,22 @@ export function ConfiguracionesPage() {
             return (
               <div
                 key={u.id}
-                style={{
-                  padding: 12,
-                  borderRadius: 12,
-                  border: '1px solid var(--border)',
-                  marginBottom: 10,
-                  opacity: u.activo === false ? 0.65 : 1
-                }}
+                className={`user-row-card ${u.activo === false ? 'inactive' : ''}`}
+                data-testid={`user-row-${u.id}`}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
-                  <div style={{ minWidth: 200 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <strong>{u.nombre}</strong>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '0.84rem' }}>({u.email})</span>
-                      {u.activo === false && <span className="badge badge-muted">Inactivo</span>}
-                    </div>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                      Área actual: {u.area_nombre || 'Sin área'}
-                    </div>
+                <div className="user-row-identity">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <strong>{u.nombre}</strong>
+                    {u.activo === false && <span className="badge badge-muted">Inactivo</span>}
                   </div>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <div className="user-row-email">{u.email}</div>
+                </div>
+
+                <div className="user-row-controls">
+                  <div className="user-row-line">
+                    <span className="user-row-line-label">Área</span>
                     <select
-                      className="form-control"
-                      style={{ maxWidth: 195 }}
+                      className="form-control user-row-select"
                       value={u.area_id || ''}
                       aria-label={`Área de ${u.nombre}`}
                       onChange={(e) => plannerApi.updateUsuario(u.id, { area_id: e.target.value ? Number(e.target.value) : null }).then(loadAll)}
@@ -570,62 +563,72 @@ export function ConfiguracionesPage() {
                       <option value="">Sin área</option>
                       {(catalogos?.areas || []).map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
                     </select>
-                    <select
-                      className="form-control"
-                      style={{ maxWidth: 290 }}
-                      value={baseRole}
-                      aria-label={`Rol de ${u.nombre}`}
-                      onChange={(e) => handleBaseRoleChange(u, e.target.value)}
-                    >
-                      <option value="solicitante">Solicitante</option>
-                      <option value="responsable">Responsable</option>
-                      <option value="hardware">Hardware, Redes e Infraestructura (Técnico)</option>
-                      <option value="software">Software y Consultoría (Desarrollo)</option>
-                      <option value="gerencia">Gerencia</option>
-                    </select>
-                    {baseRole === 'software' && (
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', fontWeight: 600, cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={isSysadminFlag}
-                          onChange={(e) => handleToggleSysadmin(u, e.target.checked)}
-                        />
-                        Sysadmin
-                      </label>
-                    )}
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      style={{ width: 30, height: 30 }}
-                      title="Editar nombre, email, área o rol"
-                      aria-label={`Editar usuario ${u.nombre}`}
-                      onClick={() => openEditUserModal(u)}
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    {!isSelf && (
-                      <>
+                  </div>
+
+                  <div className="user-row-line">
+                    <span className="user-row-line-label">Rol</span>
+                    <div className="user-row-role-wrap">
+                      <select
+                        className="form-control user-row-select"
+                        value={baseRole}
+                        aria-label={`Rol de ${u.nombre}`}
+                        onChange={(e) => handleBaseRoleChange(u, e.target.value)}
+                      >
+                        <option value="solicitante">Solicitante</option>
+                        <option value="responsable">Responsable</option>
+                        <option value="hardware">Hardware, Redes e Infraestructura (Técnico)</option>
+                        <option value="software">Software y Consultoría (Desarrollo)</option>
+                        <option value="gerencia">Gerencia</option>
+                      </select>
+                      {baseRole === 'software' && (
+                        <label className="user-row-sysadmin-check">
+                          <input
+                            type="checkbox"
+                            checked={isSysadminFlag}
+                            onChange={(e) => handleToggleSysadmin(u, e.target.checked)}
+                          />
+                          Sysadmin
+                        </label>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="user-row-actions">
+                    <div className="user-row-actions-left">
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ width: 30, height: 30 }}
+                        title="Editar usuario"
+                        aria-label={`Editar usuario ${u.nombre}`}
+                        onClick={() => openEditUserModal(u)}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                      {!isSelf && (
                         <button
                           type="button"
                           className="icon-btn"
                           style={{ width: 30, height: 30 }}
-                          title={u.activo === false ? 'Reactivar usuario' : 'Desactivar usuario'}
-                          aria-label={u.activo === false ? `Reactivar usuario ${u.nombre}` : `Desactivar usuario ${u.nombre}`}
+                          title={u.activo === false ? 'Reactivar usuario' : 'Inactivar usuario'}
+                          aria-label={u.activo === false ? `Reactivar usuario ${u.nombre}` : `Inactivar usuario ${u.nombre}`}
                           onClick={() => handleToggleUserActive(u)}
                         >
                           {u.activo === false ? <UserCheck size={14} /> : <UserX size={14} />}
                         </button>
-                        <button
-                          type="button"
-                          className="icon-btn icon-btn-danger"
-                          style={{ width: 30, height: 30 }}
-                          title="Eliminar usuario"
-                          aria-label={`Eliminar usuario ${u.nombre}`}
-                          onClick={() => handleDeleteUser(u)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </>
+                      )}
+                    </div>
+                    {!isSelf && (
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn-user-delete"
+                        style={{ width: 30, height: 30 }}
+                        title="Eliminar usuario"
+                        aria-label={`Eliminar usuario ${u.nombre}`}
+                        onClick={() => handleDeleteUser(u)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     )}
                   </div>
                 </div>

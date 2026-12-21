@@ -17,7 +17,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
       await expect(page.getByTestId('header-version')).toBeHidden();
       await expect(page.locator('.header-title')).toBeHidden();
     } else {
-      await expect(page.getByTestId('header-version')).toContainText('v1.0.0');
+      await expect(page.getByTestId('header-version')).toContainText('v1.1.0');
     }
     await expect(page.locator('.avatar-name')).toHaveCount(0);
     await expect(page.getByTestId('pending-approvals-badge')).toContainText('2');
@@ -38,7 +38,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
 
     // 3. Abrir Drawer, verificar bloqueo de scroll en html+body, botón circular .mode-toggle, footer y navegación
     await page.getByTestId('drawer-toggle-btn').click();
-    await expect(page.getByTestId('drawer-footer')).toContainText('v1.0.0');
+    await expect(page.getByTestId('drawer-footer')).toContainText('v1.1.0');
     await expect(page.getByTestId('drawer-close-btn')).toHaveClass(/mode-toggle/);
     const drawerScrollLocked = await page.evaluate(
       () => document.documentElement.style.overflow === 'hidden' && document.body.style.overflow === 'hidden'
@@ -176,7 +176,11 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.getByTestId('solicitud-detail-modal')).toBeVisible();
     await expect(page.getByTestId('solicitud-detail-modal')).toContainText('Prioridad percibida');
     await expect(page.getByTestId('subtareas-checklist')).toBeVisible();
+    // Hacer clic fuera del modal (backdrop) NO debe cerrarlo
+    await page.locator('.modal-overlay').click({ position: { x: 8, y: 8 } });
+    await expect(page.getByTestId('solicitud-detail-modal')).toBeVisible();
     await page.getByRole('button', { name: 'Cerrar diálogo' }).click();
+    await expect(page.getByTestId('solicitud-detail-modal')).toBeHidden();
 
     await page.getByTestId('drawer-toggle-btn').click();
     await page.getByRole('link', { name: 'Backlog y Sprints' }).click();
@@ -224,6 +228,11 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.getByLabel('Rol de Gabriel Tonelli')).toHaveValue('software');
     await expect(page.getByLabel('Rol de Lucía Fernández')).toHaveValue('hardware');
     await expect(page.getByLabel('Sysadmin')).toHaveCount(2); // solo Gabriel y Martín (software)
+    const luciaRow = page.locator('.user-row-card', { hasText: 'Lucía Fernández' });
+    await expect(luciaRow).toBeVisible();
+    await expect(luciaRow.getByRole('button', { name: 'Editar usuario Lucía Fernández' })).toHaveAttribute('title', 'Editar usuario');
+    await expect(luciaRow.getByRole('button', { name: /usuario Lucía Fernández/ }).nth(1)).toHaveAttribute('title', /(Inactivar|Reactivar) usuario/);
+    await expect(luciaRow.getByRole('button', { name: 'Eliminar usuario Lucía Fernández' })).toHaveAttribute('title', 'Eliminar usuario');
 
     await page.getByRole('button', { name: 'Catálogos y Listas' }).click();
     await expect(page.getByTestId('catalogos-listas-card')).toContainText('Sistema / Aplicación afectada');
@@ -254,7 +263,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.locator('.dy-login-container')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'DY Planner' })).toBeVisible();
     await expect(page.locator('.dy-login-container .btn-microsoft')).toBeVisible();
-    await expect(page.locator('.dy-login-version')).toContainText('1.0.0');
+    await expect(page.locator('.dy-login-version')).toContainText('1.1.0');
 
     await page.locator('.dy-login-theme-toggle').click();
     await expect(page.locator('body')).toHaveClass(/dark-theme/);

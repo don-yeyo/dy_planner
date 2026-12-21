@@ -25,11 +25,6 @@ export function Modal({ isOpen, onClose, title, children, size = 'md', loading =
       role="dialog"
       aria-modal="true"
       aria-label={title || 'Diálogo'}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !loading) {
-          onClose?.();
-        }
-      }}
     >
       <div className={`modal-content ${size === 'lg' ? 'modal-lg' : ''}`}>
         <div className="modal-header">
