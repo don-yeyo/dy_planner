@@ -10,6 +10,7 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
         rol: 'solicitante',
         es_equipo_sistemas: false,
         es_lider: false,
+        pendientes_aprobacion_count: 0,
         activo: true
       }
     : {
@@ -22,6 +23,7 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
         rol: 'sysadmin',
         es_equipo_sistemas: true,
         es_lider: true,
+        pendientes_aprobacion_count: 2,
         activo: true
       };
 
@@ -144,12 +146,18 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       horas_registradas: 12,
       creado_en: '2026-12-16 09:15:00',
       actualizado_en: '2026-12-17 18:30:00',
-      cantidad_novedades: 1,
+      cantidad_novedades: 3,
       datos_dinamicos_json: { sistema_afectado: 'DY Shigma' },
       subtareas: [],
       relaciones: [],
       novedades: [
-        { id: 1, tipo_novedad: 'avance', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance inicial OK', horas_hombre: 2, creado_en: '2026-12-17 10:00:00' }
+        { id: 1, tipo_novedad: 'mensaje_usuario', visibilidad: 'publica', autor_nombre: 'Ana Martínez', contenido: 'Consulta inicial histórica', horas_hombre: 0, creado_en: '2026-12-16T12:15:00.000Z', adjuntos: [] },
+        { id: 2, tipo_novedad: 'avance', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance con **negrita** y __subrayado__', horas_hombre: 2, creado_en: '2026-12-17T10:00:00.000Z', adjuntos: [] },
+        { id: 3, tipo_novedad: 'respuesta_sistemas', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance inicial OK', horas_hombre: 1, creado_en: '2026-12-18T12:31:09.000Z', adjuntos: [] }
+      ],
+      ultimas_novedades: [
+        { id: 2, tipo_novedad: 'avance', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance con **negrita** y __subrayado__', horas_hombre: 2, creado_en: '2026-12-17T10:00:00.000Z', adjuntos: [] },
+        { id: 3, tipo_novedad: 'respuesta_sistemas', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance inicial OK', horas_hombre: 1, creado_en: '2026-12-18T12:31:09.000Z', adjuntos: [] }
       ],
       adjuntos: [],
       transiciones_permitidas: [
@@ -190,6 +198,7 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       subtareas: [],
       relaciones: [],
       novedades: [],
+      ultimas_novedades: [],
       adjuntos: [],
       transiciones_permitidas: [{ id: 3, nombre: 'En Análisis' }]
     }
@@ -300,11 +309,34 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
         subtareas: [],
         relaciones: [],
         novedades: [],
+        ultimas_novedades: [],
         adjuntos: [],
         transiciones_permitidas: [{ id: 3, nombre: 'En Análisis' }]
       };
       solicitudes.unshift(created);
       return route.fulfill({ status: 201, json: { solicitud: created } });
+    }
+
+    const solNovMatch = path.match(/^\/solicitudes\/(\d+)\/novedades$/);
+    if (solNovMatch && method === 'POST') {
+      const body = req.postDataJSON() || {};
+      const found = solicitudes.find((s) => s.id === Number(solNovMatch[1]));
+      const nov = {
+        id: Date.now(),
+        tipo_novedad: body.tipo_novedad || 'mensaje_usuario',
+        visibilidad: body.visibilidad || 'publica',
+        autor_nombre: user.nombre,
+        contenido: body.contenido || '',
+        horas_hombre: body.horas_hombre || 0,
+        creado_en: '2026-12-21T13:00:00.000Z',
+        adjuntos: []
+      };
+      if (found) {
+        found.novedades = [...(found.novedades || []), nov];
+        found.cantidad_novedades = found.novedades.length;
+        found.ultimas_novedades = found.novedades.slice(-2);
+      }
+      return route.fulfill({ status: 201, json: { novedad: nov, notificaciones: { recipients: [] } } });
     }
 
     const solDetailMatch = path.match(/^\/solicitudes\/(\d+)$/);

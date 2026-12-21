@@ -4,8 +4,9 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 
 ### Acceso para usuarios corporativos
 - **Crear una nueva solicitud directo:** [`https://dy-planner.netlify.app/nueva-solicitud`](https://dy-planner.netlify.app/nueva-solicitud) *(si el colaborador aún no inició sesión, el portal preserva el enlace y lo redirige automáticamente al formulario tras autenticarse con Microsoft 365).*
+- **Seguimiento directo de una solicitud (tracking):** [`https://dy-planner.netlify.app/tracking/<id>`](https://dy-planner.netlify.app/tracking/1) *(muestra únicamente los datos de la solicitud y debajo el historial de comentarios tipo chat).*
 - **Crear ítem directo en Backlog:** [`https://dy-planner.netlify.app/backlog?new=backlog`](https://dy-planner.netlify.app/backlog?new=backlog) *(abre Backlog con el modal "Crear Épica, Tarea o Subtarea" ya preseleccionado en `Backlog`; también soporta `?new=<id>` o `?new=sprint-<id>`).*
-- **Portal de seguimiento y solicitudes:** [`https://dy-planner.netlify.app/portal`](https://dy-planner.netlify.app/portal) (o [`https://dy-planner.netlify.app`](https://dy-planner.netlify.app)).
+- **Portal de seguimiento y solicitudes:** [`https://dy-planner.netlify.app`](https://dy-planner.netlify.app) *(para colaboradores externos a los equipos de Sistemas, abre directamente sus solicitudes sin Dashboard ni Drawer).*
 
 ---
 
@@ -19,7 +20,12 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
   - **Panel de gestión:** formulario completo con campos dinámicos (`esquema_campos_json`), Nivel Ágil, Épicas, Tareas y **Subtareas condicionadas** a Tareas accesibles.
 - **Adjuntos Seguros**: Carga múltiple de archivos con lista blanca/negra de extensiones (bloqueo estricto de `.exe`, scripts y dobles extensiones), verificación de firmas binarias ejecutables (`MZ`/`ELF`) y almacenamiento en SharePoint vía Power Automate (`STORAGE_DRIVER=sharepoint`), `db` o `local`.
 - **Prioridad Dual**: El solicitante indica la prioridad percibida y el equipo operativo define la prioridad definitiva en función de los objetivos de la empresa.
-- **Grilla Acordeón, Fechas y Edición Inline**: En el Portal de Solicitudes se visualizan `Fecha ingreso` y `Última mod.` ordenables, cada fila es un acordeón desplegable para consultar el encadenado completo de novedades sin salir de la grilla, e incorpora edición inline directa (título, estado, prioridad y persona asignada con avatar) más filtro por asignado.
+- **Portal Simplificado para Solicitantes y Seguimiento Tipo Chat**:
+  - Los usuarios que **no pertenecen** a los equipos de Sistemas ingresan directamente a sus solicitudes (sin Dashboard ni Drawer), ordenadas de la más nueva a la más vieja, con header parametrizado (`VITE_PORTAL_HEADER_TITLE`, por defecto `Solicitudes Sistemas`), avatar circular limpio (con badge numérico verde estilo WhatsApp si hay aprobaciones pendientes) y únicamente búsqueda instantánea al teclear + botón **Nueva Solicitud**.
+  - **2 columnas separadas de prioridad** (`Prioridad Solicitante` y `Prioridad Sistemas`), fechas/horas legibles en español (`es-AR`), y las **últimas 2 novedades visibles directamente** e indentadas bajo la columna *Solicitud / Título* con botón **Ver novedades anteriores**.
+  - **Compositor tipo chat inline**: permite enviar comentarios con **negrita** (`**...**` / `Ctrl+B`), **subrayado** (`__...__` / `Ctrl+U`) y **archivos adjuntos** en cada solicitud.
+  - **Enlace directo de tracking (`/tracking/:id`)**: vista enfocada con los datos de la solicitud y su hilo de conversación debajo.
+  - **Notificaciones automáticas Email + Teams**: al registrar un comentario público por parte del equipo de Sistemas o al asignar **Prioridad Sistemas** o **Responsable**, el sistema notifica por email y Microsoft Teams al solicitante y al responsable de área.
 - **Gestión Ágil (Sprints, Backlog y Kanban Interactivo)**:
   - **Kanban**: Zona punteada al arrastrar tarjetas (estable incluso en la parte superior de la columna), reordenamiento intra-columna y entre columnas (`orden_kanban`), auto-scroll vertical y horizontal al acercarse a los bordes, clic en tarjeta para abrir modal de detalle completo, edición inline de título/prioridad/asignado directo sobre la card, avatar y filtro por persona asignada (incluyendo *Sin asignar*).
   - **Sprints y Backlog**: Fechas legibles en español (`es-AR`), secciones separadas (**Sprints** arriba apilados a ancho completo con sus ítems dentro, y **Backlog** debajo), reordenamiento persistente de tareas/épicas (`orden_backlog`) dentro de cada Sprint y dentro del Backlog, edición inline de título, estado, prioridad, sprint y persona asignada (con avatar) + filtro por asignado, y deep-link `/backlog?new=backlog` (botón **Enlace directo**).
@@ -131,7 +137,8 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 | :--- | :--- | :--- |
 | `VITE_API_URL` | URL base del backend API | `http://localhost:5000/api` |
 | `VITE_COMPANY_NAME` | Nombre de la empresa en UI | `Don Yeyo S.A.` |
-| `VITE_APP_TITLE` | Título del sistema en Header y Drawer | `DY Planner` |
+| `VITE_APP_TITLE` | Título del sistema en Header y Drawer (equipo Sistemas) | `DY Planner` |
+| `VITE_PORTAL_HEADER_TITLE` | Título del Header para solicitantes externos a Sistemas | `Solicitudes Sistemas` |
 | `VITE_AZURE_CLIENT_ID` | Client ID público de Entra ID | UUID de la app |
 | `VITE_AZURE_TENANT_ID` | Tenant ID público de Entra ID | UUID del tenant |
 | `VITE_AZURE_REDIRECT_URI` | URI de retorno MSAL | `http://localhost:5173` |

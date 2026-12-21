@@ -12,13 +12,15 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await setupMockApi(page);
     await page.goto('/');
 
-    // 1. Verificar Header: en desktop muestra versión; en mobile oculta título y versión para ganar espacio
+    // 1. Verificar Header: en desktop muestra versión; en mobile oculta título y versión para ganar espacio. Avatar solo círculo + badge pendientes.
     if (isMobile) {
       await expect(page.getByTestId('header-version')).toBeHidden();
       await expect(page.locator('.header-title')).toBeHidden();
     } else {
       await expect(page.getByTestId('header-version')).toContainText('v1.0.0');
     }
+    await expect(page.locator('.avatar-name')).toHaveCount(0);
+    await expect(page.getByTestId('pending-approvals-badge')).toContainText('2');
     await expect(page.getByText('Hola, Gabriel Tonelli')).toBeVisible();
     await expect(page.getByText(/Sprint Activo:/)).toBeVisible();
     await expect(page.locator('body')).not.toContainText('T00:00:00.000Z');
@@ -47,22 +49,36 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await page.getByTestId('drawer-toggle-btn').click();
     await page.getByRole('link', { name: 'Mis Solicitudes' }).click();
 
-    // 4. En mobile (Pixel 5), verificar cards apilables y cero desbordamiento horizontal; en desktop verificar acordeón y controles inline
+    // 4. Portal limpio: sin titular "Portal de Solicitudes", sin pestañas, sin "Abrir detalle completo", prioridades en 2 columnas y comentarios visibles
+    await expect(page.getByRole('heading', { name: 'Portal de Solicitudes' })).toHaveCount(0);
+    await expect(page.getByText('Abrir detalle completo')).toHaveCount(0);
+    await expect(page.getByText('Encadenado de novedades')).toHaveCount(0);
+    await expect(page.locator('body')).not.toContainText('T12:31:09.000Z');
+
     if (isMobile) {
       await expect(page.getByTestId('responsive-mobile-cards')).toBeVisible();
+      await expect(page.getByTestId('responsive-mobile-cards').getByTestId('comment-thread-1')).toContainText('Avance inicial OK');
       const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
       expect(hasOverflow).toBe(false);
     } else {
       await expect(page.getByLabel('Filtrar por asignado')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Prioridad Solicitante' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Prioridad Sistemas' })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Fecha ingreso' })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Última mod.' })).toBeVisible();
-      await page.getByRole('button', { name: 'Expandir novedades' }).first().click();
-      await expect(page.getByTestId('accordion-detail-1')).toContainText('Avance inicial OK');
+      const nested1 = page.getByTestId('nested-comments-1');
+      await expect(nested1).toContainText('Avance inicial OK');
+      // Ver novedades anteriores carga el histórico previo
+      await nested1.getByTestId('load-older-1').click();
+      await expect(nested1).toContainText('Consulta inicial histórica');
       // Verificar edición inline de asignado en la grilla de solicitudes
       await page.getByRole('button', { name: /Gabriel Tonelli/i }).first().click();
-      await expect(page.locator('td select')).toBeVisible();
-      await page.locator('td select').press('Escape');
-      await page.locator('.page-header').click();
+      await expect(page.locator('td select.form-control')).toBeVisible();
+      await page.locator('td select.form-control').blur();
+      // Enviar un comentario desde el chat inline
+      await nested1.getByLabel('Escribir comentario').fill('Seguimiento **confirmado**');
+      await nested1.getByTestId('send-comment-1').click();
+      await expect(nested1).toContainText('confirmado');
     }
 
     // 5. Navegar a Nueva Solicitud, validar que no haya "0" debajo de form-grid y validar subtarea + campos dinámicos
@@ -212,5 +228,31 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: 'Entendido' }).click();
     await expect(page.getByText('Error al cargar análisis de calidad')).toBeVisible();
+  });
+
+  test('Solicitante ve directamente sus solicitudes sin Dashboard ni Drawer, header parametrizado y vista /tracking/:id', async ({ page, isMobile }) => {
+    await setupMockApi(page, { userRoleMode: 'solicitante' });
+    await page.goto('/');
+
+    // No ve Drawer ni Dashboard; ve título del header parametrizado y portal directo
+    await expect(page.getByTestId('drawer-toggle-btn')).toHaveCount(0);
+    await expect(page.getByTestId('portal-header-title')).toContainText('Solicitudes Sistemas');
+    await expect(page.getByTestId('portal-page')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Portal de Solicitudes' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Mis Solicitudes' })).toHaveCount(0);
+    await expect(page.getByLabel('Filtrar por categoría')).toHaveCount(0);
+
+    // Filtrado instantáneo al ir tecleando
+    await page.getByLabel('Buscar solicitud').fill('permisos');
+    const activeList = isMobile ? page.getByTestId('responsive-mobile-cards') : page.locator('table tbody');
+    await expect(activeList.getByText('Consulta permisos carpeta compartida')).toBeVisible();
+    await expect(page.getByText('Implementación Portal DY Planner')).toHaveCount(0);
+
+    // Navegar a enlace directo de tracking
+    await page.goto('/tracking/1');
+    await expect(page.getByTestId('tracking-page')).toBeVisible();
+    await expect(page.getByText('Implementación Portal DY Planner')).toBeVisible();
+    await expect(page.getByTestId('comment-thread-1')).toContainText('Consulta inicial histórica');
+    await expect(page.locator('body')).not.toContainText('T12:31:09.000Z');
   });
 });

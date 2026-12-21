@@ -66,6 +66,7 @@ test('Autenticación y RBAC: rechaza sin Bearer, ignora X-User-Email y restringe
     assert.equal(me.status, 200);
     assert.equal(me.body.user.email, 'operario@donyeyo.com.ar');
     assert.equal(me.body.user.es_equipo_sistemas, false);
+    assert.equal(typeof me.body.user.pendientes_aprobacion_count, 'number');
 
     // 3. Solicitante no puede acceder al tablero Kanban ni a configuraciones
     const kanbanForbidden = await request(server, 'GET', '/api/kanban', {

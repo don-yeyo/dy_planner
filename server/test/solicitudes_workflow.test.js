@@ -4,7 +4,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { MemoryRepository } = require('../repositories/memoryRepository');
-const { notifyOnRespuestaNovedad } = require('../services/notificationOrchestrator');
+const {
+  notifyOnRespuestaNovedad,
+  notifyOnSolicitudUpdated,
+  formatRichTextToSafeHtml
+} = require('../services/notificationOrchestrator');
 
 test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqueos, novedades, subtareas y auditoría', async () => {
   const repo = new MemoryRepository();
@@ -227,4 +231,82 @@ test('CRUD de catálogos y opciones desplegables protege integridad referencial 
   const afterDel = await repo.deleteTipoCampoOption(1, 'sistema_afectado', 'Sistema Libre', actorGabriel.email);
   const campo = afterDel.esquema_campos_json.find((f) => f.key === 'sistema_afectado');
   assert.equal(campo.options.includes('Sistema Libre'), false);
+});
+
+test('Últimas 2 novedades en listado, pendientes de aprobación por rol y notificaciones Email + Teams', async () => {
+  const repo = new MemoryRepository();
+  const operario = await repo.findUserByEmail('operario@donyeyo.com.ar');
+  const jefe = await repo.findUserByEmail('jefe.produccion@donyeyo.com.ar');
+  const gabriel = await repo.findUserByEmail('gabriel@donyeyo.com.ar');
+
+  const hydrateActor = (u) => ({
+    ...u,
+    es_equipo_sistemas: u.roles.some((r) => ['sysadmin', 'hardware', 'software', 'helpdesk', 'proyectos'].includes(r)),
+    es_lider: u.roles.includes('responsable')
+  });
+
+  const actorOperario = hydrateActor(operario);
+  const actorJefe = hydrateActor(jefe);
+  const actorGabriel = hydrateActor(gabriel);
+
+  // Crear solicitud de operario (área Producción -> jefe es responsable)
+  const { solicitud } = await repo.createSolicitud({
+    titulo: 'Ajuste impresora etiquetas',
+    descripcion: 'Imprime corrido el código de barras.',
+    tipo_solicitud_id: 2,
+    area_id: 2,
+    prioridad_usuario: 'alta'
+  }, actorOperario);
+
+  // Crear 3 novedades públicas + 1 interna
+  await repo.addNovedad(solicitud.id, { tipo_novedad: 'mensaje_usuario', contenido: 'Primera consulta' }, actorOperario);
+  const nov2 = await repo.addNovedad(solicitud.id, { tipo_novedad: 'avance', contenido: '**Revisando** cabezal __térmico__' }, actorGabriel);
+  await repo.addNovedad(solicitud.id, { tipo_novedad: 'nota_interna', contenido: 'Nota privada interna' }, actorGabriel);
+  await repo.addNovedad(solicitud.id, { tipo_novedad: 'respuesta_sistemas', contenido: 'Listo, probá ahora.' }, actorGabriel);
+
+  // listSolicitudes para operario: más nueva primero, max 2 ultimas_novedades públicas y cantidad_novedades sin la interna
+  const listaOp = await repo.listSolicitudes({}, actorOperario);
+  assert.equal(listaOp[0].id, solicitud.id);
+  assert.equal(listaOp[0].cantidad_novedades, 3);
+  assert.equal(listaOp[0].ultimas_novedades.length, 2);
+  assert.equal(listaOp[0].ultimas_novedades.some((n) => n.visibilidad === 'interna'), false);
+
+  // Formato HTML seguro para **negrita** y __subrayado__ escapando XSS
+  const safeHtml = formatRichTextToSafeHtml('**ok** __sub__ <script>alert(1)</script>');
+  assert.equal(safeHtml, '<strong>ok</strong> <u>sub</u> &lt;script&gt;alert(1)&lt;/script&gt;');
+
+  // Notificación por comentario público de Sistemas (incluso tipo 'avance') incluye solicitante + responsable de área y registra Teams
+  const notifCom = await notifyOnRespuestaNovedad({
+    repo,
+    solicitud,
+    novedad: nov2,
+    autor: actorGabriel
+  });
+  assert.ok(notifCom.recipients.includes('operario@donyeyo.com.ar'));
+  assert.ok(notifCom.recipients.includes('jefe.produccion@donyeyo.com.ar'));
+  assert.ok(notifCom.teams !== null);
+
+  // Notificación por asignación de prioridad y responsable consolidada
+  const afterUpdate = await repo.updateSolicitud(
+    solicitud.id,
+    { prioridad_sistemas: 'critica', asignado_a_id: gabriel.id },
+    actorGabriel
+  );
+  const notifUpd = await notifyOnSolicitudUpdated({
+    repo,
+    before: solicitud,
+    after: afterUpdate,
+    autor: actorGabriel
+  });
+  assert.equal(notifUpd.notified, true);
+  assert.deepEqual(notifUpd.changes.sort(), ['prioridad', 'responsable']);
+  assert.ok(notifUpd.recipients.includes('operario@donyeyo.com.ar'));
+  assert.ok(notifUpd.recipients.includes('jefe.produccion@donyeyo.com.ar'));
+  assert.ok(notifUpd.teams !== null);
+
+  // Conteo de pendientes de aprobación por rol
+  const pendingOp = await repo.countPendingApprovalsForUser(actorOperario);
+  const pendingJefe = await repo.countPendingApprovalsForUser(actorJefe);
+  assert.equal(pendingOp, 0);
+  assert.ok(pendingJefe >= 1);
 });
