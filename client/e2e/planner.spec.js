@@ -51,6 +51,8 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
       expect(hasOverflow).toBe(false);
     } else {
       await expect(page.getByLabel('Filtrar por asignado')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Fecha ingreso' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Última mod.' })).toBeVisible();
       await page.getByRole('button', { name: 'Expandir novedades' }).first().click();
       await expect(page.getByTestId('accordion-detail-1')).toContainText('Avance inicial OK');
       // Verificar edición inline de asignado en la grilla de solicitudes
@@ -154,5 +156,44 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
 
     await page.locator('.dy-login-theme-toggle').click();
     await expect(page.locator('body')).toHaveClass(/dark-theme/);
+  });
+
+  test('Formulario simplificado para usuario solicitante: botonera sin preselección y lookup predictivo con área nueva', async ({ page }) => {
+    await setupMockApi(page, { userRoleMode: 'solicitante' });
+    await page.goto('/nueva-solicitud');
+
+    // Paso 1: ninguna opción preseleccionada y botón Continuar deshabilitado hasta elegir ambas
+    await expect(page.getByTestId('simple-request-step1')).toBeVisible();
+    const continueBtn = page.getByTestId('simple-step1-continue');
+    await expect(continueBtn).toBeDisabled();
+
+    await page.getByTestId('choice-equipo-software').click();
+    await expect(continueBtn).toBeDisabled();
+
+    await page.getByTestId('choice-modalidad-soporte').click();
+    await expect(continueBtn).toBeEnabled();
+    await continueBtn.click();
+
+    // Paso 2: solo Área (lookup predictivo), Prioridad, Título, Descripción y Adjuntos
+    await expect(page.getByTestId('simple-request-step2')).toBeVisible();
+    await expect(page.locator('#nivel-jerarquia')).toHaveCount(0);
+    await expect(page.locator('#fecha-necesidad')).toHaveCount(0);
+    await expect(page.locator('#solucion-propuesta')).toHaveCount(0);
+
+    const areaInput = page.locator('#area-lookup-input');
+    await areaInput.click();
+    await expect(page.getByTestId('area-lookup-dropdown')).toBeVisible();
+    await areaInput.fill('Calidad y Laboratorio');
+    await page.getByText(/Usar nueva área/i).dispatchEvent('mousedown');
+
+    await page.locator('#simple-prioridad').selectOption('alta');
+    await page.locator('#simple-titulo').fill('Error al cargar análisis de calidad');
+    await page.locator('#simple-descripcion').fill('No permite guardar el certificado del lote.');
+    await page.getByRole('button', { name: 'Enviar Solicitud' }).click();
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Entendido' }).click();
+    await expect(page.getByText('Error al cargar análisis de calidad')).toBeVisible();
   });
 });

@@ -1,16 +1,29 @@
-export async function setupMockApi(page) {
-  const user = {
-    id: 1,
-    email: 'gabriel@donyeyo.com.ar',
-    nombre: 'Gabriel Tonelli',
-    area_id: 1,
-    area_nombre: 'Sistemas y Tecnología',
-    roles: ['sysadmin', 'proyectos', 'software'],
-    rol: 'sysadmin',
-    es_equipo_sistemas: true,
-    es_lider: true,
-    activo: true
-  };
+export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
+  const user = userRoleMode === 'solicitante'
+    ? {
+        id: 5,
+        email: 'operario@donyeyo.com.ar',
+        nombre: 'Ana Martínez',
+        area_id: 2,
+        area_nombre: 'Producción y Planta',
+        roles: ['solicitante'],
+        rol: 'solicitante',
+        es_equipo_sistemas: false,
+        es_lider: false,
+        activo: true
+      }
+    : {
+        id: 1,
+        email: 'gabriel@donyeyo.com.ar',
+        nombre: 'Gabriel Tonelli',
+        area_id: 1,
+        area_nombre: 'Sistemas y Tecnología',
+        roles: ['sysadmin', 'proyectos', 'software'],
+        rol: 'sysadmin',
+        es_equipo_sistemas: true,
+        es_lider: true,
+        activo: true
+      };
 
   const user2 = {
     id: 2,
@@ -128,6 +141,8 @@ export async function setupMockApi(page) {
       titulo: 'Implementación Portal DY Planner',
       descripcion: 'Portal unificado de soporte y proyectos.',
       horas_registradas: 12,
+      creado_en: '2026-12-16 09:15:00',
+      actualizado_en: '2026-12-17 18:30:00',
       cantidad_novedades: 1,
       datos_dinamicos_json: { sistema_afectado: 'DY Shigma' },
       subtareas: [],
@@ -167,6 +182,8 @@ export async function setupMockApi(page) {
       titulo: 'Consulta permisos carpeta compartida',
       descripcion: 'Sin asignar todavía para probar filtro.',
       horas_registradas: 0,
+      creado_en: '2026-12-17 11:00:00',
+      actualizado_en: '2026-12-17 11:00:00',
       cantidad_novedades: 0,
       datos_dinamicos_json: {},
       subtareas: [],
@@ -243,6 +260,15 @@ export async function setupMockApi(page) {
 
     if (path === '/solicitudes' && method === 'POST') {
       const body = req.postDataJSON();
+      let resolvedAreaId = body.area_id || null;
+      let resolvedAreaNombre = catalogos.areas.find((a) => a.id === resolvedAreaId)?.nombre || 'General';
+      if (!resolvedAreaId && body.area_nombre) {
+        const newArea = { id: catalogos.areas.length + 1, codigo: 'NUEVA', nombre: body.area_nombre, activo: true };
+        catalogos.areas.push(newArea);
+        resolvedAreaId = newArea.id;
+        resolvedAreaNombre = newArea.nombre;
+      }
+      const nowStr = '2026-12-18 16:00:00';
       const created = {
         id: solicitudes.length + 1,
         codigo: `DY-000${solicitudes.length + 1}`,
@@ -250,8 +276,8 @@ export async function setupMockApi(page) {
         tipo_solicitud_id: body.tipo_solicitud_id,
         tipo_nombre: catalogos.tipos_solicitud.find((t) => t.id === body.tipo_solicitud_id)?.nombre || 'Soporte',
         tipo_categoria: 'hardware',
-        area_id: body.area_id || 1,
-        area_nombre: 'Producción y Planta',
+        area_id: resolvedAreaId,
+        area_nombre: resolvedAreaNombre,
         estado_id: 1,
         estado_nombre: 'Nueva',
         estado_color: '#64748b',
@@ -259,12 +285,14 @@ export async function setupMockApi(page) {
         prioridad_sistemas: null,
         estado_aprobacion: 'no_requerida',
         requiere_aprobacion: false,
-        solicitante_nombre: 'Gabriel Tonelli',
+        solicitante_nombre: user.nombre,
         asignado_a_id: null,
         asignado_nombre: null,
         titulo: body.titulo,
         descripcion: body.descripcion,
         horas_registradas: 0,
+        creado_en: nowStr,
+        actualizado_en: nowStr,
         cantidad_novedades: 0,
         datos_dinamicos_json: body.datos_dinamicos_json || {},
         subtareas: [],

@@ -607,7 +607,36 @@ class MysqlRepository {
       throw err;
     }
 
-    const areaId = data.area_id ?? currentUser.area_id ?? null;
+    let areaId = data.area_id ?? currentUser.area_id ?? null;
+    if (!data.area_id && data.area_nombre && String(data.area_nombre).trim()) {
+      const cleanName = String(data.area_nombre).trim();
+      const [existingAreas] = await pool.query(
+        `SELECT id FROM ${tbl('areas')} WHERE LOWER(nombre) = LOWER(?) LIMIT 1`,
+        [cleanName]
+      );
+      if (existingAreas.length > 0) {
+        areaId = existingAreas[0].id;
+      } else {
+        const baseCode = cleanName
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-zA-Z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .toUpperCase()
+          .slice(0, 28) || 'AREA';
+        let finalCode = baseCode;
+        let suffix = 1;
+        // Garantizar código único incluso si ya existe un área con prefijo similar
+        while (true) {
+          const [codeRows] = await pool.query(`SELECT id FROM ${tbl('areas')} WHERE codigo = ? LIMIT 1`, [finalCode]);
+          if (codeRows.length === 0) break;
+          suffix += 1;
+          finalCode = `${baseCode.slice(0, 24)}_${suffix}`;
+        }
+        const createdArea = await this.createArea({ codigo: finalCode, nombre: cleanName }, currentUser.email);
+        areaId = createdArea.id;
+      }
+    }
     const evalAprob = await this.evaluateApprovalRequirement({
       usuarioId: currentUser.id,
       areaId,

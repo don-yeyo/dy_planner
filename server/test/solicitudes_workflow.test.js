@@ -36,7 +36,31 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
   assert.equal(solicitud.prioridad_sistemas, null);
   assert.ok(notificadores.some((n) => n.email === 'jefe.produccion@donyeyo.com.ar'));
 
-  // 2. Solicitante no puede fijar prioridad_sistemas
+  // 2. Creación con área nueva escrita en lookup (area_nombre) por usuario solicitante
+  const { solicitud: solAreaNueva } = await repo.createSolicitud({
+    titulo: 'Calibración balanza laboratorio',
+    descripcion: 'Solicito revisión periódica de balanza analítica.',
+    tipo_solicitud_id: 2,
+    area_id: null,
+    area_nombre: 'Control de Calidad',
+    prioridad_usuario: 'media'
+  }, actorOperario);
+  assert.equal(solAreaNueva.area_nombre, 'Control de Calidad');
+
+  // Segunda solicitud con el mismo area_nombre reutiliza el área existente sin duplicar
+  const areasAntes = (await repo.listAreas()).length;
+  const { solicitud: solAreaReuso } = await repo.createSolicitud({
+    titulo: 'Etiquetadora laboratorio',
+    descripcion: 'Configurar formato de etiquetas.',
+    tipo_solicitud_id: 2,
+    area_id: null,
+    area_nombre: 'control de calidad',
+    prioridad_usuario: 'baja'
+  }, actorOperario);
+  assert.equal(solAreaReuso.area_id, solAreaNueva.area_id);
+  assert.equal((await repo.listAreas()).length, areasAntes);
+
+  // 3. Solicitante no puede fijar prioridad_sistemas
   await assert.rejects(
     () => repo.updateSolicitud(solicitud.id, { prioridad_sistemas: 'critica' }, actorOperario),
     /equipo operativo/i

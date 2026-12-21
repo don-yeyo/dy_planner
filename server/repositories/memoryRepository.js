@@ -1111,7 +1111,30 @@ class MemoryRepository {
     const nextId = ++this.seq.solicitudes;
     const codigo = `${prefijo}-${String(nextId).padStart(4, '0')}`;
 
-    const areaId = data.area_id ?? currentUser.area_id ?? null;
+    let areaId = data.area_id ?? currentUser.area_id ?? null;
+    if (!data.area_id && data.area_nombre && String(data.area_nombre).trim()) {
+      const cleanName = String(data.area_nombre).trim();
+      const existingArea = this.areas.find((a) => a.nombre.trim().toLowerCase() === cleanName.toLowerCase());
+      if (existingArea) {
+        areaId = existingArea.id;
+      } else {
+        const baseCode = cleanName
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-zA-Z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .toUpperCase()
+          .slice(0, 28) || 'AREA';
+        let finalCode = baseCode;
+        let suffix = 1;
+        while (this.areas.some((a) => a.codigo === finalCode)) {
+          suffix += 1;
+          finalCode = `${baseCode.slice(0, 24)}_${suffix}`;
+        }
+        const createdArea = await this.createArea({ codigo: finalCode, nombre: cleanName }, currentUser.email);
+        areaId = createdArea.id;
+      }
+    }
     const evalAprob = await this.evaluateApprovalRequirement({
       usuarioId: currentUser.id,
       areaId,

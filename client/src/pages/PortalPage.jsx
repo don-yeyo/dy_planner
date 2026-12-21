@@ -8,6 +8,22 @@ import { ResponsiveTable } from '../components/ResponsiveTable';
 import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge } from '../components/Badges';
 import { UserAvatar } from '../components/UserAvatar';
 
+function formatDateTime(val) {
+  if (!val) return '-';
+  const raw = String(val).trim();
+  const normalized = raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`;
+  const d = new Date(normalized);
+  if (Number.isNaN(d.getTime())) return raw;
+  return d.toLocaleString('es-AR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  });
+}
+
 export function PortalPage() {
   const { isSystemsTeam, isLeader } = useAuth();
   const { showPrompt, showAlert } = useDialog();
@@ -367,6 +383,22 @@ export function PortalPage() {
       }
     },
     { key: 'solicitante_nombre', label: 'Solicitante', hideMobile: true, sortable: true },
+    {
+      key: 'creado_en',
+      label: 'Fecha ingreso',
+      hideMobile: true,
+      sortable: true,
+      sortValue: (r) => r.creado_en || '',
+      render: (r) => <span style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>{formatDateTime(r.creado_en)}</span>
+    },
+    {
+      key: 'actualizado_en',
+      label: 'Última mod.',
+      hideMobile: true,
+      sortable: true,
+      sortValue: (r) => r.actualizado_en || '',
+      render: (r) => <span style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>{formatDateTime(r.actualizado_en)}</span>
+    },
     {
       key: 'asignado_nombre',
       label: 'Asignado',
