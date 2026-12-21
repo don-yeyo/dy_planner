@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { PlusCircle, Columns3, CheckCircle2, AlertTriangle, Clock } from 'lucide-react';
 import { plannerApi } from '../services/api';
@@ -7,22 +7,51 @@ import { EstadoBadge, PriorityBadge, NivelBadge } from '../components/Badges';
 import { EstadoPieChart } from '../components/EstadoPieChart';
 import { formatHumanDate } from '../utils/dates';
 
+function computeRangeDates(preset) {
+  const now = new Date();
+  const hasta = now.toISOString().slice(0, 10);
+  const start = new Date(now.getTime());
+  if (preset === '1w') start.setDate(start.getDate() - 7);
+  else if (preset === '1m') start.setMonth(start.getMonth() - 1);
+  else if (preset === '3m') start.setMonth(start.getMonth() - 3);
+  else if (preset === '6m') start.setMonth(start.getMonth() - 6);
+  else start.setFullYear(start.getFullYear() - 1);
+  return { desde: start.toISOString().slice(0, 10), hasta };
+}
+
 export function DashboardPage() {
   const { user, canViewManagement, activeTeam } = useAuth();
   const navigate = useNavigate();
+  const defaultRange = useMemo(() => computeRangeDates('1y'), []);
+  const [rangePreset, setRangePreset] = useState('1y');
+  const [customDesde, setCustomDesde] = useState(defaultRange.desde);
+  const [customHasta, setCustomHasta] = useState(defaultRange.hasta);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    setLoading(true);
-    const params = activeTeam && activeTeam !== 'todos' ? { equipo_sistemas: activeTeam } : {};
-    plannerApi.getDashboard(params)
-      .then(setData)
-      .catch(() => setData(null))
-      .finally(() => setLoading(false));
-  }, [activeTeam]);
+  const effectiveRange = useMemo(() => {
+    if (rangePreset === 'custom') return { desde: customDesde, hasta: customHasta };
+    return computeRangeDates(rangePreset);
+  }, [rangePreset, customDesde, customHasta]);
 
-  if (loading) return <div className="card">Cargando tablero de inicio...</div>;
+  useEffect(() => {
+    if (!effectiveRange.desde || !effectiveRange.hasta) return;
+    let active = true;
+    setLoading((prev) => (data ? prev : true));
+    const params = {
+      desde: effectiveRange.desde,
+      hasta: effectiveRange.hasta,
+      ...(activeTeam && activeTeam !== 'todos' ? { equipo_sistemas: activeTeam } : {})
+    };
+    plannerApi.getDashboard(params)
+      .then((res) => { if (active) setData(res); })
+      .catch(() => { if (active) setData(null); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTeam, effectiveRange.desde, effectiveRange.hasta]);
+
+  if (loading && !data) return <div className="card">Cargando tablero de inicio...</div>;
   if (!data) return <div className="card">No se pudo cargar el dashboard.</div>;
 
   return (
@@ -31,10 +60,53 @@ export function DashboardPage() {
         <div>
           <h1 className="page-title">Hola, {user?.nombre}</h1>
           <p className="page-subtitle">
-            Resumen integral de solicitudes, soporte y proyectos
+            Resumen de solicitudes del {formatHumanDate(effectiveRange.desde)} al {formatHumanDate(effectiveRange.hasta)}
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <select
+            className="form-control"
+            style={{ width: 'auto', minWidth: 165 }}
+            aria-label="Rango de fechas del Dashboard"
+            data-testid="dashboard-range-select"
+            value={rangePreset}
+            onChange={(e) => {
+              const next = e.target.value;
+              setRangePreset(next);
+              if (next !== 'custom') {
+                const computed = computeRangeDates(next);
+                setCustomDesde(computed.desde);
+                setCustomHasta(computed.hasta);
+              }
+            }}
+          >
+            <option value="1w">Última semana</option>
+            <option value="1m">Último mes</option>
+            <option value="3m">Último trimestre</option>
+            <option value="6m">Último semestre</option>
+            <option value="1y">Último año</option>
+            <option value="custom">Fechas específicas</option>
+          </select>
+          {rangePreset === 'custom' && (
+            <>
+              <input
+                type="date"
+                className="form-control"
+                style={{ width: 'auto' }}
+                aria-label="Fecha desde"
+                value={customDesde}
+                onChange={(e) => setCustomDesde(e.target.value)}
+              />
+              <input
+                type="date"
+                className="form-control"
+                style={{ width: 'auto' }}
+                aria-label="Fecha hasta"
+                value={customHasta}
+                onChange={(e) => setCustomHasta(e.target.value)}
+              />
+            </>
+          )}
           <Link to="/nueva-solicitud" className="btn btn-primary">
             <PlusCircle size={17} /> Nueva Solicitud
           </Link>

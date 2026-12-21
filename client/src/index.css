@@ -1917,79 +1917,193 @@ textarea.form-control {
   }
 }
 
-/* PrioritySelect unificado con colores de badge */
-.priority-select {
-  appearance: auto;
-  border-radius: var(--radius-pill);
+/* PrioritySelect custom accesible con alto contraste en claro y oscuro */
+.priority-select-wrap {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+  min-width: 132px;
+}
+
+.priority-select-wrap.compact {
+  width: auto;
+  min-width: 112px;
+}
+
+.priority-select-trigger {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-radius: 10px;
   border: 1px solid var(--border);
-  padding: 5px 12px;
-  font-size: 0.82rem;
-  font-weight: 700;
+  padding: 5px 10px;
+  min-height: 36px;
+  background-color: var(--surface);
+  color: var(--text-strong);
   cursor: pointer;
-  min-height: 34px;
-  background-color: var(--surface-hover);
-  color: var(--text);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.priority-select:focus {
+.priority-select-trigger:hover:not(:disabled) {
+  background-color: var(--surface-hover);
+}
+
+.priority-select-trigger:focus {
   outline: none;
-  box-shadow: 0 0 0 3px rgba(13, 44, 92, 0.16);
+  box-shadow: 0 0 0 3px rgba(13, 44, 92, 0.18);
+}
+
+.dark-theme .priority-select-trigger:focus {
+  box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.25);
 }
 
 .priority-select-compact {
-  min-height: 26px;
-  padding: 2px 8px;
-  font-size: 0.74rem;
+  min-height: 28px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
 }
 
 .priority-select-critica {
-  background-color: rgba(228, 5, 33, 0.14);
-  color: #b91c1c;
   border-color: rgba(228, 5, 33, 0.45);
 }
 
-.dark-theme .priority-select-critica {
-  background-color: rgba(228, 5, 33, 0.22);
-  color: #fca5a5;
-}
-
 .priority-select-alta {
-  background-color: rgba(245, 158, 11, 0.18);
-  color: #b45309;
   border-color: rgba(217, 119, 6, 0.45);
 }
 
-.dark-theme .priority-select-alta {
-  background-color: rgba(245, 158, 11, 0.22);
-  color: #fbbf24;
-}
-
 .priority-select-media {
-  background-color: rgba(2, 132, 199, 0.14);
-  color: #0369a1;
   border-color: rgba(2, 132, 199, 0.45);
 }
 
-.dark-theme .priority-select-media {
-  background-color: rgba(2, 132, 199, 0.22);
-  color: #7dd3fc;
-}
-
 .priority-select-baja {
-  background-color: rgba(16, 185, 129, 0.15);
-  color: #047857;
   border-color: rgba(5, 150, 105, 0.45);
 }
 
-.dark-theme .priority-select-baja {
-  background-color: rgba(16, 185, 129, 0.22);
-  color: #6ee7b7;
+.priority-select-empty {
+  border-color: var(--border);
 }
 
-.priority-select-empty {
-  background-color: var(--surface-hover);
+.priority-select-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 100%;
+  width: max-content;
+  z-index: 60;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.priority-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-strong);
+  cursor: pointer;
+  text-align: left;
+}
+
+.priority-select-option:hover,
+.priority-select-option.selected {
+  background: var(--surface-hover);
+}
+
+.dark-theme .badge-critica {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fecaca;
+}
+
+.dark-theme .badge-alta {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+}
+
+.dark-theme .badge-media {
+  background: rgba(56, 189, 248, 0.22);
+  color: #bae6fd;
+}
+
+.dark-theme .badge-baja {
+  background: rgba(16, 185, 129, 0.22);
+  color: #a7f3d0;
+}
+
+.epic-tag-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+}
+
+.epic-tag-btn {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.epic-tag-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 1px 2px;
+  border-radius: 999px;
+  opacity: 0.75;
+}
+
+.epic-tag-remove:hover {
+  opacity: 1;
+  background: rgba(228, 5, 33, 0.16);
+  color: #dc2626;
+}
+
+.comment-edited-tag {
+  font-size: 0.7rem;
   color: var(--text-muted);
+  font-style: italic;
+  margin-left: 5px;
+}
+
+.comment-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 6px;
+}
+
+.comment-edit-btn:hover {
+  color: var(--primary);
+  background: var(--surface-hover);
 }
 
 /* Gráfico de torta (Dashboard) */

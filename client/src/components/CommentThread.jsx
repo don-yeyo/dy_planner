@@ -1,9 +1,28 @@
 import { useRef, useState } from 'react';
-import { Bold, Underline, Paperclip, Send, Lock, Download, X, History } from 'lucide-react';
+import { Bold, Underline, Paperclip, Send, Lock, Download, X, History, Pencil, Check } from 'lucide-react';
 import { plannerApi } from '../services/api';
+import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { formatHumanDateTime } from '../utils/dates';
 import { RichTextContent } from './RichTextContent';
+
+const SYSTEM_NOV_TYPES = new Set(['sistema', 'cambio_estado', 'aprobacion']);
+const EDIT_WINDOW_MS = 6 * 60 * 60 * 1000;
+
+function canEditComment(nov, currentUserId) {
+  if (!nov || !currentUserId) return false;
+  if (SYSTEM_NOV_TYPES.has(nov.tipo_novedad)) return false;
+  if (Number(nov.autor_id) !== Number(currentUserId)) return false;
+  const createdMs = new Date(nov.creado_en).getTime();
+  if (!Number.isFinite(createdMs)) return false;
+  return Date.now() - createdMs <= EDIT_WINDOW_MS;
+}
+
+function isCommentEdited(nov) {
+  if (nov.editado) return true;
+  if (!nov.actualizado_en || !nov.creado_en) return false;
+  return new Date(nov.actualizado_en).getTime() - new Date(nov.creado_en).getTime() > 1500;
+}
 
 function wrapSelection(textarea, marker, currentValue, onChange) {
   if (!textarea) {
@@ -39,14 +58,40 @@ export function CommentThread({
   isSystemsTeam = false,
   compact = false
 }) {
+  const { user } = useAuth();
   const { showAlert } = useDialog();
   const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
+  const editTextareaRef = useRef(null);
 
   const [text, setText] = useState('');
   const [tipoNovedad, setTipoNovedad] = useState(isSystemsTeam ? 'respuesta_sistemas' : 'mensaje_usuario');
   const [files, setFiles] = useState([]);
   const [sending, setSending] = useState(false);
+
+  const [editingNovId, setEditingNovId] = useState(null);
+  const [editingText, setEditingText] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const handleSaveEdit = async (novId) => {
+    const clean = editingText.trim();
+    if (!clean) return;
+    setSavingEdit(true);
+    try {
+      await plannerApi.updateNovedad(solicitudId, novId, { contenido: clean });
+      setEditingNovId(null);
+      setEditingText('');
+      await onCommentAdded?.();
+    } catch (err) {
+      await showAlert({
+        title: 'No se pudo editar el comentario',
+        message: err?.response?.data?.error || err.message,
+        variant: 'warning'
+      });
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const hiddenCount = Math.max(0, Number(totalCount || 0) - novedades.length);
 
@@ -164,12 +209,79 @@ export function CommentThread({
                     </span>
                   )}
                 </span>
-                <span className="comment-date">{formatHumanDateTime(nov.creado_en)}</span>
+                <span className="comment-date" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span>
+                    {formatHumanDateTime(nov.creado_en)}
+                    {isCommentEdited(nov) && <span className="comment-edited-tag">(editado)</span>}
+                  </span>
+                  {canEditComment(nov, user?.id) && editingNovId !== nov.id && (
+                    <button
+                      type="button"
+                      className="comment-edit-btn"
+                      data-testid={`edit-comment-${nov.id}`}
+                      onClick={() => {
+                        setEditingNovId(nov.id);
+                        setEditingText(nov.contenido || '');
+                      }}
+                      title="Editar comentario (disponible hasta 6 hs)"
+                    >
+                      <Pencil size={11} /> Editar
+                    </button>
+                  )}
+                </span>
               </div>
 
-              <div className="comment-body">
-                <RichTextContent text={nov.contenido} />
-              </div>
+              {editingNovId === nov.id ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                  <textarea
+                    ref={editTextareaRef}
+                    className="form-control"
+                    rows={2}
+                    value={editingText}
+                    onChange={(e) => setEditingText(e.target.value)}
+                    aria-label="Editar comentario"
+                  />
+                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      className="comment-tool-btn"
+                      title="Negrita"
+                      onClick={() => wrapSelection(editTextareaRef.current, '**', editingText, setEditingText)}
+                    >
+                      <Bold size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="comment-tool-btn"
+                      title="Subrayado"
+                      onClick={() => wrapSelection(editTextareaRef.current, '__', editingText, setEditingText)}
+                    >
+                      <Underline size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setEditingNovId(null)}
+                      disabled={savingEdit}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      data-testid={`save-edit-comment-${nov.id}`}
+                      onClick={() => handleSaveEdit(nov.id)}
+                      disabled={savingEdit || !editingText.trim()}
+                    >
+                      <Check size={13} /> {savingEdit ? 'Guardando...' : 'Guardar'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="comment-body">
+                  <RichTextContent text={nov.contenido} />
+                </div>
+              )}
 
               {nov.url_referencia && (
                 <div style={{ marginTop: 4, fontSize: '0.78rem' }}>

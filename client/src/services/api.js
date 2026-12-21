@@ -9,10 +9,39 @@ export const api = axios.create({
   timeout: 25000
 });
 
+const CATALOGOS_TTL_MS = 30000;
+let catalogosCache = null;
+let catalogosCacheExp = 0;
+let catalogosInflight = null;
+
+export function invalidateCatalogosCache() {
+  catalogosCache = null;
+  catalogosCacheExp = 0;
+  catalogosInflight = null;
+}
+
 export const plannerApi = {
   getMe: () => api.get('/me').then((r) => r.data.user),
   getDashboard: (params = {}) => api.get('/dashboard', { params }).then((r) => r.data),
-  getCatalogos: () => api.get('/catalogos').then((r) => r.data),
+  getCatalogos: ({ force = false } = {}) => {
+    if (!force && catalogosCache && Date.now() < catalogosCacheExp) {
+      return Promise.resolve(catalogosCache);
+    }
+    if (!force && catalogosInflight) {
+      return catalogosInflight;
+    }
+    catalogosInflight = api
+      .get('/catalogos')
+      .then((r) => {
+        catalogosCache = r.data;
+        catalogosCacheExp = Date.now() + CATALOGOS_TTL_MS;
+        return r.data;
+      })
+      .finally(() => {
+        catalogosInflight = null;
+      });
+    return catalogosInflight;
+  },
   listDevUsers: () => api.get('/dev/users').then((r) => r.data.items),
   impersonateDevUser: (payload) => api.post('/dev/impersonate', payload).then((r) => r.data),
 
@@ -33,6 +62,8 @@ export const plannerApi = {
   addRelacion: (id, payload) => api.post(`/solicitudes/${id}/relaciones`, payload).then((r) => r.data.relacion),
   deleteRelacion: (id, relId) => api.delete(`/solicitudes/${id}/relaciones/${relId}`).then((r) => r.data),
   addNovedad: (id, payload) => api.post(`/solicitudes/${id}/novedades`, payload).then((r) => r.data),
+  updateNovedad: (id, novedadId, payload) =>
+    api.patch(`/solicitudes/${id}/novedades/${novedadId}`, payload).then((r) => r.data.novedad),
   uploadAdjuntos: (id, formData) =>
     api.post(`/solicitudes/${id}/adjuntos`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
@@ -41,9 +72,9 @@ export const plannerApi = {
     api.get(`/solicitudes/adjuntos/${adjuntoId}/download`, { responseType: 'blob' }),
 
   listSprints: (params = {}) => api.get('/sprints', { params }).then((r) => r.data.items),
-  createSprint: (payload) => api.post('/sprints', payload).then((r) => r.data.sprint),
-  iniciarSprint: (id) => api.post(`/sprints/${id}/iniciar`).then((r) => r.data.sprint),
-  cerrarSprint: (id) => api.post(`/sprints/${id}/cerrar`).then((r) => r.data.sprint),
+  createSprint: (payload) => api.post('/sprints', payload).then((r) => { invalidateCatalogosCache(); return r.data.sprint; }),
+  iniciarSprint: (id) => api.post(`/sprints/${id}/iniciar`).then((r) => { invalidateCatalogosCache(); return r.data.sprint; }),
+  cerrarSprint: (id) => api.post(`/sprints/${id}/cerrar`).then((r) => { invalidateCatalogosCache(); return r.data.sprint; }),
 
   getKanban: (params = {}) => api.get('/kanban', { params }).then((r) => r.data),
   moverKanban: (payload) => api.patch('/kanban/mover', payload).then((r) => r.data.solicitud),
@@ -70,26 +101,26 @@ export const plannerApi = {
   testPush: () => api.post('/notifications/test-push').then((r) => r.data),
 
   listUsuarios: () => api.get('/usuarios').then((r) => r.data.items),
-  createUsuario: (payload) => api.post('/usuarios', payload).then((r) => r.data.usuario),
-  updateUsuario: (id, payload) => api.patch(`/usuarios/${id}`, payload).then((r) => r.data.usuario),
-  deleteUsuario: (id) => api.delete(`/usuarios/${id}`).then((r) => r.data),
+  createUsuario: (payload) => api.post('/usuarios', payload).then((r) => { invalidateCatalogosCache(); return r.data.usuario; }),
+  updateUsuario: (id, payload) => api.patch(`/usuarios/${id}`, payload).then((r) => { invalidateCatalogosCache(); return r.data.usuario; }),
+  deleteUsuario: (id) => api.delete(`/usuarios/${id}`).then((r) => { invalidateCatalogosCache(); return r.data; }),
   listNotificadores: () => api.get('/notificadores').then((r) => r.data.items),
   saveNotificador: (payload) => api.post('/notificadores', payload).then((r) => r.data.notificador),
   deleteNotificador: (id) => api.delete(`/notificadores/${id}`).then((r) => r.data),
   listReglasAprobacion: () => api.get('/reglas-aprobacion').then((r) => r.data.items),
   createReglaAprobacion: (payload) => api.post('/reglas-aprobacion', payload).then((r) => r.data.regla),
   deleteReglaAprobacion: (id) => api.delete(`/reglas-aprobacion/${id}`).then((r) => r.data),
-  createArea: (payload) => api.post('/areas', payload).then((r) => r.data.area),
-  updateArea: (id, payload) => api.patch(`/areas/${id}`, payload).then((r) => r.data.area),
-  deleteArea: (id) => api.delete(`/areas/${id}`).then((r) => r.data),
-  createTipoSolicitud: (payload) => api.post('/tipos-solicitud', payload).then((r) => r.data.tipo),
-  updateTipoSolicitud: (id, payload) => api.patch(`/tipos-solicitud/${id}`, payload).then((r) => r.data.tipo),
-  deleteTipoSolicitud: (id) => api.delete(`/tipos-solicitud/${id}`).then((r) => r.data),
+  createArea: (payload) => api.post('/areas', payload).then((r) => { invalidateCatalogosCache(); return r.data.area; }),
+  updateArea: (id, payload) => api.patch(`/areas/${id}`, payload).then((r) => { invalidateCatalogosCache(); return r.data.area; }),
+  deleteArea: (id) => api.delete(`/areas/${id}`).then((r) => { invalidateCatalogosCache(); return r.data; }),
+  createTipoSolicitud: (payload) => api.post('/tipos-solicitud', payload).then((r) => { invalidateCatalogosCache(); return r.data.tipo; }),
+  updateTipoSolicitud: (id, payload) => api.patch(`/tipos-solicitud/${id}`, payload).then((r) => { invalidateCatalogosCache(); return r.data.tipo; }),
+  deleteTipoSolicitud: (id) => api.delete(`/tipos-solicitud/${id}`).then((r) => { invalidateCatalogosCache(); return r.data; }),
   addTipoCampoOption: (tipoId, fieldKey, value) =>
-    api.post(`/tipos-solicitud/${tipoId}/campos/${fieldKey}/opciones`, { value }).then((r) => r.data.tipo),
+    api.post(`/tipos-solicitud/${tipoId}/campos/${fieldKey}/opciones`, { value }).then((r) => { invalidateCatalogosCache(); return r.data.tipo; }),
   updateTipoCampoOption: (tipoId, fieldKey, oldValue, newValue) =>
-    api.patch(`/tipos-solicitud/${tipoId}/campos/${fieldKey}/opciones`, { oldValue, newValue }).then((r) => r.data.tipo),
+    api.patch(`/tipos-solicitud/${tipoId}/campos/${fieldKey}/opciones`, { oldValue, newValue }).then((r) => { invalidateCatalogosCache(); return r.data.tipo; }),
   deleteTipoCampoOption: (tipoId, fieldKey, value) =>
-    api.delete(`/tipos-solicitud/${tipoId}/campos/${fieldKey}/opciones`, { data: { value } }).then((r) => r.data.tipo),
+    api.delete(`/tipos-solicitud/${tipoId}/campos/${fieldKey}/opciones`, { data: { value } }).then((r) => { invalidateCatalogosCache(); return r.data.tipo; }),
   listAuditoria: (params = {}) => api.get('/auditoria', { params }).then((r) => r.data.items)
 };
