@@ -16,10 +16,21 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
   const jefe = await repo.findUserByEmail('jefe.produccion@donyeyo.com.ar');
   const gabriel = await repo.findUserByEmail('gabriel@donyeyo.com.ar');
 
-  const hydrateActor = (u) => ({
-    ...u,
-    es_equipo_sistemas: u.roles.some((r) => ['sysadmin', 'hardware', 'software', 'helpdesk', 'proyectos'].includes(r))
-  });
+  const hydrateActor = (u) => {
+    const esSysadmin = u.roles.includes('sysadmin');
+    const esGerencia = u.roles.includes('gerencia');
+    const esHardware = u.roles.includes('hardware');
+    const esSoftware = u.roles.includes('software') || esSysadmin;
+    return {
+      ...u,
+      es_sysadmin: esSysadmin,
+      es_gerencia: esGerencia,
+      es_equipo_sistemas: esHardware || esSoftware,
+      equipo_sistemas: esHardware ? 'hardware' : esSoftware ? 'software' : null,
+      rol_base: esHardware ? 'hardware' : esSoftware ? 'software' : esGerencia ? 'gerencia' : u.roles.includes('responsable') ? 'responsable' : 'solicitante',
+      es_lider: u.roles.includes('responsable')
+    };
+  };
 
   const actorOperario = hydrateActor(operario);
   const actorJefe = hydrateActor(jefe);
@@ -239,11 +250,21 @@ test('Últimas 2 novedades en listado, pendientes de aprobación por rol y notif
   const jefe = await repo.findUserByEmail('jefe.produccion@donyeyo.com.ar');
   const gabriel = await repo.findUserByEmail('gabriel@donyeyo.com.ar');
 
-  const hydrateActor = (u) => ({
-    ...u,
-    es_equipo_sistemas: u.roles.some((r) => ['sysadmin', 'hardware', 'software', 'helpdesk', 'proyectos'].includes(r)),
-    es_lider: u.roles.includes('responsable')
-  });
+  const hydrateActor = (u) => {
+    const esSysadmin = u.roles.includes('sysadmin');
+    const esGerencia = u.roles.includes('gerencia');
+    const esHardware = u.roles.includes('hardware');
+    const esSoftware = u.roles.includes('software') || esSysadmin;
+    return {
+      ...u,
+      es_sysadmin: esSysadmin,
+      es_gerencia: esGerencia,
+      es_equipo_sistemas: esHardware || esSoftware,
+      equipo_sistemas: esHardware ? 'hardware' : esSoftware ? 'software' : null,
+      rol_base: esHardware ? 'hardware' : esSoftware ? 'software' : esGerencia ? 'gerencia' : u.roles.includes('responsable') ? 'responsable' : 'solicitante',
+      es_lider: u.roles.includes('responsable')
+    };
+  };
 
   const actorOperario = hydrateActor(operario);
   const actorJefe = hydrateActor(jefe);
@@ -309,4 +330,112 @@ test('Últimas 2 novedades en listado, pendientes de aprobación por rol y notif
   const pendingJefe = await repo.countPendingApprovalsForUser(actorJefe);
   assert.equal(pendingOp, 0);
   assert.ok(pendingJefe >= 1);
+});
+
+test('Equipos independientes, opción A de aprobaciones, Gerencia, visibilidad cruzada y derivación', async () => {
+  const repo = new MemoryRepository();
+  const operario = await repo.findUserByEmail('operario@donyeyo.com.ar');
+  const jefe = await repo.findUserByEmail('jefe.produccion@donyeyo.com.ar');
+  const tecnico = await repo.findUserByEmail('soporte@donyeyo.com.ar');
+  const dev = await repo.findUserByEmail('dev@donyeyo.com.ar');
+  const gerencia = await repo.findUserByEmail('gerencia@donyeyo.com.ar');
+  const gabriel = await repo.findUserByEmail('gabriel@donyeyo.com.ar');
+
+  const hydrate = (u) => {
+    const esSysadmin = u.roles.includes('sysadmin');
+    const esGerencia = u.roles.includes('gerencia');
+    const esHardware = u.roles.includes('hardware');
+    const esSoftware = u.roles.includes('software') || esSysadmin;
+    return {
+      ...u,
+      es_sysadmin: esSysadmin,
+      es_gerencia: esGerencia,
+      es_equipo_sistemas: esHardware || esSoftware,
+      equipo_sistemas: esHardware ? 'hardware' : esSoftware ? 'software' : null,
+      rol_base: esHardware ? 'hardware' : esSoftware ? 'software' : esGerencia ? 'gerencia' : u.roles.includes('responsable') ? 'responsable' : 'solicitante',
+      es_lider: u.roles.includes('responsable')
+    };
+  };
+
+  const aOp = hydrate(operario);
+  const aJefe = hydrate(jefe);
+  const aHw = hydrate(tecnico);
+  const aSw = hydrate(dev);
+  const aGer = hydrate(gerencia);
+  const aSys = hydrate(gabriel);
+
+  // Opción A: solo solicitante requiere aprobación de área; responsable/gerencia/hardware/software/sysadmin NO
+  const { solicitud: sOp } = await repo.createSolicitud({
+    titulo: 'Solicitud de operario pendiente',
+    descripcion: 'Debe requerir aprobación de su responsable o Gerencia.',
+    tipo_solicitud_id: 1,
+    area_id: 2,
+    prioridad_usuario: 'alta'
+  }, aOp);
+  assert.equal(sOp.requiere_aprobacion, true);
+  assert.equal(sOp.estado_aprobacion, 'pendiente');
+
+  for (const [label, actor] of [['responsable', aJefe], ['gerencia', aGer], ['hardware', aHw], ['software', aSw], ['sysadmin', aSys]]) {
+    const { solicitud } = await repo.createSolicitud({
+      titulo: `Solicitud de ${label}`,
+      descripcion: 'No requiere aprobación de área.',
+      tipo_solicitud_id: 1,
+      area_id: actor.area_id || 1,
+      prioridad_usuario: 'media'
+    }, actor);
+    assert.equal(solicitud.requiere_aprobacion, false, `Rol ${label} no debería requerir aprobación`);
+    assert.equal(solicitud.estado_aprobacion, 'no_requerida');
+  }
+
+  // Gerencia puede aprobar solicitud pendiente de cualquier área
+  const aprobadaGer = await repo.approveSolicitud(sOp.id, true, 'Aprobada por Gerencia General', aGer);
+  assert.equal(aprobadaGer.estado_aprobacion, 'aprobada');
+
+  // Técnico (hardware) crea una solicitud dirigida a software -> debe poder verla marcada como otro equipo
+  const { solicitud: crossReq } = await repo.createSolicitud({
+    titulo: 'Automatización para reportes de redes',
+    descripcion: 'Creada por Técnico hacia Desarrollo.',
+    tipo_solicitud_id: 1,
+    equipo_sistemas: 'software',
+    area_id: 1,
+    prioridad_usuario: 'media'
+  }, aHw);
+  assert.equal(crossReq.equipo_sistemas, 'software');
+
+  const listaHw = await repo.listSolicitudes({}, aHw);
+  assert.ok(listaHw.some((x) => x.id === crossReq.id), 'Hardware debe ver solicitud propia creada hacia Software');
+
+  // Desarrollo asigna sprint + responsable de software y luego deriva a hardware
+  const swSprint = await repo.createSprint({
+    codigo: 'SPR-SW-TEST',
+    nombre: 'Sprint Software Test',
+    equipo_sistemas: 'software',
+    fecha_inicio: '2026-12-20',
+    fecha_fin: '2026-12-30'
+  }, aSw);
+  assert.equal(swSprint.estado, 'planificado');
+  await repo.updateSprint(swSprint.id, { estado: 'activo' }, aSw);
+
+  const hwSprint = await repo.createSprint({
+    codigo: 'SPR-HW-TEST',
+    nombre: 'Sprint Hardware Test',
+    equipo_sistemas: 'hardware',
+    fecha_inicio: '2026-12-20',
+    fecha_fin: '2026-12-30'
+  }, aHw);
+  await repo.updateSprint(hwSprint.id, { estado: 'activo' }, aHw);
+
+  // Activar sprint en hardware no cierra el sprint activo de software
+  const swSprintAfter = (await repo.listSprints({ equipo_sistemas: 'software' }, aSys)).find((s) => s.id === swSprint.id);
+  const hwSprintAfter = (await repo.listSprints({ equipo_sistemas: 'hardware' }, aSys)).find((s) => s.id === hwSprint.id);
+  assert.equal(swSprintAfter.estado, 'activo');
+  assert.equal(hwSprintAfter.estado, 'activo');
+
+  await repo.updateSolicitud(crossReq.id, { sprint_id: swSprint.id, asignado_a_id: dev.id }, aSw);
+  const derivada = await repo.updateSolicitud(crossReq.id, { equipo_sistemas: 'hardware' }, aSw);
+  assert.equal(derivada.equipo_sistemas, 'hardware');
+  assert.equal(derivada.sprint_id, null);
+  assert.equal(derivada.asignado_a_id, null);
+  const derivadaDetalle = await repo.getSolicitudById(crossReq.id, aSys);
+  assert.ok(derivadaDetalle.novedades.some((n) => n.tipo_novedad === 'sistema' && /derivad/i.test(n.contenido)));
 });

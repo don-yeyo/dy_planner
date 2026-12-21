@@ -22,6 +22,8 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.locator('.avatar-name')).toHaveCount(0);
     await expect(page.getByTestId('pending-approvals-badge')).toContainText('2');
     await expect(page.getByText('Hola, Gabriel Tonelli')).toBeVisible();
+    await expect(page.getByTestId('team-scope-selector')).toBeVisible();
+    await page.getByTestId('team-scope-selector').selectOption('software');
     await expect(page.getByText(/Sprint Activo:/)).toBeVisible();
     await expect(page.locator('body')).not.toContainText('T00:00:00.000Z');
     await expect(page.getByText(/2026/)).toBeVisible();
@@ -47,7 +49,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     expect(drawerScrollUnlocked).toBe(true);
 
     await page.getByTestId('drawer-toggle-btn').click();
-    await page.getByRole('link', { name: 'Mis Solicitudes' }).click();
+    await page.getByRole('link', { name: 'Solicitudes', exact: true }).click();
 
     // 4. Portal limpio: sin titular "Portal de Solicitudes", sin pestañas, sin "Abrir detalle completo", prioridades en 2 columnas y comentarios visibles
     await expect(page.getByRole('heading', { name: 'Portal de Solicitudes' })).toHaveCount(0);
@@ -158,6 +160,11 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await page.getByTestId('drawer-toggle-btn').click();
     await page.getByRole('link', { name: 'Configuraciones' }).click();
     await expect(page.locator('#cfg-emails-periodicos')).toBeVisible();
+    await page.getByRole('button', { name: 'Usuarios y Rol' }).click();
+    await expect(page.getByLabel('Rol de Gabriel Tonelli')).toHaveValue('software');
+    await expect(page.getByLabel('Rol de Lucía Fernández')).toHaveValue('hardware');
+    await expect(page.getByLabel('Sysadmin')).toHaveCount(2); // solo Gabriel y Martín (software)
+
     await page.getByRole('button', { name: 'Catálogos y Listas' }).click();
     await expect(page.getByTestId('catalogos-listas-card')).toContainText('Sistema / Aplicación afectada');
     await expect(page.getByTestId('catalogos-listas-card')).toContainText('Cantidad de usuarios impactados');
@@ -197,6 +204,8 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
 
     // Paso 1: ninguna opción preseleccionada y botón Continuar deshabilitado hasta elegir ambas
     await expect(page.getByTestId('simple-request-step1')).toBeVisible();
+    await expect(page.getByTestId('simple-request-step1')).toContainText('Hardware, Redes e Infraestructura');
+    await expect(page.getByTestId('simple-request-step1')).not.toContainText('Hardware e Infraestructura');
     const continueBtn = page.getByTestId('simple-step1-continue');
     await expect(continueBtn).toBeDisabled();
 
@@ -254,5 +263,29 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.getByText('Implementación Portal DY Planner')).toBeVisible();
     await expect(page.getByTestId('comment-thread-1')).toContainText('Consulta inicial histórica');
     await expect(page.locator('body')).not.toContainText('T12:31:09.000Z');
+  });
+
+  test('Gerencia visualiza Dashboard, selector de equipo y Kanban en solo lectura sin Configuraciones ni Auditoría', async ({ page }) => {
+    await setupMockApi(page, { userRoleMode: 'gerencia' });
+    await page.goto('/');
+
+    await expect(page.getByText('Hola, Laura Giménez')).toBeVisible();
+    await expect(page.getByTestId('team-scope-selector')).toBeVisible();
+
+    await page.getByTestId('drawer-toggle-btn').click();
+    await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Solicitudes', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Tablero Kanban', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Backlog y Sprints', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Objetivos', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Informes y Gerencia', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Configuraciones', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Auditoría', exact: true })).toHaveCount(0);
+
+    await page.getByRole('link', { name: 'Tablero Kanban', exact: true }).click();
+    await expect(page.getByTestId('kanban-board')).toBeVisible();
+    await expect(page.getByText('Solo lectura · Gerencia')).toBeVisible();
+    await page.getByTestId('kanban-card-1').click();
+    await expect(page.getByTestId('solicitud-detail-modal')).toBeVisible();
   });
 });

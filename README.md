@@ -13,10 +13,14 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 ## Características Principales
 
 - **Autenticación Corporativa Microsoft 365 (Entra ID)**: SSO mediante `@azure/msal-react` en frontend y validación criptográfica JWKS RS256 en backend usando `@don-yeyo/security-kit`.
-- **RBAC Multi-Rol**: Un usuario puede combinar múltiples roles (`solicitante`, `responsable`, `sysadmin`, `hardware`, `software`, `helpdesk`, `proyectos`).
-- **Notificadores y Reglas de Aprobación**: Asociación de colaboradores con líderes/supervisores notificados ante nuevas solicitudes y respuestas, con aprobación obligatoria configurable por usuario, área o tipo de solicitud.
+- **Roles Exclusivos y Equipos Independientes**: Cada usuario posee un único rol base (`solicitante`, `responsable`, `hardware`, `software`, `gerencia`). El permiso `sysadmin` solo puede activarse como modificador sobre `software` (`Software y Consultoría`). Los dos equipos de Sistemas operan con tableros, sprints activos, backlog, objetivos, informes y auditoría independientes:
+  - **Software y Consultoría** (nombre corto: *Desarrollo*)
+  - **Hardware, Redes e Infraestructura** (nombre corto: *Técnico*)
+  - **Gerencia**: rol externo con acceso de solo lectura a todos los equipos (selector de equipo), Dashboard, Solicitudes, Kanban, Backlog/Sprints, Objetivos e Informes; puede crear solicitudes, comentar y aprobar/rechazar pendientes de cualquier área, sin acceso a Configuraciones ni Auditoría.
+  - **Derivación entre equipos**: los equipos de Sistemas pueden derivar una solicitud al otro equipo (se limpia el sprint y el asignado si no pertenece al equipo destino, y se deja registro automático). Si un técnico o desarrollador crea una solicitud dirigida al otro equipo, la ve marcada con su etiqueta diferenciada.
+- **Notificadores y Reglas de Aprobación (Opción A)**: Solo el rol **`solicitante`** genera solicitudes con aprobación de área obligatoria (`pendiente`), resoluble por su `responsable`, `gerencia` o el equipo de Sistemas/Sysadmin. Las solicitudes creadas por `responsable`, `gerencia`, `hardware`, `software` o `sysadmin` nacen en `no_requerida`.
 - **Formulario Simplificado para Solicitantes y Gestión Avanzada**:
-  - **Usuarios solicitantes:** wizard guiado en 2 pasos: primero selección obligatoria (sin valores preseleccionados) de equipo (*Software y Consultoría* vs *Hardware e Infraestructura*) y necesidad (*Proyecto nuevo* vs *Soporte / Ayuda*), y luego formulario limpio limitado a Área solicitante (lookup predictivo con creación automática de áreas nuevas), Prioridad, Título, Descripción y Adjuntos.
+  - **Usuarios solicitantes:** wizard guiado en 2 pasos: primero selección obligatoria (sin valores preseleccionados) de equipo (*Software y Consultoría* vs *Hardware, Redes e Infraestructura*) y necesidad (*Proyecto nuevo* vs *Soporte / Ayuda*), y luego formulario limpio limitado a Área solicitante (lookup predictivo con creación automática de áreas nuevas), Prioridad, Título, Descripción y Adjuntos.
   - **Panel de gestión:** formulario completo con campos dinámicos (`esquema_campos_json`), Nivel Ágil, Épicas, Tareas y **Subtareas condicionadas** a Tareas accesibles.
 - **Adjuntos Seguros**: Carga múltiple de archivos con lista blanca/negra de extensiones (bloqueo estricto de `.exe`, scripts y dobles extensiones), verificación de firmas binarias ejecutables (`MZ`/`ELF`) y almacenamiento en SharePoint vía Power Automate (`STORAGE_DRIVER=sharepoint`), `db` o `local`.
 - **Prioridad Dual**: El solicitante indica la prioridad percibida y el equipo operativo define la prioridad definitiva en función de los objetivos de la empresa.
@@ -33,7 +37,7 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 - **Bypass de Simulación de Usuarios (Solo Dev en `localhost`)**: Con `NODE_ENV=development` y `ALLOW_DEV_MOCK_AUTH=true` en `server/.env` (y `APP_SECRET` configurado), únicamente desde loopback (`localhost` / `127.0.0.1`) se habilitan `GET /api/dev/users` y `POST /api/dev/impersonate` (tokens firmados HMAC-SHA256) para probar la app como cualquier usuario activo desde el Login o el menú del Header (`DEV SIM`). En producción ambos endpoints devuelven `404`.
 - **Objetivos Continuos**: Seguimiento con fecha de inicio editable, finalización con fecha de fin configurable (por defecto la fecha actual), filtro por objetivos no finalizados al mes/año seleccionado, múltiples propietarios, log cronológico de novedades, estados configurables por variable de entorno (`OBJETIVOS_ESTADOS`), diferenciación visual respecto al ejecutor de cada tarea asociada y creación directa de Épicas/Tareas ya vinculadas.
 - **Informes y Gerencia**: Reporte de avances por rango de fechas basado en novedades, tablero gerencial, exportación CSV, impresión PDF y envío por email/Teams a destinatarios configurados.
-- **Auditoría por Triggers SQL**: Trazabilidad de inserciones, actualizaciones y eliminaciones en la tabla `auditoria`.
+- **Auditoría por Triggers SQL**: Trazabilidad de inserciones, actualizaciones y eliminaciones en la tabla `auditoria`. `Sysadmin` visualiza el historial completo; los equipos `software` y `hardware` acceden únicamente a tablas operativas (`solicitudes`, `novedades`, `sprints`, `objetivos`) de su propio equipo; `gerencia` y roles externos no tienen acceso.
 - **UX Corporativa + Desktop 80% + Mobile Compacto + PWA**: Modo claro/oscuro persistido (`dy_theme`), escala proporcional optimizada al 80% en desktop, header compacto en mobile (sin texto ni badge de versión para liberar espacio), grillas convertibles en tarjetas en mobile (`<= 768px`) y PWA instalable.
 
 ---
@@ -100,7 +104,7 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 | `ALLOW_DEV_MOCK_AUTH` | Bypass local y simulación de usuarios únicamente en `development`/`test` sobre `localhost` | `false` |
 | `DEV_MOCK_USER_EMAIL` | Email simulado en dev mock | `gabriel@donyeyo.com.ar` |
 | `DEV_MOCK_USER_NAME` | Nombre simulado en dev mock | `Gabriel Tonelli` |
-| `DEV_MOCK_USER_ROLES` | Roles CSV simulados en dev mock | `sysadmin,proyectos,software` |
+| `DEV_MOCK_USER_ROLES` | Roles CSV simulados en dev mock | `software,sysadmin` |
 | `STORAGE_DRIVER` | Almacenamiento de adjuntos (`sharepoint` \| `db` \| `local`) | `sharepoint` |
 | `ENABLE_SHAREPOINT_UPLOAD` | Habilita subida a SharePoint vía Power Automate | `true` |
 | `SHAREPOINT_FQDN` | Sitio base de SharePoint corporativo | `https://donyeyosa416-my.sharepoint.com` |

@@ -79,13 +79,70 @@ test('Autenticación y RBAC: rechaza sin Bearer, ignora X-User-Email y restringe
     });
     assert.equal(cfgForbidden.status, 403);
 
-    // 4. Multi-rol: otorgamos rol software y proyectos y verificamos acceso a Kanban
-    await repo.updateUser(5, { roles: ['solicitante', 'software', 'proyectos'] }, 'test@donyeyo.com.ar');
+    // 4. Exclusividad de rol: otorgamos rol software (sin proyectos/helpdesk) y verificamos acceso a Kanban
+    await repo.updateUser(5, { roles: ['software'] }, 'test@donyeyo.com.ar');
     const kanbanOk = await request(server, 'GET', '/api/kanban', {
       Authorization: 'Bearer DEV_LOCAL_TOKEN'
     });
     assert.equal(kanbanOk.status, 200);
     assert.ok(Array.isArray(kanbanOk.body.columnas));
+
+    // 5. Validación de exclusividad de roles vía API como Sysadmin
+    const gabImp = await request(server, 'POST', '/api/dev/impersonate', {}, { email: 'gabriel@donyeyo.com.ar' });
+    const gabAuth = { Authorization: `Bearer ${gabImp.body.token}` };
+
+    const invalidMulti = await request(server, 'PATCH', '/api/usuarios/2', gabAuth, {
+      roles: ['hardware', 'software']
+    });
+    assert.equal(invalidMulti.status, 400);
+
+    const invalidHwSysadmin = await request(server, 'PATCH', '/api/usuarios/2', gabAuth, {
+      roles: ['hardware', 'sysadmin']
+    });
+    assert.equal(invalidHwSysadmin.status, 400);
+
+    const validSwSysadmin = await request(server, 'PATCH', '/api/usuarios/3', gabAuth, {
+      roles: ['software', 'sysadmin']
+    });
+    assert.equal(validSwSysadmin.status, 200);
+    assert.deepEqual(validSwSysadmin.body.usuario.roles.sort(), ['software', 'sysadmin']);
+    // Restore user 3 back to software only
+    await request(server, 'PATCH', '/api/usuarios/3', gabAuth, { roles: ['software'] });
+
+    // 6. Gerencia: lectura de tableros/objetivos/informes, sin mutaciones ni auditoría ni configuraciones
+    const gerImp = await request(server, 'POST', '/api/dev/impersonate', {}, { email: 'gerencia@donyeyo.com.ar' });
+    const gerAuth = { Authorization: `Bearer ${gerImp.body.token}` };
+
+    const gerKanban = await request(server, 'GET', '/api/kanban', gerAuth);
+    assert.equal(gerKanban.status, 200);
+    const gerObj = await request(server, 'GET', '/api/objetivos', gerAuth);
+    assert.equal(gerObj.status, 200);
+    const gerInf = await request(server, 'GET', '/api/informes/gerencial', gerAuth);
+    assert.equal(gerInf.status, 200);
+
+    const gerSprintPost = await request(server, 'POST', '/api/sprints', gerAuth, {
+      codigo: 'SPR-GER-NO',
+      nombre: 'No permitido',
+      fecha_inicio: '2026-12-20',
+      fecha_fin: '2026-12-30'
+    });
+    assert.equal(gerSprintPost.status, 403);
+    const gerAud = await request(server, 'GET', '/api/auditoria', gerAuth);
+    assert.equal(gerAud.status, 403);
+    const gerCfg = await request(server, 'GET', '/api/configuraciones', gerAuth);
+    assert.equal(gerCfg.status, 403);
+
+    // 7. Técnico de Hardware (no sysadmin): accede a auditoría acotada a su equipo, NO a configuraciones
+    const hwImp = await request(server, 'POST', '/api/dev/impersonate', {}, { email: 'soporte@donyeyo.com.ar' });
+    const hwAuth = { Authorization: `Bearer ${hwImp.body.token}` };
+
+    const hwAud = await request(server, 'GET', '/api/auditoria', hwAuth);
+    assert.equal(hwAud.status, 200);
+    assert.ok(Array.isArray(hwAud.body.items));
+    assert.equal(hwAud.body.items.some((r) => ['configuraciones', 'usuarios'].includes(r.tabla_nombre)), false);
+
+    const hwCfg = await request(server, 'GET', '/api/configuraciones', hwAuth);
+    assert.equal(hwCfg.status, 403);
   } finally {
     server.close();
   }

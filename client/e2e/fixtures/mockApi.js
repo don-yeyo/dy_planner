@@ -1,31 +1,76 @@
 export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
-  const user = userRoleMode === 'solicitante'
-    ? {
-        id: 5,
-        email: 'operario@donyeyo.com.ar',
-        nombre: 'Ana Martínez',
-        area_id: 2,
-        area_nombre: 'Producción y Planta',
-        roles: ['solicitante'],
-        rol: 'solicitante',
-        es_equipo_sistemas: false,
-        es_lider: false,
-        pendientes_aprobacion_count: 0,
-        activo: true
-      }
-    : {
-        id: 1,
-        email: 'gabriel@donyeyo.com.ar',
-        nombre: 'Gabriel Tonelli',
-        area_id: 1,
-        area_nombre: 'Sistemas y Tecnología',
-        roles: ['sysadmin', 'proyectos', 'software'],
-        rol: 'sysadmin',
-        es_equipo_sistemas: true,
-        es_lider: true,
-        pendientes_aprobacion_count: 2,
-        activo: true
-      };
+  const usersMap = {
+    solicitante: {
+      id: 5,
+      email: 'operario@donyeyo.com.ar',
+      nombre: 'Ana Martínez',
+      area_id: 2,
+      area_nombre: 'Producción y Planta',
+      roles: ['solicitante'],
+      rol: 'solicitante',
+      rol_base: 'solicitante',
+      equipo_sistemas: null,
+      es_equipo_sistemas: false,
+      es_sysadmin: false,
+      es_gerencia: false,
+      es_lider: false,
+      pendientes_aprobacion_count: 0,
+      activo: true
+    },
+    gerencia: {
+      id: 8,
+      email: 'gerencia@donyeyo.com.ar',
+      nombre: 'Laura Giménez',
+      area_id: 3,
+      area_nombre: 'Administración y Finanzas',
+      roles: ['gerencia'],
+      rol: 'gerencia',
+      rol_base: 'gerencia',
+      equipo_sistemas: null,
+      es_equipo_sistemas: false,
+      es_sysadmin: false,
+      es_gerencia: true,
+      es_lider: false,
+      pendientes_aprobacion_count: 1,
+      activo: true
+    },
+    hardware: {
+      id: 3,
+      email: 'soporte@donyeyo.com.ar',
+      nombre: 'Lucía Fernández',
+      area_id: 1,
+      area_nombre: 'Sistemas y Tecnología',
+      roles: ['hardware'],
+      rol: 'hardware',
+      rol_base: 'hardware',
+      equipo_sistemas: 'hardware',
+      es_equipo_sistemas: true,
+      es_sysadmin: false,
+      es_gerencia: false,
+      es_lider: false,
+      pendientes_aprobacion_count: 0,
+      activo: true
+    },
+    systems: {
+      id: 1,
+      email: 'gabriel@donyeyo.com.ar',
+      nombre: 'Gabriel Tonelli',
+      area_id: 1,
+      area_nombre: 'Sistemas y Tecnología',
+      roles: ['software', 'sysadmin'],
+      rol: 'sysadmin',
+      rol_base: 'software',
+      equipo_sistemas: 'software',
+      es_equipo_sistemas: true,
+      es_sysadmin: true,
+      es_gerencia: false,
+      es_lider: true,
+      pendientes_aprobacion_count: 2,
+      activo: true
+    }
+  };
+
+  const user = usersMap[userRoleMode] || usersMap.systems;
 
   const user2 = {
     id: 2,
@@ -33,26 +78,37 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
     nombre: 'Martín Gómez',
     area_id: 1,
     area_nombre: 'Sistemas y Tecnología',
-    roles: ['software', 'proyectos'],
+    roles: ['software'],
     rol: 'software',
+    rol_base: 'software',
+    equipo_sistemas: 'software',
     es_equipo_sistemas: true,
+    es_sysadmin: false,
+    es_gerencia: false,
     es_lider: false,
     activo: true
   };
 
+  const userHw = usersMap.hardware;
+  const mockUsuarios = [usersMap.systems, user2, userHw, usersMap.gerencia, usersMap.solicitante];
+
   const catalogos = {
     areas: [
       { id: 1, codigo: 'SISTEMAS', nombre: 'Sistemas y Tecnología', activo: true },
-      { id: 2, codigo: 'PRODUCCION', nombre: 'Producción y Planta', activo: true }
+      { id: 2, codigo: 'PRODUCCION', nombre: 'Producción y Planta', activo: true },
+      { id: 3, codigo: 'ADMINISTRACION', nombre: 'Administración y Finanzas', activo: true }
     ],
     roles: [
       { id: 1, codigo: 'solicitante', nombre: 'Solicitante' },
       { id: 2, codigo: 'responsable', nombre: 'Responsable' },
-      { id: 3, codigo: 'sysadmin', nombre: 'SysAdmin' },
-      { id: 4, codigo: 'hardware', nombre: 'Hardware' },
-      { id: 5, codigo: 'software', nombre: 'Software' },
-      { id: 6, codigo: 'helpdesk', nombre: 'Helpdesk' },
-      { id: 7, codigo: 'proyectos', nombre: 'Proyectos' }
+      { id: 3, codigo: 'hardware', nombre: 'Hardware, Redes e Infraestructura' },
+      { id: 4, codigo: 'software', nombre: 'Software y Consultoría' },
+      { id: 5, codigo: 'gerencia', nombre: 'Gerencia' },
+      { id: 6, codigo: 'sysadmin', nombre: 'Sysadmin' }
+    ],
+    equipos_sistemas: [
+      { code: 'software', label: 'Software y Consultoría', shortLabel: 'Desarrollo', pluralShort: 'Desarrolladores' },
+      { code: 'hardware', label: 'Hardware, Redes e Infraestructura', shortLabel: 'Técnico', pluralShort: 'Técnicos' }
     ],
     tipos_solicitud: [
       {
@@ -109,11 +165,11 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       { id: 7, codigo: 'RESUELTA', nombre: 'Resuelta / Cerrada', tipo_estado: 'completado', color_hex: '#10b981', orden: 7, visible_en_kanban: true }
     ],
     sprints: [
-      { id: 1, codigo: 'SPR-2026-12', nombre: 'Sprint 12 · Cierre Diciembre', objetivo_sprint: 'Estabilizar portal', fecha_inicio: '2026-12-07', fecha_fin: '2026-12-20', estado: 'activo', total_items: 2, completadas: 0 }
+      { id: 1, codigo: 'SPR-2026-12', nombre: 'Sprint 12 · Cierre Diciembre', equipo_sistemas: 'software', objetivo_sprint: 'Estabilizar portal', fecha_inicio: '2026-12-07', fecha_fin: '2026-12-20', estado: 'activo', total_items: 2, completadas: 0 }
     ],
     objetivo_estados: ['Pendiente', 'En Progreso', 'Standby', 'Bloqueado', 'En Pruebas', 'Completado', 'Descartado'],
-    tecnicos: [user, user2],
-    usuarios_basicos: [user, user2]
+    tecnicos: [usersMap.systems, user2, userHw],
+    usuarios_basicos: [usersMap.systems, user2, userHw]
   };
 
   const solicitudes = [
@@ -124,6 +180,7 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       tipo_solicitud_id: 6,
       tipo_nombre: 'Tarea Técnica / Operativa',
       tipo_categoria: 'proyecto',
+      equipo_sistemas: 'software',
       area_id: 1,
       area_nombre: 'Sistemas y Tecnología',
       estado_id: 4,
@@ -171,6 +228,7 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       tipo_solicitud_id: 1,
       tipo_nombre: 'Soporte de Software / ERP',
       tipo_categoria: 'software',
+      equipo_sistemas: 'software',
       area_id: 2,
       area_nombre: 'Producción y Planta',
       estado_id: 1,
@@ -217,6 +275,7 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       ],
       anio: today.getFullYear(),
       mes: today.getMonth() + 1,
+      equipo_sistemas: 'software',
       fecha_inicio: inicioMes,
       fecha_fin: null,
       titulo: 'Lanzamiento integral DY Planner',
@@ -259,8 +318,12 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       let filtered = [...solicitudes];
       const nivelParam = url.searchParams.get('nivel_jerarquia');
       const asigParam = url.searchParams.get('asignado_a_id');
+      const eqParam = url.searchParams.get('equipo_sistemas');
       const orderBy = url.searchParams.get('ordenar_por');
       if (nivelParam) filtered = filtered.filter((s) => s.nivel_jerarquia === nivelParam);
+      if (eqParam && (eqParam === 'software' || eqParam === 'hardware')) {
+        filtered = filtered.filter((s) => (s.equipo_sistemas || 'software') === eqParam);
+      }
       if (asigParam === 'none') filtered = filtered.filter((s) => !s.asignado_a_id);
       else if (asigParam) filtered = filtered.filter((s) => String(s.asignado_a_id) === String(asigParam));
       if (orderBy === 'backlog') {
@@ -287,6 +350,7 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
         tipo_solicitud_id: body.tipo_solicitud_id,
         tipo_nombre: catalogos.tipos_solicitud.find((t) => t.id === body.tipo_solicitud_id)?.nombre || 'Soporte',
         tipo_categoria: 'hardware',
+        equipo_sistemas: body.equipo_sistemas || 'software',
         area_id: resolvedAreaId,
         area_nombre: resolvedAreaNombre,
         estado_id: 1,
@@ -350,6 +414,10 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       if (found) {
         if (body.titulo !== undefined) found.titulo = body.titulo;
         if (body.prioridad_sistemas !== undefined) found.prioridad_sistemas = body.prioridad_sistemas;
+        if (body.equipo_sistemas !== undefined) {
+          found.equipo_sistemas = body.equipo_sistemas;
+          found.sprint_id = null;
+        }
         if (body.asignado_a_id !== undefined) {
           found.asignado_a_id = body.asignado_a_id;
           found.asignado_nombre = catalogos.tecnicos.find((t) => t.id === body.asignado_a_id)?.nombre || null;
@@ -366,7 +434,13 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       return route.fulfill({ json: { solicitud: found || solicitudes[0] } });
     }
 
-    if (path === '/sprints') return route.fulfill({ json: { items: catalogos.sprints } });
+    if (path === '/sprints') {
+      const eqParam = url.searchParams.get('equipo_sistemas');
+      const list = eqParam && (eqParam === 'software' || eqParam === 'hardware')
+        ? catalogos.sprints.filter((s) => (s.equipo_sistemas || 'software') === eqParam)
+        : catalogos.sprints;
+      return route.fulfill({ json: { items: list } });
+    }
     if (path === '/kanban/reordenar' && method === 'PATCH') {
       const body = req.postDataJSON();
       if (body.moved_solicitud_id) {
@@ -394,6 +468,10 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
     if (path === '/kanban') {
       let cards = [...solicitudes];
       const asigParam = url.searchParams.get('asignado_a_id');
+      const eqParam = url.searchParams.get('equipo_sistemas');
+      if (eqParam && (eqParam === 'software' || eqParam === 'hardware')) {
+        cards = cards.filter((s) => (s.equipo_sistemas || 'software') === eqParam);
+      }
       if (asigParam === 'none') cards = cards.filter((s) => !s.asignado_a_id);
       else if (asigParam) cards = cards.filter((s) => String(s.asignado_a_id) === String(asigParam));
       cards.sort((a, b) => (a.orden_kanban || 0) - (b.orden_kanban || 0) || b.id - a.id);
@@ -406,7 +484,13 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
         }
       });
     }
-    if (path === '/objetivos') return route.fulfill({ json: { items: objetivos } });
+    if (path === '/objetivos') {
+      const eqParam = url.searchParams.get('equipo_sistemas');
+      const list = eqParam && (eqParam === 'software' || eqParam === 'hardware')
+        ? objetivos.filter((o) => (o.equipo_sistemas || 'software') === eqParam)
+        : objetivos;
+      return route.fulfill({ json: { items: list } });
+    }
     if (path === '/informes/avances') {
       return route.fulfill({
         json: {
@@ -437,7 +521,20 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
         }
       });
     }
-    if (path === '/usuarios') return route.fulfill({ json: { items: [user, user2] } });
+    if (path === '/usuarios' && method === 'GET') return route.fulfill({ json: { items: mockUsuarios } });
+    const usrMatch = path.match(/^\/usuarios\/(\d+)$/);
+    if (usrMatch && method === 'PATCH') {
+      const body = req.postDataJSON() || {};
+      const found = mockUsuarios.find((u) => u.id === Number(usrMatch[1]));
+      if (found) {
+        if (Array.isArray(body.roles)) found.roles = body.roles;
+        if (body.area_id !== undefined) {
+          found.area_id = body.area_id;
+          found.area_nombre = catalogos.areas.find((a) => a.id === Number(body.area_id))?.nombre || null;
+        }
+      }
+      return route.fulfill({ json: { usuario: found || mockUsuarios[0] } });
+    }
     if (path === '/notificadores') return route.fulfill({ json: { items: [] } });
     if (path === '/reglas-aprobacion') return route.fulfill({ json: { items: [] } });
     if (path === '/auditoria') return route.fulfill({ json: { items: [] } });
