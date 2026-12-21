@@ -6,7 +6,60 @@ const { sendPushToEmails } = require('./pushService');
 
 function buildPortalUrl(solicitudId) {
   const base = (process.env.APP_PUBLIC_URL || 'http://localhost:5173').replace(/\/+$/, '');
-  return `${base}/solicitudes/${solicitudId}`;
+  return `${base}/tracking/${solicitudId}`;
+}
+
+/**
+ * Escapa primero cualquier HTML potencialmente peligroso y luego habilita
+ * únicamente **negrita** y __subrayado__ para correos HTML seguros.
+ */
+function formatRichTextToSafeHtml(text = '') {
+  const escaped = escapeHtml(String(text ?? ''));
+  return escaped
+    .replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/__([\s\S]+?)__/g, '<u>$1</u>');
+}
+
+function stripUnderlineForTeams(text = '') {
+  return String(text ?? '').replace(/__([\s\S]+?)__/g, '$1');
+}
+
+function capitalizeLabel(value = '') {
+  const clean = String(value || '').trim();
+  if (!clean) return 'Sin definir';
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
+
+async function resolveStakeholderEmails(repo, solicitud) {
+  const destinatarios = new Set();
+  if (solicitud?.solicitante_email) {
+    destinatarios.add(solicitud.solicitante_email.toLowerCase());
+  }
+
+  if (solicitud?.area_id && typeof repo.getResponsablesByArea === 'function') {
+    const responsablesArea = await repo.getResponsablesByArea(solicitud.area_id);
+    for (const r of responsablesArea) {
+      if (r.email) destinatarios.add(r.email.toLowerCase());
+    }
+  }
+
+  if (solicitud?.solicitante_id && typeof repo.getNotificadoresForUser === 'function') {
+    const notificadores = await repo.getNotificadoresForUser(solicitud.solicitante_id);
+    for (const n of notificadores) {
+      if (n.notificar_respuestas !== false && n.email) {
+        destinatarios.add(n.email.toLowerCase());
+      }
+    }
+  }
+
+  if (solicitud?.id && typeof repo.getSeguidoresBySolicitud === 'function') {
+    const seguidores = await repo.getSeguidoresBySolicitud(solicitud.id);
+    for (const s of seguidores) {
+      if (s.email) destinatarios.add(s.email.toLowerCase());
+    }
+  }
+
+  return Array.from(destinatarios);
 }
 
 async function notifyOnSolicitudCreated({ repo, solicitud, notificadores = [] }) {
@@ -43,7 +96,7 @@ async function notifyOnSolicitudCreated({ repo, solicitud, notificadores = [] })
       subtitle: `${solicitud.codigo} · ${solicitud.titulo}`,
       bodyHtml,
       ctaUrl: portalUrl,
-      ctaLabel: requiereAprob ? 'Revisar y Aprobar' : 'Ver Solicitud',
+      ctaLabel: requiereAprob ? 'Revisar y Aprobar' : 'Ver Seguimiento',
       solicitudId: solicitud.id,
       repo
     });
@@ -53,7 +106,7 @@ async function notifyOnSolicitudCreated({ repo, solicitud, notificadores = [] })
       emails: emailsCreacion,
       title: requiereAprob ? `Aprobación requerida · ${solicitud.codigo}` : `Nueva solicitud · ${solicitud.codigo}`,
       body: solicitud.titulo,
-      url: `/solicitudes/${solicitud.id}`,
+      url: `/tracking/${solicitud.id}`,
       solicitudId: solicitud.id
     });
   }
@@ -80,83 +133,68 @@ async function notifyOnSolicitudCreated({ repo, solicitud, notificadores = [] })
 }
 
 async function notifyOnRespuestaNovedad({ repo, solicitud, novedad, autor }) {
-  const isRespuesta = novedad.tipo_novedad === 'respuesta_sistemas';
-  const shouldEmail = Boolean(isRespuesta || novedad.notificar_email) && novedad.visibilidad === 'publica';
-  const results = { email: null, teams: null, recipients: [] };
+  const isSystemsComment = Boolean(autor?.es_equipo_sistemas) || novedad.tipo_novedad === 'respuesta_sistemas';
+  const shouldNotify = Boolean(isSystemsComment || novedad.notificar_email) && novedad.visibilidad === 'publica';
+  const results = { email: null, teams: null, push: null, recipients: [] };
 
-  if (!shouldEmail) return results;
+  if (!shouldNotify) return results;
 
   const cfgEmail = await repo.getConfigValue('notificaciones.email_al_responder');
-  if (cfgEmail && cfgEmail.habilitado === false && !novedad.notificar_email) {
+  if (cfgEmail && cfgEmail.habilitado === false && !novedad.notificar_email && !isSystemsComment) {
     return results;
   }
 
-  const destinatarios = new Set();
-  if (solicitud.solicitante_email) {
-    destinatarios.add(solicitud.solicitante_email.toLowerCase());
-  }
-
-  const copyLeaders = cfgEmail?.copiar_lideres !== false;
-  if (copyLeaders) {
-    const notificadores = await repo.getNotificadoresForUser(solicitud.solicitante_id);
-    for (const n of notificadores) {
-      if (n.notificar_respuestas !== false && n.email) {
-        destinatarios.add(n.email.toLowerCase());
-      }
-    }
-    const seguidores = await repo.getSeguidoresBySolicitud(solicitud.id);
-    for (const s of seguidores) {
-      if (s.email) destinatarios.add(s.email.toLowerCase());
-    }
-  }
-
-  const recipientList = Array.from(destinatarios);
+  const recipientList = await resolveStakeholderEmails(repo, solicitud);
   results.recipients = recipientList;
 
   const portalUrl = buildPortalUrl(solicitud.id);
+  const safeRichHtml = formatRichTextToSafeHtml(novedad.contenido);
   const bodyHtml = `
-    <p>El equipo responsable registró una respuesta en la solicitud <strong>${escapeHtml(solicitud.codigo)}</strong>:</p>
+    <p>El equipo responsable registró un nuevo comentario en la solicitud <strong>${escapeHtml(solicitud.codigo)}</strong>:</p>
     <div style="background:#f8fafc;border-left:4px solid #0d2c5c;padding:12px 16px;border-radius:8px;margin:14px 0;">
       <div style="font-size:12px;color:#64748b;margin-bottom:6px;">Por ${escapeHtml(autor?.nombre || autor?.email || 'Equipo responsable')}</div>
-      <div style="white-space:pre-line;">${escapeHtml(novedad.contenido)}</div>
+      <div style="white-space:pre-line;">${safeRichHtml}</div>
     </div>
     <p><strong>Estado actual:</strong> ${escapeHtml(solicitud.estado_nombre)}</p>
   `;
 
-  results.email = await sendEmail({
-    to: recipientList,
-    subject: `[DY Planner] Respuesta en ${solicitud.codigo}: ${solicitud.titulo}`,
-    title: `Nueva respuesta en ${solicitud.codigo}`,
-    subtitle: solicitud.titulo,
-    bodyHtml,
-    ctaUrl: portalUrl,
-    ctaLabel: 'Ver Respuesta y Responder',
-    solicitudId: solicitud.id,
-    novedadId: novedad.id,
-    repo
-  });
+  if (recipientList.length > 0) {
+    results.email = await sendEmail({
+      to: recipientList,
+      subject: `[DY Planner] Nuevo comentario en ${solicitud.codigo}: ${solicitud.titulo}`,
+      title: `Nuevo comentario en ${solicitud.codigo}`,
+      subtitle: solicitud.titulo,
+      bodyHtml,
+      ctaUrl: portalUrl,
+      ctaLabel: 'Ver Seguimiento y Responder',
+      solicitudId: solicitud.id,
+      novedadId: novedad.id,
+      repo
+    });
 
-  results.push = await sendPushToEmails({
-    repo,
-    emails: recipientList,
-    title: `Respuesta en ${solicitud.codigo}`,
-    body: String(novedad.contenido || '').slice(0, 140),
-    url: `/solicitudes/${solicitud.id}`,
-    solicitudId: solicitud.id,
-    novedadId: novedad.id
-  });
+    results.push = await sendPushToEmails({
+      repo,
+      emails: recipientList,
+      title: `Comentario en ${solicitud.codigo}`,
+      body: stripUnderlineForTeams(novedad.contenido).replace(/\*\*/g, '').slice(0, 140),
+      url: `/tracking/${solicitud.id}`,
+      solicitudId: solicitud.id,
+      novedadId: novedad.id
+    });
+  }
 
   const cfgTeamsResp = await repo.getConfigValue('notificaciones.teams_al_responder');
-  if (cfgTeamsResp?.habilitado || novedad.notificar_teams) {
+  if (isSystemsComment || cfgTeamsResp?.habilitado || novedad.notificar_teams) {
     results.teams = await sendTeamsMessage({
-      title: `Respuesta en ${solicitud.codigo}`,
+      title: `Nuevo comentario en ${solicitud.codigo}`,
       subtitle: solicitud.titulo,
       facts: [
-        { title: 'Respondido por', value: autor?.nombre || autor?.email },
-        { title: 'Solicitante', value: solicitud.solicitante_nombre },
-        { title: 'Estado', value: solicitud.estado_nombre }
+        { title: 'Comentado por', value: autor?.nombre || autor?.email },
+        { title: 'Solicitante', value: solicitud.solicitante_nombre || solicitud.solicitante_email },
+        { title: 'Estado', value: solicitud.estado_nombre },
+        ...(recipientList.length > 0 ? [{ title: 'Notificados', value: recipientList.join(', ') }] : [])
       ],
-      summaryText: String(novedad.contenido || '').slice(0, 220),
+      summaryText: stripUnderlineForTeams(novedad.contenido).slice(0, 260),
       actionUrl: portalUrl,
       solicitudId: solicitud.id,
       novedadId: novedad.id,
@@ -167,7 +205,112 @@ async function notifyOnRespuestaNovedad({ repo, solicitud, novedad, autor }) {
   return results;
 }
 
+async function notifyOnSolicitudUpdated({ repo, before, after, autor }) {
+  if (!autor?.es_equipo_sistemas || !before || !after) {
+    return { notified: false, recipients: [], changes: [] };
+  }
+
+  const priorityChanged =
+    before.prioridad_sistemas !== after.prioridad_sistemas &&
+    Boolean(after.prioridad_sistemas);
+  const assigneeChanged =
+    Number(before.asignado_a_id || 0) !== Number(after.asignado_a_id || 0) &&
+    Boolean(after.asignado_a_id);
+
+  if (!priorityChanged && !assigneeChanged) {
+    return { notified: false, recipients: [], changes: [] };
+  }
+
+  const changes = [];
+  const facts = [];
+  const changeItemsHtml = [];
+
+  if (priorityChanged) {
+    const prioLabel = capitalizeLabel(after.prioridad_sistemas);
+    changes.push('prioridad');
+    facts.push({ title: 'Prioridad Sistemas', value: prioLabel });
+    changeItemsHtml.push(`<li><strong>Prioridad Sistemas asignada:</strong> ${escapeHtml(prioLabel)}</li>`);
+  }
+
+  if (assigneeChanged) {
+    const respLabel = after.asignado_nombre || `Usuario #${after.asignado_a_id}`;
+    changes.push('responsable');
+    facts.push({ title: 'Responsable asignado', value: respLabel });
+    changeItemsHtml.push(`<li><strong>Responsable asignado:</strong> ${escapeHtml(respLabel)}</li>`);
+  }
+
+  const recipientList = await resolveStakeholderEmails(repo, after);
+  const portalUrl = buildPortalUrl(after.id);
+  const resumenCambios = priorityChanged && assigneeChanged
+    ? 'Se asignó prioridad y responsable'
+    : priorityChanged
+      ? 'Se asignó prioridad'
+      : 'Se asignó responsable';
+
+  const bodyHtml = `
+    <p>Se actualizó la gestión de la solicitud <strong>${escapeHtml(after.codigo)}</strong>:</p>
+    <ul>
+      ${changeItemsHtml.join('\n      ')}
+      <li><strong>Estado actual:</strong> ${escapeHtml(after.estado_nombre)}</li>
+    </ul>
+    <p style="font-size:13px;color:#475569;">Actualizado por ${escapeHtml(autor?.nombre || autor?.email || 'Equipo de Sistemas')}.</p>
+  `;
+
+  let email = null;
+  let push = null;
+  if (recipientList.length > 0) {
+    email = await sendEmail({
+      to: recipientList,
+      subject: `[DY Planner] ${resumenCambios} · ${after.codigo}: ${after.titulo}`,
+      title: `${resumenCambios} en ${after.codigo}`,
+      subtitle: after.titulo,
+      bodyHtml,
+      ctaUrl: portalUrl,
+      ctaLabel: 'Ver Seguimiento',
+      solicitudId: after.id,
+      repo
+    });
+
+    push = await sendPushToEmails({
+      repo,
+      emails: recipientList,
+      title: `${resumenCambios} · ${after.codigo}`,
+      body: after.titulo,
+      url: `/tracking/${after.id}`,
+      solicitudId: after.id
+    });
+  }
+
+  const teams = await sendTeamsMessage({
+    title: `${resumenCambios} · ${after.codigo}`,
+    subtitle: after.titulo,
+    facts: [
+      ...facts,
+      { title: 'Solicitante', value: after.solicitante_nombre || after.solicitante_email },
+      { title: 'Actualizado por', value: autor?.nombre || autor?.email },
+      ...(recipientList.length > 0 ? [{ title: 'Notificados', value: recipientList.join(', ') }] : [])
+    ],
+    summaryText: `${resumenCambios} para la solicitud ${after.codigo}.`,
+    actionUrl: portalUrl,
+    solicitudId: after.id,
+    repo
+  });
+
+  return {
+    notified: true,
+    recipients: recipientList,
+    changes,
+    email,
+    teams,
+    push
+  };
+}
+
 module.exports = {
+  buildPortalUrl,
+  formatRichTextToSafeHtml,
+  resolveStakeholderEmails,
   notifyOnSolicitudCreated,
-  notifyOnRespuestaNovedad
+  notifyOnRespuestaNovedad,
+  notifyOnSolicitudUpdated
 };

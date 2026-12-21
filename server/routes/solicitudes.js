@@ -12,7 +12,11 @@ const {
   createNovedadSchema
 } = require('../validations/schemas');
 const { getRepository } = require('../repositories');
-const { notifyOnSolicitudCreated, notifyOnRespuestaNovedad } = require('../services/notificationOrchestrator');
+const {
+  notifyOnSolicitudCreated,
+  notifyOnRespuestaNovedad,
+  notifyOnSolicitudUpdated
+} = require('../services/notificationOrchestrator');
 const { storeAttachmentBinary, readAttachmentBinary } = require('../services/attachmentService');
 const multer = require('multer');
 
@@ -69,7 +73,18 @@ router.patch('/:id', requireAuth, validateBody(updateSolicitudSchema), async (re
     }
 
     const updated = await repo.updateSolicitud(req.params.id, req.body, req.currentUser);
-    res.json({ solicitud: updated });
+    let notificaciones = null;
+    try {
+      notificaciones = await notifyOnSolicitudUpdated({
+        repo,
+        before: existing,
+        after: updated,
+        autor: req.currentUser
+      });
+    } catch (notifErr) {
+      console.error('[DY-Planner Notif Error]', notifErr?.message || notifErr);
+    }
+    res.json({ solicitud: updated, notificaciones });
   } catch (err) {
     next(err);
   }
