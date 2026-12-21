@@ -34,7 +34,8 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
   - **Compositor tipo chat inline**: permite enviar comentarios con **negrita** (`**...**` / `Ctrl+B`), **subrayado** (`__...__` / `Ctrl+U`) y **archivos adjuntos** en cada solicitud.
   - **Enlace directo de tracking (`/tracking/:id`)**: vista enfocada con los datos de la solicitud y su hilo de conversación debajo.
   - **Notificaciones automáticas Email + Teams**: al registrar un comentario público por parte del equipo de Sistemas o al asignar **Prioridad Sistemas** o **Responsable**, el sistema notifica por email y Microsoft Teams al solicitante y al responsable de área.
-- **Prioridades Unificadas y Dashboard**: Selector `PrioritySelect` y `PriorityBadge` con colores consistentes (`Crítica`, `Alta`, `Media`, `Baja`) en todo el sistema. El Dashboard muestra la **Distribución por Estado** mediante un gráfico de torta/donut interactivo.
+- **Prioridades Unificadas, Dashboard con Rango de Fechas y Rendimiento**: Selector desplegable custom `PrioritySelect` y `PriorityBadge` con alto contraste en modo claro y oscuro (`Crítica`, `Alta`, `Media`, `Baja`). El Dashboard filtra por rango de fechas (`Último año` por defecto, semestre, trimestre, mes, semana o fechas específicas) y muestra la **Distribución por Estado** en gráfico de torta. Las notificaciones Email/Teams/Push se despachan en segundo plano en servidor standalone y los catálogos se cachean en servidor y cliente para respuestas rápidas.
+- **Edición de Comentarios (sin eliminación)**: El autor puede editar cualquier comentario propio (no automático de sistema) hasta por `COMMENT_EDIT_WINDOW_HOURS` horas (por defecto `6`), quedando registrado en auditoría (`trg_pl_novedades_after_update`) y marcado como `(editado)`.
 - **Gestión Ágil (Sprints, Backlog y Kanban Interactivo)**:
   - **Kanban**: Muestra únicamente **Tareas** (sin épicas ni subtareas sueltas); cada card exhibe el **badge de Épica** asociada y el contador de subtareas (`☑ X/Y`). Zona punteada al arrastrar, reordenamiento (`orden_kanban`), auto-scroll, clic para abrir modal con **checklist editable de subtareas** (tildar, agregar, editar texto, eliminar), avatar y filtro por persona asignada.
   - **Sprints y Backlog**: Fechas legibles (`es-AR`), secciones separadas (**Sprints** apilados arriba y **Backlog** debajo), **épicas ocultas por defecto** con switch **Mostrar épicas** (con título resaltado en color distintivo al mostrarlas), creación de **Subtareas** solo bajo tareas **abiertas**, reordenamiento persistente (`orden_backlog`), deep-link `/backlog?new=backlog` y **eliminación con confirmación estricta** (constraint `409` en épicas con tareas; advertencia irreversible en tareas, aviso de objetivos vinculados y checkbox obligatorio para eliminar subtareas en cascada; todo auditado).
@@ -140,6 +141,8 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 | `VAPID_PRIVATE_KEY` | Clave privada VAPID | *(secreto)* |
 | `APP_PUBLIC_URL` | URL pública del portal para enlaces en emails/Teams | `http://localhost:5173` |
 | `OBJETIVOS_ESTADOS` | Estados posibles para Objetivos separados por comas | `Pendiente, En Progreso, Standby, Bloqueado, En Pruebas, Completado, Descartado` |
+| `WORKFLOW_ENFORCE_TRANSITIONS` | Si es `true`, valida `workflow_transiciones` al cambiar estados (default `false` = libre) | `false` |
+| `COMMENT_EDIT_WINDOW_HOURS` | Ventana en horas para editar comentarios propios | `6` |
 
 ### Frontend (`client/.env` — Solo variables públicas `VITE_*`)
 

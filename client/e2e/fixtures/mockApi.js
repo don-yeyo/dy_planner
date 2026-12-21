@@ -216,13 +216,13 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       ],
       relaciones: [],
       novedades: [
-        { id: 1, tipo_novedad: 'mensaje_usuario', visibilidad: 'publica', autor_nombre: 'Ana Martínez', contenido: 'Consulta inicial histórica', horas_hombre: 0, creado_en: '2026-12-16T12:15:00.000Z', adjuntos: [] },
-        { id: 2, tipo_novedad: 'avance', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance con **negrita** y __subrayado__', horas_hombre: 2, creado_en: '2026-12-17T10:00:00.000Z', adjuntos: [] },
-        { id: 3, tipo_novedad: 'respuesta_sistemas', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance inicial OK', horas_hombre: 1, creado_en: '2026-12-18T12:31:09.000Z', adjuntos: [] }
+        { id: 1, autor_id: 5, tipo_novedad: 'mensaje_usuario', visibilidad: 'publica', autor_nombre: 'Ana Martínez', contenido: 'Consulta inicial histórica', horas_hombre: 0, creado_en: '2026-12-16T12:15:00.000Z', actualizado_en: '2026-12-16T12:15:00.000Z', adjuntos: [] },
+        { id: 2, autor_id: 1, tipo_novedad: 'avance', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance con **negrita** y __subrayado__', horas_hombre: 2, creado_en: new Date().toISOString(), actualizado_en: new Date().toISOString(), adjuntos: [] },
+        { id: 3, autor_id: 1, tipo_novedad: 'respuesta_sistemas', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance inicial OK', horas_hombre: 1, creado_en: new Date().toISOString(), actualizado_en: new Date().toISOString(), adjuntos: [] }
       ],
       ultimas_novedades: [
-        { id: 2, tipo_novedad: 'avance', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance con **negrita** y __subrayado__', horas_hombre: 2, creado_en: '2026-12-17T10:00:00.000Z', adjuntos: [] },
-        { id: 3, tipo_novedad: 'respuesta_sistemas', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance inicial OK', horas_hombre: 1, creado_en: '2026-12-18T12:31:09.000Z', adjuntos: [] }
+        { id: 2, autor_id: 1, tipo_novedad: 'avance', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance con **negrita** y __subrayado__', horas_hombre: 2, creado_en: new Date().toISOString(), actualizado_en: new Date().toISOString(), adjuntos: [] },
+        { id: 3, autor_id: 1, tipo_novedad: 'respuesta_sistemas', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance inicial OK', horas_hombre: 1, creado_en: new Date().toISOString(), actualizado_en: new Date().toISOString(), adjuntos: [] }
       ],
       adjuntos: [],
       transiciones_permitidas: [
@@ -435,18 +435,35 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       return route.fulfill({ status: 201, json: { solicitud: created } });
     }
 
+    const solNovEditMatch = path.match(/^\/solicitudes\/(\d+)\/novedades\/(\d+)$/);
+    if (solNovEditMatch && method === 'PATCH') {
+      const body = req.postDataJSON() || {};
+      const found = solicitudes.find((s) => s.id === Number(solNovEditMatch[1]));
+      const nov = found?.novedades?.find((n) => n.id === Number(solNovEditMatch[2]));
+      if (nov) {
+        nov.contenido = body.contenido || nov.contenido;
+        nov.actualizado_en = new Date(Date.now() + 5000).toISOString();
+        nov.editado = true;
+        found.ultimas_novedades = found.novedades.slice(-2);
+      }
+      return route.fulfill({ json: { novedad: nov } });
+    }
+
     const solNovMatch = path.match(/^\/solicitudes\/(\d+)\/novedades$/);
     if (solNovMatch && method === 'POST') {
       const body = req.postDataJSON() || {};
       const found = solicitudes.find((s) => s.id === Number(solNovMatch[1]));
+      const nowIso = new Date().toISOString();
       const nov = {
         id: Date.now(),
+        autor_id: user.id,
         tipo_novedad: body.tipo_novedad || 'mensaje_usuario',
         visibilidad: body.visibilidad || 'publica',
         autor_nombre: user.nombre,
         contenido: body.contenido || '',
         horas_hombre: body.horas_hombre || 0,
-        creado_en: '2026-12-21T13:00:00.000Z',
+        creado_en: nowIso,
+        actualizado_en: nowIso,
         adjuntos: []
       };
       if (found) {
@@ -505,6 +522,17 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       if (found) {
         if (body.titulo !== undefined) found.titulo = body.titulo;
         if (body.prioridad_sistemas !== undefined) found.prioridad_sistemas = body.prioridad_sistemas;
+        if (body.epica_id !== undefined) {
+          found.epica_id = body.epica_id;
+          if (!body.epica_id) {
+            found.epica_codigo = null;
+            found.epica_titulo = null;
+          } else {
+            const ep = solicitudes.find((x) => x.id === Number(body.epica_id));
+            found.epica_codigo = ep?.codigo || null;
+            found.epica_titulo = ep?.titulo || null;
+          }
+        }
         if (body.equipo_sistemas !== undefined) {
           found.equipo_sistemas = body.equipo_sistemas;
           found.sprint_id = null;

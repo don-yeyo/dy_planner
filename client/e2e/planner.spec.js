@@ -25,9 +25,10 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.getByTestId('team-scope-selector')).toBeVisible();
     await page.getByTestId('team-scope-selector').selectOption('software');
     await expect(page.getByText(/Sprint Activo:/)).toBeVisible();
+    await expect(page.getByTestId('dashboard-range-select')).toHaveValue('1y');
     await expect(page.getByTestId('estado-pie-chart')).toBeVisible();
     await expect(page.locator('body')).not.toContainText('T00:00:00.000Z');
-    await expect(page.getByText(/2026/)).toBeVisible();
+    await expect(page.getByText(/2026/).first()).toBeVisible();
 
     // 2. Toggle tema oscuro y persistencia tras recarga
     await page.getByTestId('theme-toggle-btn').click();
@@ -78,10 +79,15 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
       await page.getByRole('button', { name: /Gabriel Tonelli/i }).first().click();
       await expect(page.locator('td select.form-control')).toBeVisible();
       await page.locator('td select.form-control').blur();
-      // Enviar un comentario desde el chat inline
+      // Enviar un comentario desde el chat inline y verificar edición inline (< 6hs)
       await nested1.getByLabel('Escribir comentario').fill('Seguimiento **confirmado**');
       await nested1.getByTestId('send-comment-1').click();
       await expect(nested1).toContainText('confirmado');
+      await nested1.getByTestId('edit-comment-3').click();
+      await nested1.getByLabel('Editar comentario').fill('Avance inicial actualizado');
+      await nested1.getByTestId('save-edit-comment-3').click();
+      await expect(nested1).toContainText('Avance inicial actualizado');
+      await expect(nested1).toContainText('(editado)');
     }
 
     // 5. Navegar a Nueva Solicitud (Sistemas): sin Nivel Ágil, sin título de agrupamiento, Fecha límite estimada, campos opcionales al final y prioridad unificada
@@ -152,6 +158,10 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await page.getByTestId('toggle-show-epics').click();
     await expect(page.getByTestId('plan-item-row-10')).toBeVisible();
     await expect(page.getByTestId('plan-item-row-10').locator('.epic-row-title')).toContainText('Épica Transformación Digital');
+    // Quitar épica de tarea con crucecita directa en la grilla
+    await expect(page.getByTestId('epic-badge-1')).toBeVisible();
+    await page.getByTestId('unlink-epic-1').click();
+    await expect(page.getByTestId('epic-badge-1')).toHaveCount(0);
     // Confirmación de borrado de tarea con subtareas exige checkbox obligatorio
     await page.getByTestId('delete-item-1').click();
     const delDialog = page.getByRole('dialog');
@@ -199,6 +209,8 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(dialog).toContainText('Crear Épica, Tarea o Subtarea');
     const sprintSelect = dialog.locator('select').nth(1);
     await expect(sprintSelect).toHaveValue('');
+    await expect(dialog.locator('#new-item-asignado')).toHaveValue('1');
+    await expect(dialog.locator('#new-item-prioridad')).toHaveClass(/priority-select/);
   });
 
   test('Pantalla de Login corporativa (@don-yeyo/security-kit/login) renderiza cuando no hay sesión', async ({ page }) => {
@@ -246,7 +258,8 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await areaInput.fill('Calidad y Laboratorio');
     await page.getByText(/Usar nueva área/i).dispatchEvent('mousedown');
 
-    await page.locator('#simple-prioridad').selectOption('alta');
+    await page.locator('#simple-prioridad').click();
+    await page.getByRole('option', { name: 'Alta' }).click();
     await page.locator('#simple-titulo').fill('Error al cargar análisis de calidad');
     await page.locator('#simple-descripcion').fill('No permite guardar el certificado del lote.');
     await page.getByRole('button', { name: 'Enviar Solicitud' }).click();

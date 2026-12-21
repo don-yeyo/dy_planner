@@ -552,3 +552,88 @@ test('Eliminación en cascada con constraints, checklist/contador y auto-cierre 
   const audObj = await repo.listAuditoria({ tabla_nombre: 'objetivo_solicitudes' });
   assert.ok(audObj.some((r) => r.operacion === 'DELETE'));
 });
+
+test('WORKFLOW_ENFORCE_TRANSITIONS, edición de comentarios 6hs y rango de fechas en Dashboard', async () => {
+  const repo = new MemoryRepository();
+  const gabriel = await repo.findUserByEmail('gabriel@donyeyo.com.ar');
+  const dev = await repo.findUserByEmail('dev@donyeyo.com.ar');
+  const operario = await repo.findUserByEmail('operario@donyeyo.com.ar');
+
+  const aDev = { ...dev, es_sysadmin: false, es_gerencia: false, es_equipo_sistemas: true, equipo_sistemas: 'software', rol_base: 'software' };
+  const aGab = { ...gabriel, es_sysadmin: true, es_gerencia: false, es_equipo_sistemas: true, equipo_sistemas: 'software', rol_base: 'software' };
+  const aOp = { ...operario, es_sysadmin: false, es_gerencia: false, es_equipo_sistemas: false, equipo_sistemas: null, rol_base: 'solicitante' };
+
+  const { solicitud: tarea } = await repo.createSolicitud({
+    titulo: 'Tarea para probar workflow y comentarios',
+    descripcion: 'Validar env var y edición 6hs.',
+    nivel_jerarquia: 'tarea',
+    tipo_solicitud_id: 6,
+    equipo_sistemas: 'software'
+  }, aDev);
+
+  const { solicitud: sub } = await repo.createSolicitud({
+    titulo: 'Subtarea toggle libre',
+    descripcion: 'Subtarea editable aunque workflow esté estricto',
+    nivel_jerarquia: 'subtarea',
+    tipo_solicitud_id: 6,
+    padre_id: tarea.id,
+    equipo_sistemas: 'software'
+  }, aDev);
+
+  const prevWf = process.env.WORKFLOW_ENFORCE_TRANSITIONS;
+  try {
+    // 1. Con workflow desactivado (false), salto libre de NUEVA(1) -> RESUELTA(7)
+    process.env.WORKFLOW_ENFORCE_TRANSITIONS = 'false';
+    const jumped = await repo.updateSolicitud(tarea.id, { estado_id: 7 }, aDev);
+    assert.equal(jumped.estado_id, 7);
+
+    // 2. Con workflow activado (true), salto inválido en tarea bloquea (400), pero subtarea sí permite check/uncheck libre
+    process.env.WORKFLOW_ENFORCE_TRANSITIONS = 'true';
+    await assert.rejects(
+      () => repo.updateSolicitud(tarea.id, { estado_id: 1 }, aDev),
+      (err) => err.statusCode === 400
+    );
+    const subDone = await repo.updateSolicitud(sub.id, { estado_id: 7 }, aDev);
+    assert.equal(subDone.estado_id, 7);
+    const subReopen = await repo.updateSolicitud(sub.id, { estado_id: 4 }, aDev);
+    assert.equal(subReopen.estado_id, 4);
+  } finally {
+    process.env.WORKFLOW_ENFORCE_TRANSITIONS = prevWf;
+  }
+
+  // 3. Edición de comentarios hasta 6hs
+  const nov = await repo.addNovedad(tarea.id, { tipo_novedad: 'avance', contenido: 'Borrador inicial' }, aDev);
+  const edited = await repo.updateNovedad(tarea.id, nov.id, { contenido: 'Texto corregido' }, aDev);
+  assert.equal(edited.contenido, 'Texto corregido');
+  assert.equal(edited.editado, true);
+
+  // Otro usuario no puede editar
+  await assert.rejects(
+    () => repo.updateNovedad(tarea.id, nov.id, { contenido: 'Intento ajeno' }, aOp),
+    (err) => err.statusCode === 403
+  );
+
+  // Comentario > 6hs no puede editarse
+  const targetNov = repo.novedades.find((n) => n.id === nov.id);
+  targetNov.creado_en = new Date(Date.now() - 7 * 3600 * 1000).toISOString();
+  await assert.rejects(
+    () => repo.updateNovedad(tarea.id, nov.id, { contenido: 'Tarde' }, aDev),
+    (err) => err.statusCode === 403
+  );
+
+  // Novedad de sistema no puede editarse
+  const sysNov = await repo.addNovedad(tarea.id, { tipo_novedad: 'sistema', contenido: 'Registro automático' }, aGab);
+  await assert.rejects(
+    () => repo.updateNovedad(tarea.id, sysNov.id, { contenido: 'Editado' }, aGab),
+    (err) => err.statusCode === 400
+  );
+
+  // 4. Dashboard filtra por rango de fechas (default 1 año)
+  const dashDefault = await repo.getDashboardData(aGab, {});
+  assert.ok(dashDefault.periodo.desde);
+  assert.ok(dashDefault.periodo.hasta);
+  assert.ok(dashDefault.kpis.total_visibles >= 1);
+
+  const dashPast = await repo.getDashboardData(aGab, { desde: '2020-01-01', hasta: '2020-01-31' });
+  assert.equal(dashPast.kpis.total_visibles, 0);
+});
