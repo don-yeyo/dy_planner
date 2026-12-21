@@ -30,7 +30,7 @@ router.get('/catalogos', requireAuth, async (_req, res, next) => {
 });
 
 // Configuraciones
-router.get('/configuraciones', requireAuth, requireSystemsTeam, async (_req, res, next) => {
+router.get('/configuraciones', requireAuth, requireSysadmin, async (_req, res, next) => {
   try {
     const repo = getRepository();
     const configs = await repo.listConfigs();
@@ -106,7 +106,7 @@ router.patch('/usuarios/:id', requireAuth, requireSysadmin, validateBody(updateU
 });
 
 // Notificadores (Asociación colaborador -> líderes/personas notificadas)
-router.get('/notificadores', requireAuth, requireSystemsTeam, async (_req, res, next) => {
+router.get('/notificadores', requireAuth, requireSysadmin, async (_req, res, next) => {
   try {
     const items = await getRepository().listNotificadores();
     res.json({ items });
@@ -135,7 +135,7 @@ router.delete('/notificadores/:id', requireAuth, requireSysadmin, async (req, re
 });
 
 // Reglas de Aprobación
-router.get('/reglas-aprobacion', requireAuth, requireSystemsTeam, async (_req, res, next) => {
+router.get('/reglas-aprobacion', requireAuth, requireSysadmin, async (_req, res, next) => {
   try {
     const items = await getRepository().listReglasAprobacion();
     res.json({ items });

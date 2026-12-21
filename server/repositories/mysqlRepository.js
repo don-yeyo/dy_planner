@@ -15,7 +15,7 @@ const {
   resolveBaseRole,
   resolveUserTeam,
   resolveEffectiveTeam
-} = require('../middleware/auth');
+} = require('../config/roles');
 
 function inferEquipoSistemas(tipo, data, currentUser) {
   if (data?.equipo_sistemas === 'hardware' || data?.equipo_sistemas === 'software') {
