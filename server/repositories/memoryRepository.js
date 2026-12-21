@@ -951,6 +951,33 @@ class MemoryRepository {
     return clone(area);
   }
 
+  async deleteArea(id, actorEmail) {
+    const numId = Number(id);
+    const idx = this.areas.findIndex((a) => a.id === numId);
+    if (idx === -1) return false;
+
+    const solCount = this.solicitudes.filter((s) => Number(s.area_id) === numId).length;
+    const usrCount = this.usuarios.filter((u) => Number(u.area_id) === numId).length;
+    const ruleCount = this.reglas_aprobacion.filter((r) => Number(r.area_id) === numId).length;
+    const notifCount = this.usuario_notificadores.filter((n) => Number(n.area_id) === numId).length;
+    const total = solCount + usrCount + ruleCount + notifCount;
+
+    if (total > 0) {
+      const reasons = [];
+      if (solCount) reasons.push(`${solCount} solicitud(es)`);
+      if (usrCount) reasons.push(`${usrCount} usuario(s)`);
+      if (ruleCount) reasons.push(`${ruleCount} regla(s) de aprobación`);
+      if (notifCount) reasons.push(`${notifCount} asociación(es) de notificación`);
+      const err = new Error(`No se puede eliminar el área porque está en uso en: ${reasons.join(', ')}.`);
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const [removed] = this.areas.splice(idx, 1);
+    this._audit('areas', numId, 'DELETE', actorEmail, removed, null);
+    return true;
+  }
+
   async createTipoSolicitud(data, actorEmail) {
     const nuevo = {
       id: ++this.seq.tipos,
@@ -975,6 +1002,135 @@ class MemoryRepository {
     const before = clone(tipo);
     Object.assign(tipo, patch);
     this._audit('tipos_solicitud', id, 'UPDATE', actorEmail, before, tipo);
+    return clone(tipo);
+  }
+
+  async deleteTipoSolicitud(id, actorEmail) {
+    const numId = Number(id);
+    const idx = this.tipos_solicitud.findIndex((t) => t.id === numId);
+    if (idx === -1) return false;
+
+    const solCount = this.solicitudes.filter((s) => Number(s.tipo_solicitud_id) === numId).length;
+    const ruleCount = this.reglas_aprobacion.filter((r) => Number(r.tipo_solicitud_id) === numId).length;
+    if (solCount > 0 || ruleCount > 0) {
+      const reasons = [];
+      if (solCount) reasons.push(`${solCount} solicitud(es)`);
+      if (ruleCount) reasons.push(`${ruleCount} regla(s) de aprobación`);
+      const err = new Error(`No se puede eliminar el tipo de solicitud porque está en uso en: ${reasons.join(', ')}.`);
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const [removed] = this.tipos_solicitud.splice(idx, 1);
+    this._audit('tipos_solicitud', numId, 'DELETE', actorEmail, removed, null);
+    return true;
+  }
+
+  async addTipoCampoOption(tipoId, fieldKey, value, actorEmail) {
+    const tipo = this.tipos_solicitud.find((t) => t.id === Number(tipoId));
+    if (!tipo) {
+      const err = new Error('Tipo de solicitud no encontrado.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const schema = Array.isArray(tipo.esquema_campos_json) ? tipo.esquema_campos_json : [];
+    const field = schema.find((f) => f.key === fieldKey && f.type === 'select');
+    if (!field) {
+      const err = new Error('Campo de lista desplegable no encontrado.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const cleanVal = String(value || '').trim();
+    const options = Array.isArray(field.options) ? [...field.options] : [];
+    if (options.some((o) => String(o).trim().toLowerCase() === cleanVal.toLowerCase())) {
+      const err = new Error(`La opción "${cleanVal}" ya existe en esta lista.`);
+      err.statusCode = 409;
+      throw err;
+    }
+    const before = clone(tipo);
+    options.push(cleanVal);
+    field.options = options;
+    this._audit('tipos_solicitud', tipo.id, 'UPDATE', actorEmail, before, tipo);
+    return clone(tipo);
+  }
+
+  async updateTipoCampoOption(tipoId, fieldKey, oldValue, newValue, actorEmail) {
+    const tipo = this.tipos_solicitud.find((t) => t.id === Number(tipoId));
+    if (!tipo) {
+      const err = new Error('Tipo de solicitud no encontrado.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const schema = Array.isArray(tipo.esquema_campos_json) ? tipo.esquema_campos_json : [];
+    const field = schema.find((f) => f.key === fieldKey && f.type === 'select');
+    if (!field) {
+      const err = new Error('Campo de lista desplegable no encontrado.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const options = Array.isArray(field.options) ? [...field.options] : [];
+    const idx = options.findIndex((o) => o === oldValue);
+    if (idx === -1) {
+      const err = new Error(`La opción "${oldValue}" no existe en esta lista.`);
+      err.statusCode = 404;
+      throw err;
+    }
+    const cleanNew = String(newValue || '').trim();
+    if (options.some((o, i) => i !== idx && String(o).trim().toLowerCase() === cleanNew.toLowerCase())) {
+      const err = new Error(`Ya existe una opción llamada "${cleanNew}" en esta lista.`);
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const before = clone(tipo);
+    options[idx] = cleanNew;
+    field.options = options;
+
+    for (const sol of this.solicitudes) {
+      if (Number(sol.tipo_solicitud_id) === Number(tipoId) && sol.datos_dinamicos_json?.[fieldKey] === oldValue) {
+        sol.datos_dinamicos_json = { ...sol.datos_dinamicos_json, [fieldKey]: cleanNew };
+      }
+    }
+
+    this._audit('tipos_solicitud', tipo.id, 'UPDATE', actorEmail, before, tipo);
+    return clone(tipo);
+  }
+
+  async deleteTipoCampoOption(tipoId, fieldKey, value, actorEmail) {
+    const tipo = this.tipos_solicitud.find((t) => t.id === Number(tipoId));
+    if (!tipo) {
+      const err = new Error('Tipo de solicitud no encontrado.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const schema = Array.isArray(tipo.esquema_campos_json) ? tipo.esquema_campos_json : [];
+    const field = schema.find((f) => f.key === fieldKey && f.type === 'select');
+    if (!field) {
+      const err = new Error('Campo de lista desplegable no encontrado.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const options = Array.isArray(field.options) ? [...field.options] : [];
+    if (!options.includes(value)) {
+      const err = new Error(`La opción "${value}" no existe en esta lista.`);
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const usageCount = this.solicitudes.filter(
+      (s) => Number(s.tipo_solicitud_id) === Number(tipoId) && s.datos_dinamicos_json?.[fieldKey] === value
+    ).length;
+    if (usageCount > 0) {
+      const err = new Error(
+        `No se puede eliminar la opción "${value}" porque está asignada en ${usageCount} solicitud(es).`
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const before = clone(tipo);
+    field.options = options.filter((o) => o !== value);
+    this._audit('tipos_solicitud', tipo.id, 'UPDATE', actorEmail, before, tipo);
     return clone(tipo);
   }
 

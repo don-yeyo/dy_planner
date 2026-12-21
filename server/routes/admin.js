@@ -7,7 +7,10 @@ const {
   updateUserAdminSchema,
   notificadorSchema,
   reglaAprobacionSchema,
-  updateConfigSchema
+  updateConfigSchema,
+  createDropdownOptionSchema,
+  updateDropdownOptionSchema,
+  deleteDropdownOptionSchema
 } = require('../validations/schemas');
 const { getRepository } = require('../repositories');
 const { sendEmail } = require('../services/mailerService');
@@ -183,6 +186,16 @@ router.patch('/areas/:id', requireAuth, requireSysadmin, async (req, res, next) 
   }
 });
 
+router.delete('/areas/:id', requireAuth, requireSysadmin, async (req, res, next) => {
+  try {
+    const ok = await getRepository().deleteArea(req.params.id, req.currentUser.email);
+    if (!ok) return res.status(404).json({ error: 'Área no encontrada.' });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/tipos-solicitud', requireAuth, requireSysadmin, async (req, res, next) => {
   try {
     if (!req.body?.codigo || !req.body?.nombre) {
@@ -204,6 +217,78 @@ router.patch('/tipos-solicitud/:id', requireAuth, requireSysadmin, async (req, r
     next(err);
   }
 });
+
+router.delete('/tipos-solicitud/:id', requireAuth, requireSysadmin, async (req, res, next) => {
+  try {
+    const ok = await getRepository().deleteTipoSolicitud(req.params.id, req.currentUser.email);
+    if (!ok) return res.status(404).json({ error: 'Tipo de solicitud no encontrado.' });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// CRUD de opciones en listas desplegables (esquema_campos_json) con validación de uso
+router.post(
+  '/tipos-solicitud/:id/campos/:fieldKey/opciones',
+  requireAuth,
+  requireSysadmin,
+  validateBody(createDropdownOptionSchema),
+  async (req, res, next) => {
+    try {
+      const tipo = await getRepository().addTipoCampoOption(
+        req.params.id,
+        req.params.fieldKey,
+        req.body.value,
+        req.currentUser.email
+      );
+      res.status(201).json({ tipo });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.patch(
+  '/tipos-solicitud/:id/campos/:fieldKey/opciones',
+  requireAuth,
+  requireSysadmin,
+  validateBody(updateDropdownOptionSchema),
+  async (req, res, next) => {
+    try {
+      const tipo = await getRepository().updateTipoCampoOption(
+        req.params.id,
+        req.params.fieldKey,
+        req.body.oldValue,
+        req.body.newValue,
+        req.currentUser.email
+      );
+      res.json({ tipo });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.delete(
+  '/tipos-solicitud/:id/campos/:fieldKey/opciones',
+  requireAuth,
+  requireSysadmin,
+  validateBody(deleteDropdownOptionSchema),
+  async (req, res, next) => {
+    try {
+      const tipo = await getRepository().deleteTipoCampoOption(
+        req.params.id,
+        req.params.fieldKey,
+        req.body.value,
+        req.currentUser.email
+      );
+      res.json({ tipo });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // Auditoría
 router.get('/auditoria', requireAuth, requireSysadmin, async (req, res, next) => {

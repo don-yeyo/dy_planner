@@ -71,6 +71,16 @@ export const plannerApi = {
   createReglaAprobacion: (payload) => api.post('/reglas-aprobacion', payload).then((r) => r.data.regla),
   deleteReglaAprobacion: (id) => api.delete(`/reglas-aprobacion/${id}`).then((r) => r.data),
   createArea: (payload) => api.post('/areas', payload).then((r) => r.data.area),
+  updateArea: (id, payload) => api.patch(`/areas/${id}`, payload).then((r) => r.data.area),
+  deleteArea: (id) => api.delete(`/areas/${id}`).then((r) => r.data),
   createTipoSolicitud: (payload) => api.post('/tipos-solicitud', payload).then((r) => r.data.tipo),
+  updateTipoSolicitud: (id, payload) => api.patch(`/tipos-solicitud/${id}`, payload).then((r) => r.data.tipo),
+  deleteTipoSolicitud: (id) => api.delete(`/tipos-solicitud/${id}`).then((r) => r.data),
+  addTipoCampoOption: (tipoId, fieldKey, value) =>
+    api.post(`/tipos-solicitud/${tipoId}/campos/${fieldKey}/opciones`, { value }).then((r) => r.data.tipo),
+  updateTipoCampoOption: (tipoId, fieldKey, oldValue, newValue) =>
+    api.patch(`/tipos-solicitud/${tipoId}/campos/${fieldKey}/opciones`, { oldValue, newValue }).then((r) => r.data.tipo),
+  deleteTipoCampoOption: (tipoId, fieldKey, value) =>
+    api.delete(`/tipos-solicitud/${tipoId}/campos/${fieldKey}/opciones`, { data: { value } }).then((r) => r.data.tipo),
   listAuditoria: (params = {}) => api.get('/auditoria', { params }).then((r) => r.data.items)
 };

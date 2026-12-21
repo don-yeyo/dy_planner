@@ -1,11 +1,11 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Save, Mail, MessageSquare, Plus, Trash2, Bell } from 'lucide-react';
+import { Save, Mail, MessageSquare, Plus, Trash2, Bell, Pencil, Check, X } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useDialog } from '../config/DialogContext';
 import { subscribeToWebPush } from '../services/pushClient';
 
 export function ConfiguracionesPage() {
-  const { showAlert } = useDialog();
+  const { showAlert, showConfirm } = useDialog();
   const [tab, setTab] = useState('general');
 
   const [catalogos, setCatalogos] = useState(null);
@@ -32,9 +32,25 @@ export function ConfiguracionesPage() {
   const [regTipoId, setRegTipoId] = useState('');
   const [regAprobId, setRegAprobId] = useState('');
 
-  // Nueva área / tipo
+  // Nueva área / edición
   const [areaCodigo, setAreaCodigo] = useState('');
   const [areaNombre, setAreaNombre] = useState('');
+  const [editingAreaId, setEditingAreaId] = useState(null);
+  const [editingAreaNombre, setEditingAreaNombre] = useState('');
+
+  // Listas desplegables (esquema_campos_json)
+  const [selectedTipoListId, setSelectedTipoListId] = useState('');
+  const [newOptionByField, setNewOptionByField] = useState({});
+  const [editingOpt, setEditingOpt] = useState(null); // { tipoId, fieldKey, oldValue, newValue }
+
+  // Tipos de solicitud
+  const [tipoCodigo, setTipoCodigo] = useState('');
+  const [tipoNombre, setTipoNombre] = useState('');
+  const [tipoCategoria, setTipoCategoria] = useState('software');
+  const [tipoSla, setTipoSla] = useState('24');
+  const [editingTipoId, setEditingTipoId] = useState(null);
+  const [editingTipoNombre, setEditingTipoNombre] = useState('');
+  const [editingTipoSla, setEditingTipoSla] = useState('24');
 
   const loadAll = useCallback(async () => {
     const [cfgData, cats, usrs, notifs, rules] = await Promise.all([
@@ -64,7 +80,13 @@ export function ConfiguracionesPage() {
       setNotLeaderId(String(usrs[0].id));
       setRegAprobId(String(usrs[0].id));
     }
-  }, [notUserId]);
+    if ((cats?.tipos_solicitud || []).length > 0 && !selectedTipoListId) {
+      const firstWithSelect = cats.tipos_solicitud.find((t) =>
+        (t.esquema_campos_json || []).some((f) => f.type === 'select')
+      );
+      setSelectedTipoListId(String((firstWithSelect || cats.tipos_solicitud[0]).id));
+    }
+  }, [notUserId, selectedTipoListId]);
 
   useEffect(() => {
     loadAll();
@@ -128,11 +150,141 @@ export function ConfiguracionesPage() {
 
   const handleAddArea = async (e) => {
     e.preventDefault();
-    await plannerApi.createArea({ codigo: areaCodigo, nombre: areaNombre });
-    setAreaCodigo('');
-    setAreaNombre('');
-    await loadAll();
+    try {
+      await plannerApi.createArea({ codigo: areaCodigo, nombre: areaNombre });
+      setAreaCodigo('');
+      setAreaNombre('');
+      await loadAll();
+    } catch (err) {
+      await showAlert({ title: 'No se pudo crear el área', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
   };
+
+  const handleSaveAreaEdit = async (id) => {
+    const clean = editingAreaNombre.trim();
+    if (!clean) return;
+    try {
+      await plannerApi.updateArea(id, { nombre: clean });
+      setEditingAreaId(null);
+      await loadAll();
+    } catch (err) {
+      await showAlert({ title: 'Error al actualizar área', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
+  };
+
+  const handleDeleteArea = async (area) => {
+    const ok = await showConfirm({
+      title: 'Eliminar área',
+      message: `¿Seguro que deseás eliminar el área "${area.nombre}"? Si está asignada en solicitudes, usuarios o reglas, el sistema lo impedirá.`,
+      variant: 'danger',
+      confirmText: 'Eliminar'
+    });
+    if (!ok) return;
+    try {
+      await plannerApi.deleteArea(area.id);
+      await loadAll();
+    } catch (err) {
+      await showAlert({ title: 'No se puede eliminar', message: err?.response?.data?.error || err.message, variant: 'warning' });
+    }
+  };
+
+  const handleAddOption = async (e, tipoId, fieldKey) => {
+    e.preventDefault();
+    const key = `${tipoId}:${fieldKey}`;
+    const value = String(newOptionByField[key] || '').trim();
+    if (!value) return;
+    try {
+      await plannerApi.addTipoCampoOption(tipoId, fieldKey, value);
+      setNewOptionByField((prev) => ({ ...prev, [key]: '' }));
+      await loadAll();
+    } catch (err) {
+      await showAlert({ title: 'No se pudo agregar la opción', message: err?.response?.data?.error || err.message, variant: 'warning' });
+    }
+  };
+
+  const handleSaveOptionEdit = async () => {
+    if (!editingOpt) return;
+    const cleanNew = String(editingOpt.newValue || '').trim();
+    if (!cleanNew || cleanNew === editingOpt.oldValue) {
+      setEditingOpt(null);
+      return;
+    }
+    try {
+      await plannerApi.updateTipoCampoOption(editingOpt.tipoId, editingOpt.fieldKey, editingOpt.oldValue, cleanNew);
+      setEditingOpt(null);
+      await loadAll();
+    } catch (err) {
+      await showAlert({ title: 'No se pudo renombrar la opción', message: err?.response?.data?.error || err.message, variant: 'warning' });
+    }
+  };
+
+  const handleDeleteOption = async (tipoId, fieldKey, value) => {
+    const ok = await showConfirm({
+      title: 'Eliminar opción',
+      message: `¿Eliminar la opción "${value}"? Si alguna solicitud la tiene asignada, el sistema lo impedirá.`,
+      variant: 'danger',
+      confirmText: 'Eliminar'
+    });
+    if (!ok) return;
+    try {
+      await plannerApi.deleteTipoCampoOption(tipoId, fieldKey, value);
+      await loadAll();
+    } catch (err) {
+      await showAlert({ title: 'Opción en uso', message: err?.response?.data?.error || err.message, variant: 'warning' });
+    }
+  };
+
+  const handleAddTipo = async (e) => {
+    e.preventDefault();
+    try {
+      await plannerApi.createTipoSolicitud({
+        codigo: tipoCodigo,
+        nombre: tipoNombre,
+        categoria: tipoCategoria,
+        sla_horas_objetivo: Number(tipoSla || 24),
+        esquema_campos_json: []
+      });
+      setTipoCodigo('');
+      setTipoNombre('');
+      setTipoSla('24');
+      await loadAll();
+    } catch (err) {
+      await showAlert({ title: 'Error al crear tipo', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
+  };
+
+  const handleSaveTipoEdit = async (id) => {
+    const clean = editingTipoNombre.trim();
+    if (!clean) return;
+    try {
+      await plannerApi.updateTipoSolicitud(id, { nombre: clean, sla_horas_objetivo: Number(editingTipoSla || 24) });
+      setEditingTipoId(null);
+      await loadAll();
+    } catch (err) {
+      await showAlert({ title: 'Error al actualizar tipo', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
+  };
+
+  const handleDeleteTipo = async (tipo) => {
+    const ok = await showConfirm({
+      title: 'Eliminar tipo de solicitud',
+      message: `¿Eliminar "${tipo.nombre}"? Si está usado en solicitudes o reglas de aprobación, el sistema lo impedirá.`,
+      variant: 'danger',
+      confirmText: 'Eliminar'
+    });
+    if (!ok) return;
+    try {
+      await plannerApi.deleteTipoSolicitud(tipo.id);
+      if (String(tipo.id) === selectedTipoListId) setSelectedTipoListId('');
+      await loadAll();
+    } catch (err) {
+      await showAlert({ title: 'No se puede eliminar', message: err?.response?.data?.error || err.message, variant: 'warning' });
+    }
+  };
+
+  const tiposList = catalogos?.tipos_solicitud || [];
+  const selectedTipoObj = tiposList.find((t) => String(t.id) === String(selectedTipoListId)) || null;
+  const selectFields = (selectedTipoObj?.esquema_campos_json || []).filter((f) => f.type === 'select');
 
   return (
     <div>
@@ -156,7 +308,7 @@ export function ConfiguracionesPage() {
           Notificadores y Aprobaciones
         </button>
         <button type="button" className={`tab-btn ${tab === 'catalogos' ? 'active' : ''}`} onClick={() => setTab('catalogos')}>
-          Áreas y Catálogos
+          Catálogos y Listas
         </button>
       </div>
 
@@ -367,17 +519,272 @@ export function ConfiguracionesPage() {
       )}
 
       {tab === 'catalogos' && (
-        <div className="card">
-          <h3 style={{ marginTop: 0 }}>Áreas Corporativas</h3>
-          <form onSubmit={handleAddArea} className="filter-bar">
-            <input type="text" className="form-control" style={{ maxWidth: 160 }} placeholder="Código (ej. CALIDAD)" value={areaCodigo} onChange={(e) => setAreaCodigo(e.target.value)} required />
-            <input type="text" className="form-control" style={{ maxWidth: 260 }} placeholder="Nombre del área" value={areaNombre} onChange={(e) => setAreaNombre(e.target.value)} required />
-            <button type="submit" className="btn btn-primary btn-sm"><Plus size={14} /> Agregar Área</button>
-          </form>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {(catalogos?.areas || []).map((a) => (
-              <span key={a.id} className="badge badge-muted">{a.codigo} · {a.nombre}</span>
-            ))}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          {/* Bloque 1: Listas desplegables dinámicas */}
+          <div className="card" data-testid="catalogos-listas-card">
+            <h3 style={{ marginTop: 0 }}>Listas Desplegables de Solicitudes</h3>
+            <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: 0 }}>
+              Editá las opciones de campos como <strong>Sistema / Aplicación afectada</strong> o{' '}
+              <strong>Cantidad de usuarios impactados</strong>. No se permite eliminar opciones que ya estén asignadas en solicitudes.
+            </p>
+            <div className="form-field" style={{ maxWidth: 420, marginBottom: 14 }}>
+              <label className="form-label" htmlFor="cfg-tipo-lista-select">Tipo de Solicitud</label>
+              <select
+                id="cfg-tipo-lista-select"
+                className="form-control"
+                value={selectedTipoListId}
+                onChange={(e) => setSelectedTipoListId(e.target.value)}
+              >
+                {tiposList.map((t) => (
+                  <option key={t.id} value={t.id}>{t.codigo} · {t.nombre}</option>
+                ))}
+              </select>
+            </div>
+
+            {selectFields.length === 0 ? (
+              <div style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+                Este tipo de solicitud no tiene listas desplegables configuradas.
+              </div>
+            ) : (
+              <div className="grid-2">
+                {selectFields.map((field) => {
+                  const inputKey = `${selectedTipoObj.id}:${field.key}`;
+                  return (
+                    <div
+                      key={inputKey}
+                      style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border)', background: 'var(--surface-hover)' }}
+                    >
+                      <div style={{ fontWeight: 700, marginBottom: 2 }}>{field.label}</div>
+                      <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginBottom: 10 }}>
+                        Campo: <code>{field.key}</code>
+                      </div>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                        {(field.options || []).map((opt) => {
+                          const isEditing =
+                            editingOpt?.tipoId === selectedTipoObj.id &&
+                            editingOpt?.fieldKey === field.key &&
+                            editingOpt?.oldValue === opt;
+                          return (
+                            <div
+                              key={opt}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 6,
+                                padding: '6px 8px',
+                                borderRadius: 8,
+                                background: 'var(--surface)',
+                                border: '1px solid var(--border)'
+                              }}
+                            >
+                              {isEditing ? (
+                                <>
+                                  <input
+                                    type="text"
+                                    className="form-control"
+                                    style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.82rem', flex: 1 }}
+                                    value={editingOpt.newValue}
+                                    autoFocus
+                                    onChange={(e) => setEditingOpt((prev) => ({ ...prev, newValue: e.target.value }))}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        handleSaveOptionEdit();
+                                      } else if (e.key === 'Escape') {
+                                        setEditingOpt(null);
+                                      }
+                                    }}
+                                  />
+                                  <button type="button" className="icon-btn" style={{ width: 26, height: 26 }} onClick={handleSaveOptionEdit} aria-label="Guardar opción">
+                                    <Check size={13} />
+                                  </button>
+                                  <button type="button" className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => setEditingOpt(null)} aria-label="Cancelar edición">
+                                    <X size={13} />
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <span style={{ fontSize: '0.84rem', flex: 1 }}>{opt}</span>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    style={{ width: 26, height: 26 }}
+                                    onClick={() => setEditingOpt({ tipoId: selectedTipoObj.id, fieldKey: field.key, oldValue: opt, newValue: opt })}
+                                    aria-label={`Editar ${opt}`}
+                                  >
+                                    <Pencil size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    style={{ width: 26, height: 26 }}
+                                    onClick={() => handleDeleteOption(selectedTipoObj.id, field.key, opt)}
+                                    aria-label={`Eliminar ${opt}`}
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <form onSubmit={(e) => handleAddOption(e, selectedTipoObj.id, field.key)} style={{ display: 'flex', gap: 6 }}>
+                        <input
+                          type="text"
+                          className="form-control"
+                          style={{ minHeight: 32, fontSize: '0.82rem', flex: 1 }}
+                          placeholder="Nueva opción..."
+                          value={newOptionByField[inputKey] || ''}
+                          onChange={(e) => setNewOptionByField((prev) => ({ ...prev, [inputKey]: e.target.value }))}
+                          required
+                        />
+                        <button type="submit" className="btn btn-primary btn-sm">
+                          <Plus size={13} /> Agregar
+                        </button>
+                      </form>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Bloque 2: Áreas Corporativas */}
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Áreas Corporativas</h3>
+            <form onSubmit={handleAddArea} className="filter-bar">
+              <input type="text" className="form-control" style={{ maxWidth: 160 }} placeholder="Código (ej. CALIDAD)" value={areaCodigo} onChange={(e) => setAreaCodigo(e.target.value)} required />
+              <input type="text" className="form-control" style={{ maxWidth: 260 }} placeholder="Nombre del área" value={areaNombre} onChange={(e) => setAreaNombre(e.target.value)} required />
+              <button type="submit" className="btn btn-primary btn-sm"><Plus size={14} /> Agregar Área</button>
+            </form>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {(catalogos?.areas || []).map((a) => (
+                <div
+                  key={a.id}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '8px 10px', borderRadius: 10, background: 'var(--surface-hover)' }}
+                >
+                  {editingAreaId === a.id ? (
+                    <>
+                      <span className="badge badge-muted">{a.codigo}</span>
+                      <input
+                        type="text"
+                        className="form-control"
+                        style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.84rem', flex: 1 }}
+                        value={editingAreaNombre}
+                        autoFocus
+                        onChange={(e) => setEditingAreaNombre(e.target.value)}
+                      />
+                      <button type="button" className="icon-btn" style={{ width: 28, height: 28 }} onClick={() => handleSaveAreaEdit(a.id)} aria-label="Guardar área">
+                        <Check size={14} />
+                      </button>
+                      <button type="button" className="icon-btn" style={{ width: 28, height: 28 }} onClick={() => setEditingAreaId(null)} aria-label="Cancelar">
+                        <X size={14} />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <div style={{ fontSize: '0.86rem' }}>
+                        <span className="badge badge-muted" style={{ marginRight: 8 }}>{a.codigo}</span>
+                        <strong>{a.nombre}</strong>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 28, height: 28 }}
+                          onClick={() => { setEditingAreaId(a.id); setEditingAreaNombre(a.nombre); }}
+                          aria-label={`Editar área ${a.nombre}`}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 28, height: 28 }}
+                          onClick={() => handleDeleteArea(a)}
+                          aria-label={`Eliminar área ${a.nombre}`}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Bloque 3: Tipos de Solicitud */}
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Tipos de Solicitud</h3>
+            <form onSubmit={handleAddTipo} className="filter-bar">
+              <input type="text" className="form-control" style={{ maxWidth: 160 }} placeholder="Código" value={tipoCodigo} onChange={(e) => setTipoCodigo(e.target.value)} required />
+              <input type="text" className="form-control" style={{ maxWidth: 240 }} placeholder="Nombre del tipo" value={tipoNombre} onChange={(e) => setTipoNombre(e.target.value)} required />
+              <select className="form-control" style={{ maxWidth: 160 }} value={tipoCategoria} onChange={(e) => setTipoCategoria(e.target.value)}>
+                <option value="software">Software</option>
+                <option value="hardware">Hardware</option>
+                <option value="soporte">Soporte</option>
+                <option value="proyecto">Proyecto</option>
+              </select>
+              <input type="number" min="1" max="2000" className="form-control" style={{ maxWidth: 110 }} placeholder="SLA (hs)" value={tipoSla} onChange={(e) => setTipoSla(e.target.value)} />
+              <button type="submit" className="btn btn-primary btn-sm"><Plus size={14} /> Agregar Tipo</button>
+            </form>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {tiposList.map((t) => (
+                <div
+                  key={t.id}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '8px 10px', borderRadius: 10, background: 'var(--surface-hover)' }}
+                >
+                  {editingTipoId === t.id ? (
+                    <>
+                      <span className="badge badge-muted">{t.codigo}</span>
+                      <input type="text" className="form-control" style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.84rem', flex: 1 }} value={editingTipoNombre} onChange={(e) => setEditingTipoNombre(e.target.value)} />
+                      <input type="number" min="1" max="2000" className="form-control" style={{ minHeight: 28, padding: '2px 8px', fontSize: '0.84rem', maxWidth: 90 }} value={editingTipoSla} onChange={(e) => setEditingTipoSla(e.target.value)} />
+                      <button type="button" className="icon-btn" style={{ width: 28, height: 28 }} onClick={() => handleSaveTipoEdit(t.id)} aria-label="Guardar tipo">
+                        <Check size={14} />
+                      </button>
+                      <button type="button" className="icon-btn" style={{ width: 28, height: 28 }} onClick={() => setEditingTipoId(null)} aria-label="Cancelar">
+                        <X size={14} />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <div style={{ fontSize: '0.86rem' }}>
+                        <span className="badge badge-muted" style={{ marginRight: 8 }}>{t.codigo}</span>
+                        <strong>{t.nombre}</strong>
+                        <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginLeft: 8 }}>
+                          {t.categoria} · SLA {t.sla_horas_objetivo}h
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 28, height: 28 }}
+                          onClick={() => { setEditingTipoId(t.id); setEditingTipoNombre(t.nombre); setEditingTipoSla(String(t.sla_horas_objetivo || 24)); }}
+                          aria-label={`Editar tipo ${t.nombre}`}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 28, height: 28 }}
+                          onClick={() => handleDeleteTipo(t)}
+                          aria-label={`Eliminar tipo ${t.nombre}`}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

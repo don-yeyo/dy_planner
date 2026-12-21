@@ -401,6 +401,43 @@ class MysqlRepository {
     });
   }
 
+  async deleteArea(id, actorEmail) {
+    const numId = Number(id);
+    return withActorConnection(actorEmail, async (conn) => {
+      const [[existing]] = await conn.query(`SELECT id, nombre FROM ${tbl('areas')} WHERE id = ?`, [numId]);
+      if (!existing) return false;
+
+      const [[solRow]] = await conn.query(`SELECT COUNT(*) AS cnt FROM ${tbl('solicitudes')} WHERE area_id = ?`, [numId]);
+      const [[usrRow]] = await conn.query(`SELECT COUNT(*) AS cnt FROM ${tbl('usuarios')} WHERE area_id = ?`, [numId]);
+      const [[ruleRow]] = await conn.query(`SELECT COUNT(*) AS cnt FROM ${tbl('reglas_aprobacion')} WHERE area_id = ?`, [numId]);
+      const [[notifRow]] = await conn.query(`SELECT COUNT(*) AS cnt FROM ${tbl('usuario_notificadores')} WHERE area_id = ?`, [numId]);
+
+      const reasons = [];
+      if (solRow.cnt > 0) reasons.push(`${solRow.cnt} solicitud(es)`);
+      if (usrRow.cnt > 0) reasons.push(`${usrRow.cnt} usuario(s)`);
+      if (ruleRow.cnt > 0) reasons.push(`${ruleRow.cnt} regla(s) de aprobación`);
+      if (notifRow.cnt > 0) reasons.push(`${notifRow.cnt} asociación(es) de notificación`);
+
+      if (reasons.length > 0) {
+        const err = new Error(`No se puede eliminar el área "${existing.nombre}" porque está en uso en: ${reasons.join(', ')}.`);
+        err.statusCode = 409;
+        throw err;
+      }
+
+      try {
+        const [res] = await conn.query(`DELETE FROM ${tbl('areas')} WHERE id = ?`, [numId]);
+        return res.affectedRows > 0;
+      } catch (dbErr) {
+        if (dbErr?.code === 'ER_ROW_IS_REFERENCED_2' || dbErr?.code === 'ER_ROW_IS_REFERENCED') {
+          const err = new Error(`No se puede eliminar el área "${existing.nombre}" porque posee referencias activas.`);
+          err.statusCode = 409;
+          throw err;
+        }
+        throw dbErr;
+      }
+    });
+  }
+
   async createTipoSolicitud(data, actorEmail) {
     return withActorConnection(actorEmail, async (conn) => {
       const [res] = await conn.query(
@@ -429,6 +466,7 @@ class MysqlRepository {
       const values = [];
       if (patch.nombre !== undefined) { fields.push('nombre = ?'); values.push(patch.nombre); }
       if (patch.descripcion !== undefined) { fields.push('descripcion = ?'); values.push(patch.descripcion); }
+      if (patch.categoria !== undefined) { fields.push('categoria = ?'); values.push(patch.categoria); }
       if (patch.sla_horas_objetivo !== undefined) { fields.push('sla_horas_objetivo = ?'); values.push(Number(patch.sla_horas_objetivo)); }
       if (patch.requiere_aprobacion_default !== undefined) { fields.push('requiere_aprobacion_default = ?'); values.push(patch.requiere_aprobacion_default ? 1 : 0); }
       if (patch.esquema_campos_json !== undefined) { fields.push('esquema_campos_json = ?'); values.push(JSON.stringify(patch.esquema_campos_json)); }
@@ -440,6 +478,169 @@ class MysqlRepository {
       const [rows] = await conn.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ?`, [Number(id)]);
       if (!rows[0]) return null;
       return { ...rows[0], esquema_campos_json: parseJsonSafe(rows[0].esquema_campos_json, []) };
+    });
+  }
+
+  async deleteTipoSolicitud(id, actorEmail) {
+    const numId = Number(id);
+    return withActorConnection(actorEmail, async (conn) => {
+      const [[existing]] = await conn.query(`SELECT id, nombre FROM ${tbl('tipos_solicitud')} WHERE id = ?`, [numId]);
+      if (!existing) return false;
+
+      const [[solRow]] = await conn.query(`SELECT COUNT(*) AS cnt FROM ${tbl('solicitudes')} WHERE tipo_solicitud_id = ?`, [numId]);
+      const [[ruleRow]] = await conn.query(`SELECT COUNT(*) AS cnt FROM ${tbl('reglas_aprobacion')} WHERE tipo_solicitud_id = ?`, [numId]);
+
+      const reasons = [];
+      if (solRow.cnt > 0) reasons.push(`${solRow.cnt} solicitud(es)`);
+      if (ruleRow.cnt > 0) reasons.push(`${ruleRow.cnt} regla(s) de aprobación`);
+
+      if (reasons.length > 0) {
+        const err = new Error(`No se puede eliminar el tipo "${existing.nombre}" porque está en uso en: ${reasons.join(', ')}.`);
+        err.statusCode = 409;
+        throw err;
+      }
+
+      try {
+        const [res] = await conn.query(`DELETE FROM ${tbl('tipos_solicitud')} WHERE id = ?`, [numId]);
+        return res.affectedRows > 0;
+      } catch (dbErr) {
+        if (dbErr?.code === 'ER_ROW_IS_REFERENCED_2' || dbErr?.code === 'ER_ROW_IS_REFERENCED') {
+          const err = new Error(`No se puede eliminar el tipo "${existing.nombre}" porque posee referencias activas.`);
+          err.statusCode = 409;
+          throw err;
+        }
+        throw dbErr;
+      }
+    });
+  }
+
+  _validateFieldKey(fieldKey) {
+    if (!/^[a-zA-Z0-9_]+$/.test(String(fieldKey || ''))) {
+      const err = new Error('Identificador de campo inválido.');
+      err.statusCode = 400;
+      throw err;
+    }
+    return `$.${fieldKey}`;
+  }
+
+  async addTipoCampoOption(tipoId, fieldKey, value, actorEmail) {
+    this._validateFieldKey(fieldKey);
+    const numId = Number(tipoId);
+    const cleanVal = String(value || '').trim();
+    return withActorConnection(actorEmail, async (conn) => {
+      const [rows] = await conn.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ?`, [numId]);
+      if (!rows[0]) {
+        const err = new Error('Tipo de solicitud no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const schema = parseJsonSafe(rows[0].esquema_campos_json, []);
+      const field = schema.find((f) => f.key === fieldKey && f.type === 'select');
+      if (!field) {
+        const err = new Error('Campo de lista desplegable no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const options = Array.isArray(field.options) ? [...field.options] : [];
+      if (options.some((o) => String(o).trim().toLowerCase() === cleanVal.toLowerCase())) {
+        const err = new Error(`La opción "${cleanVal}" ya existe en esta lista.`);
+        err.statusCode = 409;
+        throw err;
+      }
+      options.push(cleanVal);
+      field.options = options;
+      await conn.query(`UPDATE ${tbl('tipos_solicitud')} SET esquema_campos_json = ? WHERE id = ?`, [JSON.stringify(schema), numId]);
+      const [updated] = await conn.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ?`, [numId]);
+      return { ...updated[0], esquema_campos_json: parseJsonSafe(updated[0].esquema_campos_json, []) };
+    });
+  }
+
+  async updateTipoCampoOption(tipoId, fieldKey, oldValue, newValue, actorEmail) {
+    const jsonPath = this._validateFieldKey(fieldKey);
+    const numId = Number(tipoId);
+    const cleanNew = String(newValue || '').trim();
+    return withActorConnection(actorEmail, async (conn) => {
+      const [rows] = await conn.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ?`, [numId]);
+      if (!rows[0]) {
+        const err = new Error('Tipo de solicitud no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const schema = parseJsonSafe(rows[0].esquema_campos_json, []);
+      const field = schema.find((f) => f.key === fieldKey && f.type === 'select');
+      if (!field) {
+        const err = new Error('Campo de lista desplegable no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const options = Array.isArray(field.options) ? [...field.options] : [];
+      const idx = options.findIndex((o) => o === oldValue);
+      if (idx === -1) {
+        const err = new Error(`La opción "${oldValue}" no existe en esta lista.`);
+        err.statusCode = 404;
+        throw err;
+      }
+      if (options.some((o, i) => i !== idx && String(o).trim().toLowerCase() === cleanNew.toLowerCase())) {
+        const err = new Error(`Ya existe una opción llamada "${cleanNew}" en esta lista.`);
+        err.statusCode = 409;
+        throw err;
+      }
+      options[idx] = cleanNew;
+      field.options = options;
+
+      await conn.query(`UPDATE ${tbl('tipos_solicitud')} SET esquema_campos_json = ? WHERE id = ?`, [JSON.stringify(schema), numId]);
+      await conn.query(
+        `UPDATE ${tbl('solicitudes')}
+         SET datos_dinamicos_json = JSON_SET(datos_dinamicos_json, ?, ?)
+         WHERE tipo_solicitud_id = ? AND JSON_UNQUOTE(JSON_EXTRACT(datos_dinamicos_json, ?)) = ?`,
+        [jsonPath, cleanNew, numId, jsonPath, oldValue]
+      );
+      const [updated] = await conn.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ?`, [numId]);
+      return { ...updated[0], esquema_campos_json: parseJsonSafe(updated[0].esquema_campos_json, []) };
+    }, { transactional: true });
+  }
+
+  async deleteTipoCampoOption(tipoId, fieldKey, value, actorEmail) {
+    const jsonPath = this._validateFieldKey(fieldKey);
+    const numId = Number(tipoId);
+    return withActorConnection(actorEmail, async (conn) => {
+      const [rows] = await conn.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ?`, [numId]);
+      if (!rows[0]) {
+        const err = new Error('Tipo de solicitud no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const schema = parseJsonSafe(rows[0].esquema_campos_json, []);
+      const field = schema.find((f) => f.key === fieldKey && f.type === 'select');
+      if (!field) {
+        const err = new Error('Campo de lista desplegable no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const options = Array.isArray(field.options) ? [...field.options] : [];
+      if (!options.includes(value)) {
+        const err = new Error(`La opción "${value}" no existe en esta lista.`);
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const [[usageRow]] = await conn.query(
+        `SELECT COUNT(*) AS cnt FROM ${tbl('solicitudes')}
+         WHERE tipo_solicitud_id = ? AND JSON_UNQUOTE(JSON_EXTRACT(datos_dinamicos_json, ?)) = ?`,
+        [numId, jsonPath, value]
+      );
+      if (usageRow.cnt > 0) {
+        const err = new Error(
+          `No se puede eliminar la opción "${value}" porque está asignada en ${usageRow.cnt} solicitud(es).`
+        );
+        err.statusCode = 409;
+        throw err;
+      }
+
+      field.options = options.filter((o) => o !== value);
+      await conn.query(`UPDATE ${tbl('tipos_solicitud')} SET esquema_campos_json = ? WHERE id = ?`, [JSON.stringify(schema), numId]);
+      const [updated] = await conn.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ?`, [numId]);
+      return { ...updated[0], esquema_campos_json: parseJsonSafe(updated[0].esquema_campos_json, []) };
     });
   }
 

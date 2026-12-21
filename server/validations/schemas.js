@@ -231,6 +231,19 @@ const updateConfigSchema = z.object({
   configs: z.record(z.string(), z.any())
 });
 
+const createDropdownOptionSchema = z.object({
+  value: z.string().trim().min(1, 'El valor de la opción es obligatorio.').max(160)
+});
+
+const updateDropdownOptionSchema = z.object({
+  oldValue: z.string().trim().min(1, 'El valor actual es obligatorio.').max(160),
+  newValue: z.string().trim().min(1, 'El nuevo valor es obligatorio.').max(160)
+});
+
+const deleteDropdownOptionSchema = z.object({
+  value: z.string().trim().min(1, 'El valor a eliminar es obligatorio.').max(160)
+});
+
 const enviarInformeSchema = z.object({
   tipo: z.enum(['avances', 'gerencial']),
   desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -262,5 +275,8 @@ module.exports = {
   notificadorSchema,
   reglaAprobacionSchema,
   updateConfigSchema,
+  createDropdownOptionSchema,
+  updateDropdownOptionSchema,
+  deleteDropdownOptionSchema,
   enviarInformeSchema
 };
