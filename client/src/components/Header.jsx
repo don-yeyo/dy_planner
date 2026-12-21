@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Menu, Sun, Moon, LogOut, ShieldCheck, Bell } from 'lucide-react';
+import { Menu, Sun, Moon, LogOut, ShieldCheck, Bell, CheckCircle2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../config/AuthContext';
 import { useTheme } from '../config/ThemeContext';
@@ -13,9 +13,10 @@ function getInitials(name = '') {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-export function Header({ onOpenDrawer }) {
+export function Header({ onOpenDrawer, showDrawerButton = true }) {
   const {
     user,
+    isSystemsTeam,
     logout,
     devImpersonationEnabled,
     devUsers,
@@ -29,7 +30,9 @@ export function Header({ onOpenDrawer }) {
   const wrapRef = useRef(null);
 
   const appTitle = import.meta.env.VITE_APP_TITLE || 'DY Planner';
+  const portalHeaderTitle = import.meta.env.VITE_PORTAL_HEADER_TITLE || 'Solicitudes Sistemas';
   const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0';
+  const pendingCount = Number(user?.pendientes_aprobacion_count || 0);
 
   useEffect(() => {
     const onClickOut = (e) => {
@@ -44,21 +47,29 @@ export function Header({ onOpenDrawer }) {
   return (
     <header className="app-header glass">
       <div className="header-left">
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={onOpenDrawer}
-          aria-label="Abrir menú lateral"
-          data-testid="drawer-toggle-btn"
-        >
-          <Menu size={20} />
-        </button>
+        {showDrawerButton && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenDrawer}
+            aria-label="Abrir menú lateral"
+            data-testid="drawer-toggle-btn"
+          >
+            <Menu size={20} />
+          </button>
+        )}
         <Link to="/" className="header-brand">
           <img src="/logo.png" alt="Logo Don Yeyo" className="header-logo" />
-          <div className="header-title-wrap">
-            <span className="header-title">{appTitle}</span>
-            <span className="version-badge" data-testid="header-version">v{appVersion}</span>
-          </div>
+          {isSystemsTeam ? (
+            <div className="header-title-wrap">
+              <span className="header-title">{appTitle}</span>
+              <span className="version-badge" data-testid="header-version">v{appVersion}</span>
+            </div>
+          ) : (
+            <div className="header-title-portal">
+              <span className="header-title" data-testid="portal-header-title">{portalHeaderTitle}</span>
+            </div>
+          )}
         </Link>
       </div>
 
@@ -78,22 +89,37 @@ export function Header({ onOpenDrawer }) {
           <div className="user-menu-wrap" ref={wrapRef}>
             <button
               type="button"
-              className="avatar-btn"
+              className="avatar-btn avatar-btn-icon-only"
               onClick={() => setMenuOpen((o) => !o)}
-              aria-label="Menú de usuario"
+              aria-label={
+                pendingCount > 0
+                  ? `Menú de usuario (${pendingCount} pendientes de aprobación)`
+                  : 'Menú de usuario'
+              }
+              title={user.nombre}
             >
               <span className="avatar-circle">{getInitials(user.nombre)}</span>
-              <span className="avatar-name">{user.nombre}</span>
-              {isImpersonating && (
-                <span className="badge badge-alta" style={{ fontSize: '0.62rem', padding: '2px 5px' }} data-testid="dev-sim-badge">
-                  DEV SIM
+              {pendingCount > 0 && (
+                <span
+                  className="avatar-notif-badge"
+                  data-testid="pending-approvals-badge"
+                  title={`${pendingCount} pendiente(s) de aprobación`}
+                >
+                  {pendingCount > 99 ? '99+' : pendingCount}
                 </span>
               )}
             </button>
 
             {menuOpen && (
               <div className="user-dropdown">
-                <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{user.nombre}</div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{user.nombre}</div>
+                  {isImpersonating && (
+                    <span className="badge badge-alta" style={{ fontSize: '0.62rem', padding: '2px 5px' }} data-testid="dev-sim-badge">
+                      DEV SIM
+                    </span>
+                  )}
+                </div>
                 <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: 8 }}>
                   {user.email}
                 </div>
@@ -104,15 +130,23 @@ export function Header({ onOpenDrawer }) {
                     </span>
                   ))}
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  style={{ width: '100%', marginBottom: 6 }}
-                  onClick={toggleTheme}
-                >
-                  {isDark ? <Sun size={14} /> : <Moon size={14} />}
-                  {isDark ? 'Modo Claro' : 'Modo Oscuro'}
-                </button>
+
+                {pendingCount > 0 && (
+                  <Link
+                    to={isSystemsTeam ? '/portal?aprobaciones=1' : '/?aprobaciones=1'}
+                    className="btn btn-secondary btn-sm"
+                    style={{ width: '100%', marginBottom: 6, justifyContent: 'space-between' }}
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <CheckCircle2 size={14} color="#16a34a" /> Pendientes de aprobación
+                    </span>
+                    <span className="badge" style={{ background: '#16a34a', color: '#fff', minWidth: 20, justifyContent: 'center' }}>
+                      {pendingCount}
+                    </span>
+                  </Link>
+                )}
+
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"

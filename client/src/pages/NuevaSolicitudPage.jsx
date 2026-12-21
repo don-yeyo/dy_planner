@@ -114,7 +114,7 @@ function SolicitudSimpleWizard({ catalogos, user, navigate, showAlert }) {
           : 'Tu solicitud fue registrada correctamente.',
         variant: 'success'
       });
-      navigate(`/solicitudes/${solicitud.id}`);
+      navigate(`/tracking/${solicitud.id}`);
     } catch (err) {
       await showAlert({
         title: 'No se pudo registrar la solicitud',
@@ -191,7 +191,7 @@ function SolicitudSimpleWizard({ catalogos, user, navigate, showAlert }) {
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 22, gap: 10 }}>
-            <button type="button" className="btn btn-secondary" onClick={() => navigate('/portal')}>
+            <button type="button" className="btn btn-secondary" onClick={() => navigate('/')}>
               Cancelar
             </button>
             <button

@@ -7,11 +7,13 @@ import { ThemeProvider } from './config/ThemeContext';
 import { DialogProvider } from './config/DialogContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { UpdatePrompt } from './components/UpdatePrompt';
+import { useAuth } from './config/AuthContext';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { PortalPage } from './pages/PortalPage';
 import { NuevaSolicitudPage } from './pages/NuevaSolicitudPage';
 import { SolicitudDetailPage } from './pages/SolicitudDetailPage';
+import { SolicitudTrackingPage } from './pages/SolicitudTrackingPage';
 import { KanbanPage } from './pages/KanbanPage';
 import { BacklogPage } from './pages/BacklogPage';
 import { ObjetivosPage } from './pages/ObjetivosPage';
@@ -20,6 +22,16 @@ import { AuditoriaPage } from './pages/AuditoriaPage';
 import { ConfiguracionesPage } from './pages/ConfiguracionesPage';
 
 const msalInstance = new PublicClientApplication(msalConfig);
+
+function HomeRoute() {
+  const { isSystemsTeam } = useAuth();
+  return isSystemsTeam ? <DashboardPage /> : <PortalPage />;
+}
+
+function SolicitudRoute() {
+  const { isSystemsTeam } = useAuth();
+  return isSystemsTeam ? <SolicitudDetailPage /> : <SolicitudTrackingPage />;
+}
 
 export function App() {
   return (
@@ -31,10 +43,11 @@ export function App() {
               <UpdatePrompt />
               <Routes>
                 <Route path="/login" element={<LoginPage />} />
-                <Route path="/" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
+                <Route path="/" element={<ProtectedRoute><HomeRoute /></ProtectedRoute>} />
                 <Route path="/portal" element={<ProtectedRoute><PortalPage /></ProtectedRoute>} />
                 <Route path="/nueva-solicitud" element={<ProtectedRoute><NuevaSolicitudPage /></ProtectedRoute>} />
-                <Route path="/solicitudes/:id" element={<ProtectedRoute><SolicitudDetailPage /></ProtectedRoute>} />
+                <Route path="/tracking/:id" element={<ProtectedRoute><SolicitudTrackingPage /></ProtectedRoute>} />
+                <Route path="/solicitudes/:id" element={<ProtectedRoute><SolicitudRoute /></ProtectedRoute>} />
                 <Route path="/kanban" element={<ProtectedRoute requireSystems><KanbanPage /></ProtectedRoute>} />
                 <Route path="/backlog" element={<ProtectedRoute requireSystems><BacklogPage /></ProtectedRoute>} />
                 <Route path="/objetivos" element={<ProtectedRoute requireSystems><ObjetivosPage /></ProtectedRoute>} />
