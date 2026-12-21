@@ -9,7 +9,12 @@ const rateLimit = require('express-rate-limit');
 const { createStrictCorsOptions } = require('@don-yeyo/security-kit');
 
 const { version } = require('./package.json');
-const { requireAuth } = require('./middleware/auth');
+const {
+  requireAuth,
+  isDevImpersonationAllowed,
+  signDevImpersonateToken,
+  resolveUserByIdentity
+} = require('./middleware/auth');
 const { errorHandler } = require('./middleware/errorHandler');
 const { getRepository, resolveRepositoryDriver } = require('./repositories');
 const solicitudesRouter = require('./routes/solicitudes');
@@ -50,6 +55,58 @@ app.get('/api/health', async (_req, res) => {
 
 app.get('/api/system/version', (_req, res) => {
   res.json({ version, name: 'DY Planner' });
+});
+
+// Bypass exclusivo de desarrollo local (localhost + ALLOW_DEV_MOCK_AUTH=true)
+app.get('/api/dev/users', async (req, res, next) => {
+  if (!isDevImpersonationAllowed(req)) {
+    return res.status(404).json({ error: 'Endpoint no encontrado.' });
+  }
+  try {
+    const users = await getRepository().listUsers();
+    const items = users
+      .filter((u) => u.activo)
+      .map((u) => ({
+        id: u.id,
+        email: u.email,
+        nombre: u.nombre,
+        area_nombre: u.area_nombre || null,
+        cargo: u.cargo || null,
+        roles: u.roles || []
+      }));
+    return res.json({ items });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.post('/api/dev/impersonate', async (req, res, next) => {
+  if (!isDevImpersonationAllowed(req)) {
+    return res.status(404).json({ error: 'Endpoint no encontrado.' });
+  }
+  try {
+    const repo = getRepository();
+    const rawEmail = req.body?.email ? String(req.body.email).trim().toLowerCase() : null;
+    const rawUserId = req.body?.user_id ? Number(req.body.user_id) : null;
+    const target = rawEmail
+      ? await repo.findUserByEmail(rawEmail)
+      : rawUserId
+        ? await repo.findUserById(rawUserId)
+        : null;
+
+    if (!target || !target.activo) {
+      return res.status(404).json({ error: 'Usuario activo no encontrado para simulación.' });
+    }
+
+    const token = signDevImpersonateToken(target.email);
+    const user = await resolveUserByIdentity({
+      email: target.email,
+      provider: 'dev-impersonate'
+    });
+    return res.json({ token, user });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 // Perfil del usuario autenticado + Dashboard

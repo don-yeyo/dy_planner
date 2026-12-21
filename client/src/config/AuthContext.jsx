@@ -7,14 +7,42 @@ import { loginRequest, isMsalConfigured } from './msalConfig';
 const AuthContext = createContext(null);
 
 const SYSTEMS_ROLES = ['sysadmin', 'hardware', 'software', 'helpdesk', 'proyectos'];
+const DEV_IMPERSONATE_KEY = 'dy_dev_impersonate_token';
+
+function isLocalhostHost() {
+  if (typeof window === 'undefined') return false;
+  const host = String(window.location.hostname || '').toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1';
+}
+
+function readDevToken() {
+  try {
+    return sessionStorage.getItem(DEV_IMPERSONATE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeDevToken(token) {
+  try {
+    if (token) sessionStorage.setItem(DEV_IMPERSONATE_KEY, token);
+    else sessionStorage.removeItem(DEV_IMPERSONATE_KEY);
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+}
 
 export function AuthProvider({ children }) {
   const { instance, accounts, inProgress } = useMsal();
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [devImpersonationEnabled, setDevImpersonationEnabled] = useState(false);
+  const [devUsers, setDevUsers] = useState([]);
+  const [isImpersonating, setIsImpersonating] = useState(() => Boolean(isLocalhostHost() && import.meta.env.DEV && readDevToken()));
 
   const allowDevBypass = import.meta.env.DEV && import.meta.env.VITE_MOCK_AUTH === 'true';
+  const canTryDevImpersonation = import.meta.env.DEV && isLocalhostHost();
 
   const loadProfile = useCallback(async () => {
     try {
@@ -22,37 +50,68 @@ export function AuthProvider({ children }) {
       const profile = await plannerApi.getMe();
       setUser(profile);
     } catch (err) {
+      if (canTryDevImpersonation && readDevToken()) {
+        writeDevToken('');
+        setIsImpersonating(false);
+      }
       setUser(null);
       const msg = err?.response?.data?.error || err?.message || 'No se pudo validar tu sesión.';
       setError(msg);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canTryDevImpersonation]);
 
   useEffect(() => {
-    const tokenGetter = createMsalTokenGetter({
+    if (!canTryDevImpersonation) return;
+    let active = true;
+    plannerApi.listDevUsers()
+      .then((items) => {
+        if (!active) return;
+        setDevUsers(Array.isArray(items) ? items : []);
+        setDevImpersonationEnabled(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setDevUsers([]);
+        setDevImpersonationEnabled(false);
+      });
+    return () => { active = false; };
+  }, [canTryDevImpersonation]);
+
+  useEffect(() => {
+    const msalTokenGetter = createMsalTokenGetter({
       instance,
       accounts,
       loginRequest,
       allowDevBypass
     });
+
+    const tokenGetter = async () => {
+      if (canTryDevImpersonation) {
+        const simToken = readDevToken();
+        if (simToken) return simToken;
+      }
+      return msalTokenGetter();
+    };
+
     const detach = attachBearerInterceptor(api, tokenGetter);
     return () => {
       if (typeof detach === 'function') detach();
     };
-  }, [instance, accounts, allowDevBypass]);
+  }, [instance, accounts, allowDevBypass, canTryDevImpersonation]);
 
   useEffect(() => {
     if (inProgress !== 'none') return;
 
-    if (accounts.length > 0 || allowDevBypass) {
+    const hasDevToken = canTryDevImpersonation && Boolean(readDevToken());
+    if (accounts.length > 0 || allowDevBypass || hasDevToken) {
       loadProfile();
     } else {
       setUser(null);
       setLoading(false);
     }
-  }, [accounts, inProgress, allowDevBypass, loadProfile]);
+  }, [accounts, inProgress, allowDevBypass, canTryDevImpersonation, loadProfile]);
 
   const login = async () => {
     if (allowDevBypass) {
@@ -67,7 +126,37 @@ export function AuthProvider({ children }) {
     await instance.loginRedirect(loginRequest);
   };
 
+  const impersonateUser = async (emailOrId) => {
+    if (!canTryDevImpersonation) return;
+    setLoading(true);
+    setError('');
+    try {
+      const payload = typeof emailOrId === 'number' ? { user_id: emailOrId } : { email: emailOrId };
+      const { token, user: simulatedUser } = await plannerApi.impersonateDevUser(payload);
+      writeDevToken(token);
+      setIsImpersonating(true);
+      setUser(simulatedUser);
+    } catch (err) {
+      setError(err?.response?.data?.error || err?.message || 'No se pudo iniciar la simulación dev.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const clearImpersonation = async () => {
+    writeDevToken('');
+    setIsImpersonating(false);
+    if (accounts.length > 0 || allowDevBypass) {
+      setLoading(true);
+      await loadProfile();
+    } else {
+      setUser(null);
+    }
+  };
+
   const logout = async () => {
+    writeDevToken('');
+    setIsImpersonating(false);
     setUser(null);
     if (accounts.length > 0) {
       await instance.logoutRedirect();
@@ -103,10 +192,15 @@ export function AuthProvider({ children }) {
         isSystemsTeam,
         isLeader,
         allowDevBypass,
+        devImpersonationEnabled,
+        devUsers,
+        isImpersonating,
         hasRole,
         hasAnyRole,
         login,
         logout,
+        impersonateUser,
+        clearImpersonation,
         refreshProfile: loadProfile
       }}
     >

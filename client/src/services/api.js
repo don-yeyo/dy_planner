@@ -13,6 +13,8 @@ export const plannerApi = {
   getMe: () => api.get('/me').then((r) => r.data.user),
   getDashboard: () => api.get('/dashboard').then((r) => r.data),
   getCatalogos: () => api.get('/catalogos').then((r) => r.data),
+  listDevUsers: () => api.get('/dev/users').then((r) => r.data.items),
+  impersonateDevUser: (payload) => api.post('/dev/impersonate', payload).then((r) => r.data),
 
   listSolicitudes: (params = {}) => api.get('/solicitudes', { params }).then((r) => r.data.items),
   getSolicitud: (id) => api.get(`/solicitudes/${id}`).then((r) => r.data.solicitud),

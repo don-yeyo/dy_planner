@@ -14,7 +14,15 @@ function getInitials(name = '') {
 }
 
 export function Header({ onOpenDrawer }) {
-  const { user, logout } = useAuth();
+  const {
+    user,
+    logout,
+    devImpersonationEnabled,
+    devUsers,
+    isImpersonating,
+    impersonateUser,
+    clearImpersonation
+  } = useAuth();
   const { isDark, toggleTheme } = useTheme();
   const { showAlert } = useDialog();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -76,6 +84,11 @@ export function Header({ onOpenDrawer }) {
             >
               <span className="avatar-circle">{getInitials(user.nombre)}</span>
               <span className="avatar-name">{user.nombre}</span>
+              {isImpersonating && (
+                <span className="badge badge-alta" style={{ fontSize: '0.62rem', padding: '2px 5px' }} data-testid="dev-sim-badge">
+                  DEV SIM
+                </span>
+              )}
             </button>
 
             {menuOpen && (
@@ -116,6 +129,46 @@ export function Header({ onOpenDrawer }) {
                 >
                   <Bell size={14} /> Activar Notificaciones Push
                 </button>
+                {devImpersonationEnabled && devUsers.length > 0 && (
+                  <div style={{ marginBottom: 8, padding: 8, borderRadius: 8, border: '1px dashed var(--primary)', background: 'var(--surface-hover)' }}>
+                    <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--primary)', marginBottom: 4 }}>
+                      Simular usuario (dev)
+                    </div>
+                    <select
+                      className="form-control"
+                      style={{ minHeight: 28, padding: '2px 6px', fontSize: '0.76rem', marginBottom: isImpersonating ? 6 : 0 }}
+                      value={user.email}
+                      onChange={async (e) => {
+                        const targetEmail = e.target.value;
+                        if (targetEmail && targetEmail !== user.email) {
+                          setMenuOpen(false);
+                          await impersonateUser(targetEmail);
+                        }
+                      }}
+                      aria-label="Cambiar usuario simulado"
+                    >
+                      {devUsers.map((u) => (
+                        <option key={u.id} value={u.email}>
+                          {u.nombre} ({(u.roles || []).join(', ')})
+                        </option>
+                      ))}
+                    </select>
+                    {isImpersonating && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ width: '100%' }}
+                        onClick={async () => {
+                          setMenuOpen(false);
+                          await clearImpersonation();
+                        }}
+                      >
+                        Salir de simulación
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   className="btn btn-danger btn-sm"
