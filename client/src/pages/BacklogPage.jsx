@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useState, useCallback, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Fragment, useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Plus,
   Play,
@@ -10,7 +10,8 @@ import {
   ArrowUp,
   ArrowDown,
   Layers,
-  Calendar
+  Calendar,
+  Link2
 } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useDialog } from '../config/DialogContext';
@@ -276,6 +277,8 @@ function PlanItemRow({
 
 export function BacklogPage() {
   const { showAlert } = useDialog();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const deepLinkHandledRef = useRef('');
   const [sprints, setSprints] = useState([]);
   const [items, setItems] = useState([]);
   const [tareasAccesibles, setTareasAccesibles] = useState([]);
@@ -375,7 +378,16 @@ export function BacklogPage() {
     }
   };
 
-  const openCreateItemModal = (presetSprintId = '') => {
+  const clearNewQueryParam = useCallback(() => {
+    if (searchParams.has('new')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('new');
+      setSearchParams(next, { replace: true });
+    }
+    deepLinkHandledRef.current = '';
+  }, [searchParams, setSearchParams]);
+
+  const openCreateItemModal = useCallback((presetSprintId = '') => {
     setNewSprintId(presetSprintId ? String(presetSprintId) : '');
     setNewNivel('tarea');
     setNewTitulo('');
@@ -383,7 +395,31 @@ export function BacklogPage() {
     setNewEpicaId('');
     setNewPadreId('');
     setItemModal(true);
-  };
+  }, []);
+
+  const closeCreateItemModal = useCallback(() => {
+    setItemModal(false);
+    clearNewQueryParam();
+  }, [clearNewQueryParam]);
+
+  useEffect(() => {
+    const newParam = (searchParams.get('new') || '').trim().toLowerCase();
+    if (!newParam || !catalogos) return;
+    if (deepLinkHandledRef.current === newParam) return;
+    deepLinkHandledRef.current = newParam;
+
+    if (newParam === 'backlog' || newParam === 'true') {
+      openCreateItemModal('');
+      return;
+    }
+
+    const sprintMatch = newParam.match(/^(?:sprint-)?(\d+)$/);
+    if (sprintMatch) {
+      const targetId = Number(sprintMatch[1]);
+      const exists = sprints.some((sp) => sp.id === targetId);
+      openCreateItemModal(exists ? targetId : '');
+    }
+  }, [searchParams, catalogos, sprints, openCreateItemModal]);
 
   const handleCreateItem = async (e) => {
     e.preventDefault();
@@ -408,6 +444,7 @@ export function BacklogPage() {
         sprint_id: newSprintId ? Number(newSprintId) : null
       });
       setItemModal(false);
+      clearNewQueryParam();
       await loadData();
     } catch (err) {
       await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
@@ -690,9 +727,35 @@ export function BacklogPage() {
           </h2>
           <p className="page-subtitle">Épicas, tareas y solicitudes priorizadas pendientes de asignación a un Sprint</p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => openCreateItemModal('')}>
-          <Plus size={16} /> Nueva Épica / Tarea
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            title="Copiar enlace directo al formulario de nueva tarea en Backlog"
+            onClick={async () => {
+              const url = `${window.location.origin}/backlog?new=backlog`;
+              try {
+                await navigator.clipboard.writeText(url);
+                await showAlert({
+                  title: 'Enlace copiado',
+                  message: `Se copió el acceso directo:\n${url}`,
+                  variant: 'success'
+                });
+              } catch {
+                await showAlert({
+                  title: 'Enlace directo',
+                  message: url,
+                  variant: 'info'
+                });
+              }
+            }}
+          >
+            <Link2 size={15} /> Enlace directo
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => openCreateItemModal('')}>
+            <Plus size={16} /> Nueva Épica / Tarea
+          </button>
+        </div>
       </div>
 
       <div
@@ -798,7 +861,7 @@ export function BacklogPage() {
       </Modal>
 
       {/* Modal Nueva Épica, Tarea o Subtarea */}
-      <Modal isOpen={itemModal} onClose={() => setItemModal(false)} title="Crear Épica, Tarea o Subtarea">
+      <Modal isOpen={itemModal} onClose={closeCreateItemModal} title="Crear Épica, Tarea o Subtarea">
         <form onSubmit={handleCreateItem}>
           <div className="form-grid" style={{ marginBottom: 10 }}>
             <div className="form-field">
@@ -861,7 +924,7 @@ export function BacklogPage() {
             <textarea className="form-control" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} required />
           </div>
           <div className="modal-actions">
-            <button type="button" className="btn btn-secondary" onClick={() => setItemModal(false)}>Cancelar</button>
+            <button type="button" className="btn btn-secondary" onClick={closeCreateItemModal}>Cancelar</button>
             <button type="submit" className="btn btn-primary">Guardar</button>
           </div>
         </form>
