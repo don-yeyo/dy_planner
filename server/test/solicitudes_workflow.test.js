@@ -182,3 +182,49 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
   const auditRows = await repo.listAuditoria({ tabla_nombre: 'solicitudes' });
   assert.ok(auditRows.length >= 3);
 });
+
+test('CRUD de catálogos y opciones desplegables protege integridad referencial y en-uso', async () => {
+  const repo = new MemoryRepository();
+  const gabriel = await repo.findUserByEmail('gabriel@donyeyo.com.ar');
+  const actorGabriel = { ...gabriel, es_equipo_sistemas: true };
+
+  // 1. No permite eliminar un área en uso por usuarios/solicitudes
+  await assert.rejects(
+    () => repo.deleteArea(1, actorGabriel.email),
+    (err) => err.statusCode === 409
+  );
+
+  // 2. Área nueva sin referencias sí se puede eliminar
+  const areaTemp = await repo.createArea({ codigo: 'TEMP_QA', nombre: 'Área Temporal QA' }, actorGabriel.email);
+  const delAreaOk = await repo.deleteArea(areaTemp.id, actorGabriel.email);
+  assert.equal(delAreaOk, true);
+
+  // 3. Agregar opción a sistema_afectado, usarla en una solicitud, impedir borrado, renombrar con cascada y luego probar borrado de opción libre
+  await repo.addTipoCampoOption(1, 'sistema_afectado', 'WMS Prueba', actorGabriel.email);
+  await repo.addTipoCampoOption(1, 'sistema_afectado', 'Sistema Libre', actorGabriel.email);
+
+  const { solicitud } = await repo.createSolicitud({
+    titulo: 'Incidencia en WMS Prueba',
+    descripcion: 'Error al registrar egreso.',
+    tipo_solicitud_id: 1,
+    area_id: 1,
+    prioridad_usuario: 'media',
+    datos_dinamicos_json: { sistema_afectado: 'WMS Prueba', usuarios_impactados: 'Solo yo' }
+  }, actorGabriel);
+
+  // No permite eliminar opción asignada
+  await assert.rejects(
+    () => repo.deleteTipoCampoOption(1, 'sistema_afectado', 'WMS Prueba', actorGabriel.email),
+    (err) => err.statusCode === 409
+  );
+
+  // Renombrar actualiza también datos_dinamicos_json en la solicitud
+  await repo.updateTipoCampoOption(1, 'sistema_afectado', 'WMS Prueba', 'WMS Don Yeyo', actorGabriel.email);
+  const updatedSol = await repo.getSolicitudById(solicitud.id, actorGabriel);
+  assert.equal(updatedSol.datos_dinamicos_json.sistema_afectado, 'WMS Don Yeyo');
+
+  // Opción libre sí puede eliminarse
+  const afterDel = await repo.deleteTipoCampoOption(1, 'sistema_afectado', 'Sistema Libre', actorGabriel.email);
+  const campo = afterDel.esquema_campos_json.find((f) => f.key === 'sistema_afectado');
+  assert.equal(campo.options.includes('Sistema Libre'), false);
+});

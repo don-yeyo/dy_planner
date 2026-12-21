@@ -4,6 +4,7 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 
 ### Acceso para usuarios corporativos
 - **Crear una nueva solicitud directo:** [`https://dy-planner.netlify.app/nueva-solicitud`](https://dy-planner.netlify.app/nueva-solicitud) *(si el colaborador aún no inició sesión, el portal preserva el enlace y lo redirige automáticamente al formulario tras autenticarse con Microsoft 365).*
+- **Crear ítem directo en Backlog:** [`https://dy-planner.netlify.app/backlog?new=backlog`](https://dy-planner.netlify.app/backlog?new=backlog) *(abre Backlog con el modal "Crear Épica, Tarea o Subtarea" ya preseleccionado en `Backlog`; también soporta `?new=<id>` o `?new=sprint-<id>`).*
 - **Portal de seguimiento y solicitudes:** [`https://dy-planner.netlify.app/portal`](https://dy-planner.netlify.app/portal) (o [`https://dy-planner.netlify.app`](https://dy-planner.netlify.app)).
 
 ---
@@ -20,8 +21,10 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 - **Prioridad Dual**: El solicitante indica la prioridad percibida y el equipo operativo define la prioridad definitiva en función de los objetivos de la empresa.
 - **Grilla Acordeón, Fechas y Edición Inline**: En el Portal de Solicitudes se visualizan `Fecha ingreso` y `Última mod.` ordenables, cada fila es un acordeón desplegable para consultar el encadenado completo de novedades sin salir de la grilla, e incorpora edición inline directa (título, estado, prioridad y persona asignada con avatar) más filtro por asignado.
 - **Gestión Ágil (Sprints, Backlog y Kanban Interactivo)**:
-  - **Kanban**: Zona punteada al arrastrar tarjetas, reordenamiento intra-columna y entre columnas (`orden_kanban`), auto-scroll vertical y horizontal al acercarse a los bordes, clic en tarjeta para abrir modal de detalle completo, edición inline de título/prioridad/asignado directo sobre la card, avatar y filtro por persona asignada (incluyendo *Sin asignar*).
-  - **Sprints y Backlog**: Secciones separadas (**Sprints** arriba apilados a ancho completo con sus ítems dentro, y **Backlog** debajo), reordenamiento persistente de tareas/épicas (`orden_backlog`) dentro de cada Sprint y dentro del Backlog, y edición inline de título, estado, prioridad, sprint y persona asignada (con avatar) + filtro por asignado.
+  - **Kanban**: Zona punteada al arrastrar tarjetas (estable incluso en la parte superior de la columna), reordenamiento intra-columna y entre columnas (`orden_kanban`), auto-scroll vertical y horizontal al acercarse a los bordes, clic en tarjeta para abrir modal de detalle completo, edición inline de título/prioridad/asignado directo sobre la card, avatar y filtro por persona asignada (incluyendo *Sin asignar*).
+  - **Sprints y Backlog**: Fechas legibles en español (`es-AR`), secciones separadas (**Sprints** arriba apilados a ancho completo con sus ítems dentro, y **Backlog** debajo), reordenamiento persistente de tareas/épicas (`orden_backlog`) dentro de cada Sprint y dentro del Backlog, edición inline de título, estado, prioridad, sprint y persona asignada (con avatar) + filtro por asignado, y deep-link `/backlog?new=backlog` (botón **Enlace directo**).
+- **Configuración de Catálogos y Listas Desplegables con Protección FK**: En **Configuraciones → Catálogos y Listas**, los administradores pueden crear, editar y eliminar Áreas Corporativas, Tipos de Solicitud y las opciones de listas desplegables dinámicas (`Sistema / Aplicación afectada`, `Cantidad de usuarios impactados`, etc.). El backend bloquea con `409 Conflict` cualquier eliminación de un registro u opción que ya esté asignado en solicitudes, usuarios, reglas de aprobación o notificaciones, y al renombrar una opción actualiza automáticamente las solicitudes asociadas.
+- **Bypass de Simulación de Usuarios (Solo Dev en `localhost`)**: Con `NODE_ENV=development` y `ALLOW_DEV_MOCK_AUTH=true` en `server/.env` (y `APP_SECRET` configurado), únicamente desde loopback (`localhost` / `127.0.0.1`) se habilitan `GET /api/dev/users` y `POST /api/dev/impersonate` (tokens firmados HMAC-SHA256) para probar la app como cualquier usuario activo desde el Login o el menú del Header (`DEV SIM`). En producción ambos endpoints devuelven `404`.
 - **Objetivos Continuos**: Seguimiento con fecha de inicio editable, finalización con fecha de fin configurable (por defecto la fecha actual), filtro por objetivos no finalizados al mes/año seleccionado, múltiples propietarios, log cronológico de novedades, estados configurables por variable de entorno (`OBJETIVOS_ESTADOS`), diferenciación visual respecto al ejecutor de cada tarea asociada y creación directa de Épicas/Tareas ya vinculadas.
 - **Informes y Gerencia**: Reporte de avances por rango de fechas basado en novedades, tablero gerencial, exportación CSV, impresión PDF y envío por email/Teams a destinatarios configurados.
 - **Auditoría por Triggers SQL**: Trazabilidad de inserciones, actualizaciones y eliminaciones en la tabla `auditoria`.
@@ -88,7 +91,7 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 | `AUTHORIZED_EMAILS` | Lista blanca CSV opcional de emails | *(vacío)* |
 | `CORS_ALLOWED_ORIGINS` | Orígenes permitidos separados por coma (sin `*`) | `http://localhost:5173` |
 | `APP_SECRET` | Secreto de firma interna (mínimo 32 caracteres) | *(secreto)* |
-| `ALLOW_DEV_MOCK_AUTH` | Bypass local únicamente en `development` | `false` |
+| `ALLOW_DEV_MOCK_AUTH` | Bypass local y simulación de usuarios únicamente en `development`/`test` sobre `localhost` | `false` |
 | `DEV_MOCK_USER_EMAIL` | Email simulado en dev mock | `gabriel@donyeyo.com.ar` |
 | `DEV_MOCK_USER_NAME` | Nombre simulado en dev mock | `Gabriel Tonelli` |
 | `DEV_MOCK_USER_ROLES` | Roles CSV simulados en dev mock | `sysadmin,proyectos,software` |

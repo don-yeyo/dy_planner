@@ -63,6 +63,7 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
         requiere_aprobacion_default: false,
         esquema_campos_json: [
           { key: 'sistema_afectado', label: 'Sistema / Aplicación afectada', type: 'select', required: true, options: ['ERP Finnegans', 'DY Shigma'] },
+          { key: 'usuarios_impactados', label: 'Cantidad de usuarios impactados', type: 'select', required: true, options: ['Solo yo', 'Mi sector', 'Toda la empresa'] },
           { key: 'modulo_pantalla', label: 'Módulo o pantalla', type: 'text', required: false, placeholder: 'Facturación' }
         ]
       },
@@ -228,6 +229,7 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
     const method = req.method();
 
     if (path === '/me') return route.fulfill({ json: { user } });
+    if (path === '/dev/users') return route.fulfill({ status: 404, json: { error: 'Not found' } });
     if (path === '/catalogos') return route.fulfill({ json: catalogos });
     if (path === '/dashboard') {
       return route.fulfill({
@@ -407,6 +409,26 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
     if (path === '/notificadores') return route.fulfill({ json: { items: [] } });
     if (path === '/reglas-aprobacion') return route.fulfill({ json: { items: [] } });
     if (path === '/auditoria') return route.fulfill({ json: { items: [] } });
+
+    const optMatch = path.match(/^\/tipos-solicitud\/(\d+)\/campos\/([^/]+)\/opciones$/);
+    if (optMatch) {
+      const tipo = catalogos.tipos_solicitud.find((t) => t.id === Number(optMatch[1]));
+      const field = tipo?.esquema_campos_json?.find((f) => f.key === optMatch[2]);
+      const body = req.postDataJSON() || {};
+      if (field) {
+        if (method === 'POST') field.options.push(body.value);
+        if (method === 'PATCH') field.options = field.options.map((o) => (o === body.oldValue ? body.newValue : o));
+        if (method === 'DELETE') field.options = field.options.filter((o) => o !== body.value);
+      }
+      return route.fulfill({ json: { tipo } });
+    }
+
+    if (path === '/areas' && method === 'POST') {
+      const body = req.postDataJSON();
+      const area = { id: catalogos.areas.length + 1, ...body, activo: true };
+      catalogos.areas.push(area);
+      return route.fulfill({ status: 201, json: { area } });
+    }
 
     return route.fulfill({ json: { ok: true } });
   });

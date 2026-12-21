@@ -6,6 +6,7 @@ const http = require('node:http');
 
 process.env.NODE_ENV = 'development';
 process.env.ALLOW_DEV_MOCK_AUTH = 'true';
+process.env.APP_SECRET = 'test-dev-secret-key-at-least-32-chars-long';
 process.env.DEV_MOCK_USER_EMAIL = 'operario@donyeyo.com.ar';
 process.env.DEV_MOCK_USER_NAME = 'Ana Martínez';
 process.env.DB_DRIVER = 'memory';
@@ -85,6 +86,55 @@ test('Autenticación y RBAC: rechaza sin Bearer, ignora X-User-Email y restringe
     assert.equal(kanbanOk.status, 200);
     assert.ok(Array.isArray(kanbanOk.body.columnas));
   } finally {
+    server.close();
+  }
+});
+
+test('Bypass dev de impersonación en localhost: lista usuarios, firma HMAC válida, rechaza manipulación y se apaga en producción', async () => {
+  const repo = new MemoryRepository();
+  setRepositoryForTests(repo);
+  const server = app.listen(0);
+
+  const prevEnv = process.env.NODE_ENV;
+  try {
+    // 1. En desarrollo local con ALLOW_DEV_MOCK_AUTH=true lista usuarios activos
+    const listRes = await request(server, 'GET', '/api/dev/users');
+    assert.equal(listRes.status, 200);
+    assert.ok(listRes.body.items.length >= 2);
+
+    // 2. Genera token HMAC firmado para otro usuario
+    const impRes = await request(server, 'POST', '/api/dev/impersonate', {}, { email: 'gabriel@donyeyo.com.ar' });
+    assert.equal(impRes.status, 200);
+    assert.ok(impRes.body.token.startsWith('dev-sim.'));
+    assert.equal(impRes.body.user.email, 'gabriel@donyeyo.com.ar');
+
+    // 3. El token funciona en /api/me
+    const meSim = await request(server, 'GET', '/api/me', {
+      Authorization: `Bearer ${impRes.body.token}`
+    });
+    assert.equal(meSim.status, 200);
+    assert.equal(meSim.body.user.email, 'gabriel@donyeyo.com.ar');
+    assert.equal(meSim.body.user.provider, 'dev-impersonate');
+
+    // 4. Token manipulado es rechazado con 401
+    const tampered = `${impRes.body.token.slice(0, -1)}0`;
+    const badRes = await request(server, 'GET', '/api/me', {
+      Authorization: `Bearer ${tampered}`
+    });
+    assert.equal(badRes.status, 401);
+
+    // 5. En producción los endpoints responden 404 y el token dev es rechazado
+    process.env.NODE_ENV = 'production';
+    const prodUsers = await request(server, 'GET', '/api/dev/users');
+    assert.equal(prodUsers.status, 404);
+    const prodImp = await request(server, 'POST', '/api/dev/impersonate', {}, { email: 'gabriel@donyeyo.com.ar' });
+    assert.equal(prodImp.status, 404);
+    const prodMe = await request(server, 'GET', '/api/me', {
+      Authorization: `Bearer ${impRes.body.token}`
+    });
+    assert.equal(prodMe.status, 401);
+  } finally {
+    process.env.NODE_ENV = prevEnv;
     server.close();
   }
 });

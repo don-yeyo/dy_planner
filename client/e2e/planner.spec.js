@@ -20,6 +20,9 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
       await expect(page.getByTestId('header-version')).toContainText('v1.0.0');
     }
     await expect(page.getByText('Hola, Gabriel Tonelli')).toBeVisible();
+    await expect(page.getByText(/Sprint Activo:/)).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('T00:00:00.000Z');
+    await expect(page.getByText(/2026/)).toBeVisible();
 
     // 2. Toggle tema oscuro y persistencia tras recarga
     await page.getByTestId('theme-toggle-btn').click();
@@ -139,8 +142,22 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await page.getByTestId('drawer-toggle-btn').click();
     await page.getByRole('link', { name: 'Configuraciones' }).click();
     await expect(page.locator('#cfg-emails-periodicos')).toBeVisible();
+    await page.getByRole('button', { name: 'Catálogos y Listas' }).click();
+    await expect(page.getByTestId('catalogos-listas-card')).toContainText('Sistema / Aplicación afectada');
+    await expect(page.getByTestId('catalogos-listas-card')).toContainText('Cantidad de usuarios impactados');
 
     expect(nativeDialogFired).toBe(false);
+  });
+
+  test('Deep-link /backlog?new=backlog abre modal Crear Épica, Tarea o Subtarea con Sprint en Backlog', async ({ page }) => {
+    await setupMockApi(page);
+    await page.goto('/backlog?new=backlog');
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Crear Épica, Tarea o Subtarea');
+    const sprintSelect = dialog.locator('select').nth(1);
+    await expect(sprintSelect).toHaveValue('');
   });
 
   test('Pantalla de Login corporativa (@don-yeyo/security-kit/login) renderiza cuando no hay sesión', async ({ page }) => {
