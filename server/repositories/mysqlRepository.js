@@ -1897,8 +1897,7 @@ class MysqlRepository {
       `SELECT n.*, u.nombre AS autor_nombre, u.email AS autor_email FROM ${tbl('novedades')} n INNER JOIN ${tbl('usuarios')} u ON u.id = n.autor_id WHERE n.id = ?`,
       [insertedId]
     );
-    const [updated] = await this._fetchHydratedSolicitudes('s.id = ?', [Number(id)]);
-    return updated;
+    return row;
   }
 
   async updateNovedad(solicitudId, novedadId, data, currentUser) {

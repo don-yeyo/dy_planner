@@ -637,3 +637,15 @@ test('WORKFLOW_ENFORCE_TRANSITIONS, edición de comentarios 6hs y rango de fecha
   const dashPast = await repo.getDashboardData(aGab, { desde: '2020-01-01', hasta: '2020-01-31' });
   assert.equal(dashPast.kpis.total_visibles, 0);
 });
+
+test('Regresión: mysqlRepository.addNovedad devuelve row sin referenciar id indefinido', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'repositories', 'mysqlRepository.js'), 'utf8');
+  const start = src.indexOf('async addNovedad(');
+  const end = src.indexOf('async updateNovedad(');
+  assert.ok(start !== -1 && end > start, 'Debe existir addNovedad antes de updateNovedad');
+  const body = src.slice(start, end);
+  assert.ok(!/Number\(id\)/.test(body), 'addNovedad no debe referenciar Number(id)');
+  assert.match(body, /return\s+row\s*;/);
+});
