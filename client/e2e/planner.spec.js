@@ -174,7 +174,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     }
     await page.getByTestId('kanban-card-1').getByText('DY-0001').click();
     await expect(page.getByTestId('solicitud-detail-modal')).toBeVisible();
-    await expect(page.getByTestId('solicitud-detail-modal')).toContainText('Prioridad percibida');
+    await expect(page.getByTestId('solicitud-detail-modal')).toContainText('Prioridad solicitante');
     await expect(page.getByTestId('subtareas-checklist')).toBeVisible();
     // Hacer clic fuera del modal (backdrop) NO debe cerrarlo
     await page.locator('.modal-overlay').click({ position: { x: 8, y: 8 } });

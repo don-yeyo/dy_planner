@@ -164,7 +164,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
               <TeamBadge equipo={sol.equipo_sistemas} />
               <NivelBadge nivel={sol.nivel_jerarquia} />
               <EstadoBadge nombre={sol.estado_nombre} color={sol.estado_color} />
-              <PriorityBadge value={sol.prioridad_usuario} prefix="Percibida" />
+              <PriorityBadge value={sol.prioridad_usuario} prefix="Solicitante" />
               {sol.prioridad_sistemas && <PriorityBadge value={sol.prioridad_sistemas} prefix="Sistemas" />}
               <AprobacionBadge estado={sol.estado_aprobacion} />
               {sol.nivel_jerarquia === 'tarea' && sol.epica_codigo && (
@@ -200,7 +200,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
               <strong>Asignado:</strong> <UserAvatar name={sol.asignado_nombre} size={20} />
             </span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <strong>Prioridad percibida:</strong> <PriorityBadge value={sol.prioridad_usuario} />
+              <strong>Prioridad solicitante:</strong> <PriorityBadge value={sol.prioridad_usuario} />
             </span>
             <span><strong>Horas:</strong> {sol.horas_registradas || 0} hs</span>
           </div>

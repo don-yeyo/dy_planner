@@ -510,10 +510,10 @@ export function NuevaSolicitudPage() {
           </div>
 
           <div className="form-field">
-            <label className="form-label" htmlFor="prioridad-usuario">Prioridad percibida</label>
+            <label className="form-label" htmlFor="prioridad-usuario">Prioridad solicitante</label>
             <PrioritySelect
               id="prioridad-usuario"
-              ariaLabel="Prioridad percibida"
+              ariaLabel="Prioridad solicitante"
               value={prioridadUsuario}
               onChange={setPrioridadUsuario}
             />
