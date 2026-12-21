@@ -25,6 +25,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.getByTestId('team-scope-selector')).toBeVisible();
     await page.getByTestId('team-scope-selector').selectOption('software');
     await expect(page.getByText(/Sprint Activo:/)).toBeVisible();
+    await expect(page.getByTestId('estado-pie-chart')).toBeVisible();
     await expect(page.locator('body')).not.toContainText('T00:00:00.000Z');
     await expect(page.getByText(/2026/)).toBeVisible();
 
@@ -83,9 +84,13 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
       await expect(nested1).toContainText('confirmado');
     }
 
-    // 5. Navegar a Nueva Solicitud, validar que no haya "0" debajo de form-grid y validar subtarea + campos dinámicos
+    // 5. Navegar a Nueva Solicitud (Sistemas): sin Nivel Ágil, sin título de agrupamiento, Fecha límite estimada, campos opcionales al final y prioridad unificada
     await page.getByRole('link', { name: 'Nueva Solicitud' }).click();
-    await expect(page.getByTestId('smart-dynamic-fields')).toBeVisible();
+    await expect(page.locator('#nivel-jerarquia')).toHaveCount(0);
+    await expect(page.getByText('Información específica del tipo seleccionado')).toHaveCount(0);
+    await expect(page.getByLabel('Fecha límite estimada')).toBeVisible();
+    await expect(page.locator('#prioridad-usuario')).toHaveClass(/priority-select/);
+    await expect(page.locator('#tipo-solicitud')).not.toContainText('Subtarea');
 
     const strayZeroAfterGrid = await page.evaluate(() => {
       const grid = document.querySelector('form .form-grid');
@@ -99,14 +104,9 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     });
     expect(strayZeroAfterGrid).toBeNull();
 
-    // Verificar selector de tarea padre al elegir subtarea
-    await page.locator('#nivel-jerarquia').selectOption('subtarea');
-    await expect(page.locator('#padre-solicitud')).toBeVisible();
-    await page.locator('#nivel-jerarquia').selectOption('solicitud');
-    await expect(page.locator('#padre-solicitud')).toHaveCount(0);
-
     await page.locator('#tipo-solicitud').selectOption('2');
     await expect(page.locator('#dyn-ubicacion_fisica')).toBeVisible();
+    await expect(page.getByTestId('smart-dynamic-fields')).toBeVisible();
 
     await page.locator('#dyn-ubicacion_fisica').fill('Planta Empaque Línea 2');
     await page.locator('#titulo-solicitud').fill('Falla de balanza etiquetadora');
@@ -127,13 +127,17 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     );
     expect(overflowUnlocked).toBe(true);
 
-    // 7. Recorrer Kanban (verificar filtro asignado + modal detalle al hacer clic en card), Backlog, Objetivos, Informes y Configuraciones
+    // 7. Recorrer Kanban (solo Tareas con badge de épica + contador subtareas + modal checklist), Backlog (épicas ocultas por defecto + confirmación borrado), Objetivos, Informes y Configuraciones
     await page.getByTestId('drawer-toggle-btn').click();
     await page.getByRole('link', { name: 'Tablero Kanban' }).click();
     await expect(page.getByTestId('kanban-board')).toBeVisible();
     await expect(page.getByLabel('Filtrar por asignado')).toBeVisible();
-    await page.getByTestId('kanban-card-1').click();
+    await expect(page.getByTestId('kanban-card-10')).toHaveCount(0); // Épica oculta en Kanban
+    await expect(page.getByTestId('kanban-epic-badge-1')).toContainText('DY-0010');
+    await expect(page.getByTestId('kanban-subtask-counter-1')).toContainText('1/2');
+    await page.getByTestId('kanban-card-1').getByText('DY-0001').click();
     await expect(page.getByTestId('solicitud-detail-modal')).toBeVisible();
+    await expect(page.getByTestId('subtareas-checklist')).toBeVisible();
     await page.getByRole('button', { name: 'Cerrar diálogo' }).click();
 
     await page.getByTestId('drawer-toggle-btn').click();
@@ -144,6 +148,19 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.getByTestId('sprints-stack')).toBeVisible();
     await expect(page.getByTestId('sprint-items-1')).toContainText('DY-0001');
     await expect(page.getByTestId('backlog-panel')).toBeVisible();
+    await expect(page.getByTestId('plan-item-row-10')).toHaveCount(0); // Épicas ocultas por defecto
+    await page.getByTestId('toggle-show-epics').click();
+    await expect(page.getByTestId('plan-item-row-10')).toBeVisible();
+    await expect(page.getByTestId('plan-item-row-10').locator('.epic-row-title')).toContainText('Épica Transformación Digital');
+    // Confirmación de borrado de tarea con subtareas exige checkbox obligatorio
+    await page.getByTestId('delete-item-1').click();
+    const delDialog = page.getByRole('dialog');
+    await expect(delDialog).toBeVisible();
+    await expect(delDialog).toContainText('distinto a cerrar o dar por terminada');
+    await expect(delDialog.getByRole('button', { name: 'Eliminar definitivamente' })).toBeDisabled();
+    await delDialog.getByTestId('confirm-modal-checkbox').check();
+    await expect(delDialog.getByRole('button', { name: 'Eliminar definitivamente' })).toBeEnabled();
+    await delDialog.getByRole('button', { name: 'Cancelar' }).click();
     if (isMobile) {
       const hasOverflowBacklog = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
       expect(hasOverflowBacklog).toBe(false);
@@ -161,6 +178,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await page.getByRole('link', { name: 'Configuraciones' }).click();
     await expect(page.locator('#cfg-emails-periodicos')).toBeVisible();
     await page.getByRole('button', { name: 'Usuarios y Rol' }).click();
+    await expect(page.getByTestId('btn-new-user')).toBeVisible();
     await expect(page.getByLabel('Rol de Gabriel Tonelli')).toHaveValue('software');
     await expect(page.getByLabel('Rol de Lucía Fernández')).toHaveValue('hardware');
     await expect(page.getByLabel('Sysadmin')).toHaveCount(2); // solo Gabriel y Martín (software)

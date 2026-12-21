@@ -81,10 +81,19 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
     /equipo operativo/i
   );
 
-  // 3. Líder aprueba la solicitud
+  // 3. Líder aprueba la solicitud -> pasa a NUEVA (pendiente de aprobación/incorporación por Sistemas)
   const aprobada = await repo.approveSolicitud(solicitud.id, true, 'Aprobado por jefatura de Producción', actorJefe);
   assert.equal(aprobada.estado_aprobacion, 'aprobada');
-  assert.equal(aprobada.estado_codigo, 'ANALISIS');
+  assert.equal(aprobada.estado_codigo, 'NUEVA');
+
+  // 3b. Sistemas aprueba e incorpora al Backlog como Tarea -> pasa a ANALISIS
+  const incorporada = await repo.approveSolicitudBySystems(solicitud.id, {
+    nivel_jerarquia: 'tarea',
+    sprint_id: null,
+    comentario: 'Incorporada al backlog de Desarrollo'
+  }, actorGabriel);
+  assert.equal(incorporada.nivel_jerarquia, 'tarea');
+  assert.equal(incorporada.estado_codigo, 'ANALISIS');
 
   // 4. Equipo define prioridad_sistemas evaluando objetivos y avanza estado
   const priorizada = await repo.updateSolicitud(
@@ -106,14 +115,14 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
     /asociarla a una tarea existente/i
   );
 
-  // No permite asociar subtarea a una solicitud que no sea de nivel tarea (ej: solicitud.id es nivel solicitud)
+  // No permite asociar subtarea a una solicitud que no sea de nivel tarea (ej: solAreaNueva.id sigue siendo nivel solicitud)
   await assert.rejects(
     () => repo.createSolicitud({
       titulo: 'Subtarea sobre solicitud común',
       descripcion: 'El padre debe ser de nivel tarea.',
       nivel_jerarquia: 'subtarea',
       tipo_solicitud_id: 7,
-      padre_id: solicitud.id
+      padre_id: solAreaNueva.id
     }, actorGabriel),
     /nivel Tarea/i
   );
@@ -145,11 +154,12 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
   const sinAsignar = await repo.listSolicitudes({ asignado_a_id: 'none' }, actorGabriel);
   assert.ok(sinAsignar.every((item) => !item.asignado_a_id));
 
-  // Reordenamiento Kanban intra-columna y cross-columna
-  await repo.reorderKanbanColumn({ estado_id: 4, ordered_ids: [subOk.id, 1, 2], moved_solicitud_id: subOk.id }, actorGabriel);
+  // Reordenamiento Kanban: solo las Tareas aparecen en el tablero (sin épicas ni subtareas)
+  await repo.reorderKanbanColumn({ estado_id: 4, ordered_ids: [solicitud.id, 2], moved_solicitud_id: solicitud.id }, actorGabriel);
   const kanban = await repo.getKanbanData();
   const colEnProgreso = kanban.columnas.find((c) => c.id === 4);
-  assert.equal(colEnProgreso.items[0].id, subOk.id);
+  assert.equal(colEnProgreso.items[0].id, solicitud.id);
+  assert.ok(kanban.columnas.every((col) => col.items.every((it) => it.nivel_jerarquia === 'tarea')));
 
   // Reordenamiento Backlog / Sprint (mover ítem a Sprint 1 en posición inicial)
   await repo.reorderBacklogGroup({ sprint_id: 1, ordered_ids: [subOk.id, 2, 1], moved_solicitud_id: subOk.id }, actorGabriel);
@@ -438,4 +448,107 @@ test('Equipos independientes, opción A de aprobaciones, Gerencia, visibilidad c
   assert.equal(derivada.asignado_a_id, null);
   const derivadaDetalle = await repo.getSolicitudById(crossReq.id, aSys);
   assert.ok(derivadaDetalle.novedades.some((n) => n.tipo_novedad === 'sistema' && /derivad/i.test(n.contenido)));
+});
+
+test('Eliminación en cascada con constraints, checklist/contador y auto-cierre de Épica al cerrar tareas', async () => {
+  const repo = new MemoryRepository();
+  const gabriel = await repo.findUserByEmail('gabriel@donyeyo.com.ar');
+  const aSys = {
+    ...gabriel,
+    es_sysadmin: true,
+    es_gerencia: false,
+    es_equipo_sistemas: true,
+    equipo_sistemas: 'software',
+    rol_base: 'software'
+  };
+
+  // Crear Épica + 1 Tarea + 2 Subtareas + vínculo a Objetivo
+  const { solicitud: epica } = await repo.createSolicitud({
+    titulo: 'Épica de prueba auto-cierre',
+    descripcion: 'Agrupa tareas para validar auto-cierre y constraints.',
+    nivel_jerarquia: 'epica',
+    tipo_solicitud_id: 5,
+    equipo_sistemas: 'software'
+  }, aSys);
+
+  const { solicitud: tarea } = await repo.createSolicitud({
+    titulo: 'Tarea principal con subtareas',
+    descripcion: 'Se validará contador y borrado en cascada.',
+    nivel_jerarquia: 'tarea',
+    tipo_solicitud_id: 6,
+    epica_id: epica.id,
+    equipo_sistemas: 'software'
+  }, aSys);
+
+  const { solicitud: sub1 } = await repo.createSolicitud({
+    titulo: 'Subtarea A',
+    descripcion: 'Item 1',
+    nivel_jerarquia: 'subtarea',
+    tipo_solicitud_id: 6,
+    padre_id: tarea.id,
+    equipo_sistemas: 'software'
+  }, aSys);
+
+  const { solicitud: sub2 } = await repo.createSolicitud({
+    titulo: 'Subtarea B',
+    descripcion: 'Item 2',
+    nivel_jerarquia: 'subtarea',
+    tipo_solicitud_id: 6,
+    padre_id: tarea.id,
+    equipo_sistemas: 'software'
+  }, aSys);
+
+  // Cerrar sub1 y verificar contador 1/2
+  await repo.updateSolicitud(sub1.id, { estado_id: 7 }, aSys);
+  const tareaHid = await repo.getSolicitudById(tarea.id, aSys);
+  assert.equal(tareaHid.subtareas_total, 2);
+  assert.equal(tareaHid.subtareas_completadas, 1);
+
+  // No permite eliminar épica con tareas asociadas (409)
+  await assert.rejects(
+    () => repo.deleteSolicitud(epica.id, { confirm_subtareas: false }, aSys),
+    (err) => err.statusCode === 409
+  );
+
+  // Cerrar única tarea -> auto-cierra la Épica a RESUELTA
+  await repo.updateSolicitud(tarea.id, { estado_id: 7 }, aSys);
+  const epicaClosed = await repo.getSolicitudById(epica.id, aSys);
+  assert.equal(epicaClosed.estado_codigo, 'RESUELTA');
+
+  // No permite crear subtarea bajo una tarea cerrada
+  await assert.rejects(
+    () => repo.createSolicitud({
+      titulo: 'Subtarea tardía',
+      descripcion: 'Debe rechazarse',
+      nivel_jerarquia: 'subtarea',
+      tipo_solicitud_id: 6,
+      padre_id: tarea.id
+    }, aSys),
+    (err) => err.statusCode === 400
+  );
+
+  // Vincular tarea a objetivo y verificar delete-info + confirmación obligatoria de subtareas
+  const objs = await repo.listObjetivos({}, aSys);
+  await repo.linkSolicitudToObjetivo(objs[0].id, tarea.id);
+  const delInfo = await repo.getSolicitudDeleteInfo(tarea.id, aSys);
+  assert.equal(delInfo.subtareas_count, 2);
+  assert.ok(delInfo.objetivos.length >= 1);
+
+  await assert.rejects(
+    () => repo.deleteSolicitud(tarea.id, { confirm_subtareas: false }, aSys),
+    (err) => err.statusCode === 400
+  );
+
+  const delRes = await repo.deleteSolicitud(tarea.id, { confirm_subtareas: true }, aSys);
+  assert.equal(delRes.ok, true);
+  assert.equal(delRes.deleted_subtareas, 2);
+  assert.equal(await repo.getSolicitudById(sub2.id, aSys), null);
+
+  // Épica ya no tiene tareas -> sí puede eliminarse
+  const delEp = await repo.deleteSolicitud(epica.id, {}, aSys);
+  assert.equal(delEp.ok, true);
+
+  // Auditoría registró el borrado en cascada y desvinculación de objetivos
+  const audObj = await repo.listAuditoria({ tabla_nombre: 'objetivo_solicitudes' });
+  assert.ok(audObj.some((r) => r.operacion === 'DELETE'));
 });

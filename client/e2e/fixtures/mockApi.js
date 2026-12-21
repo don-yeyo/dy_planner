@@ -196,6 +196,9 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       asignado_a_id: 1,
       asignado_nombre: 'Gabriel Tonelli',
       sprint_id: 1,
+      epica_id: 10,
+      epica_codigo: 'DY-0010',
+      epica_titulo: 'Épica Transformación Digital',
       orden_kanban: 1,
       orden_backlog: 1,
       titulo: 'Implementación Portal DY Planner',
@@ -204,8 +207,13 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       creado_en: '2026-12-16 09:15:00',
       actualizado_en: '2026-12-17 18:30:00',
       cantidad_novedades: 3,
+      subtareas_total: 2,
+      subtareas_completadas: 1,
       datos_dinamicos_json: { sistema_afectado: 'DY Shigma' },
-      subtareas: [],
+      subtareas: [
+        { id: 101, codigo: 'DY-0101', nivel_jerarquia: 'subtarea', padre_id: 1, titulo: 'Configurar SSO', estado_id: 7, estado_es_final: true },
+        { id: 102, codigo: 'DY-0102', nivel_jerarquia: 'subtarea', padre_id: 1, titulo: 'Validar métricas', estado_id: 4, estado_es_final: false }
+      ],
       relaciones: [],
       novedades: [
         { id: 1, tipo_novedad: 'mensaje_usuario', visibilidad: 'publica', autor_nombre: 'Ana Martínez', contenido: 'Consulta inicial histórica', horas_hombre: 0, creado_en: '2026-12-16T12:15:00.000Z', adjuntos: [] },
@@ -259,6 +267,47 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       ultimas_novedades: [],
       adjuntos: [],
       transiciones_permitidas: [{ id: 3, nombre: 'En Análisis' }]
+    },
+    {
+      id: 10,
+      codigo: 'DY-0010',
+      nivel_jerarquia: 'epica',
+      tipo_solicitud_id: 6,
+      tipo_nombre: 'Épica de Proyecto',
+      tipo_categoria: 'proyecto',
+      equipo_sistemas: 'software',
+      area_id: 1,
+      area_nombre: 'Sistemas y Tecnología',
+      estado_id: 4,
+      estado_codigo: 'EN_PROGRESO',
+      estado_nombre: 'En Progreso',
+      estado_color: '#2563eb',
+      estado_es_final: false,
+      prioridad_usuario: 'alta',
+      prioridad_sistemas: 'alta',
+      estado_aprobacion: 'no_requerida',
+      solicitante_id: 1,
+      solicitante_nombre: 'Gabriel Tonelli',
+      asignado_a_id: 1,
+      asignado_nombre: 'Gabriel Tonelli',
+      sprint_id: null,
+      orden_kanban: 0,
+      orden_backlog: 0,
+      titulo: 'Épica Transformación Digital',
+      descripcion: 'Iniciativa mayor que agrupa tareas del portal.',
+      horas_registradas: 0,
+      creado_en: '2026-12-15 09:00:00',
+      actualizado_en: '2026-12-15 09:00:00',
+      cantidad_novedades: 0,
+      subtareas_total: 0,
+      subtareas_completadas: 0,
+      datos_dinamicos_json: {},
+      subtareas: [],
+      relaciones: [],
+      novedades: [],
+      ultimas_novedades: [],
+      adjuntos: [],
+      transiciones_permitidas: [{ id: 7, nombre: 'Resuelta / Cerrada' }]
     }
   ];
 
@@ -317,10 +366,15 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
     if (path === '/solicitudes' && method === 'GET') {
       let filtered = [...solicitudes];
       const nivelParam = url.searchParams.get('nivel_jerarquia');
+      const nivelesParam = url.searchParams.get('niveles');
       const asigParam = url.searchParams.get('asignado_a_id');
       const eqParam = url.searchParams.get('equipo_sistemas');
       const orderBy = url.searchParams.get('ordenar_por');
       if (nivelParam) filtered = filtered.filter((s) => s.nivel_jerarquia === nivelParam);
+      if (nivelesParam) {
+        const allow = nivelesParam.split(',').map((v) => v.trim()).filter(Boolean);
+        filtered = filtered.filter((s) => allow.includes(s.nivel_jerarquia));
+      }
       if (eqParam && (eqParam === 'software' || eqParam === 'hardware')) {
         filtered = filtered.filter((s) => (s.equipo_sistemas || 'software') === eqParam);
       }
@@ -403,10 +457,47 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       return route.fulfill({ status: 201, json: { novedad: nov, notificaciones: { recipients: [] } } });
     }
 
+    const deleteInfoMatch = path.match(/^\/solicitudes\/(\d+)\/delete-info$/);
+    if (deleteInfoMatch && method === 'GET') {
+      const target = solicitudes.find((s) => s.id === Number(deleteInfoMatch[1]));
+      if (!target) return route.fulfill({ status: 404, json: { error: 'No encontrado' } });
+      return route.fulfill({
+        json: {
+          id: target.id,
+          codigo: target.codigo,
+          titulo: target.titulo,
+          nivel_jerarquia: target.nivel_jerarquia,
+          subtareas_count: target.subtareas_total || 0,
+          tareas_count: target.nivel_jerarquia === 'epica' ? solicitudes.filter((x) => x.epica_id === target.id && x.nivel_jerarquia === 'tarea').length : 0,
+          objetivos: target.id === 1 ? [{ id: 1, titulo: 'Lanzamiento integral DY Planner' }] : []
+        }
+      });
+    }
+
+    const aprobarSisMatch = path.match(/^\/solicitudes\/(\d+)\/aprobar-sistemas$/);
+    if (aprobarSisMatch && method === 'POST') {
+      const body = req.postDataJSON() || {};
+      const target = solicitudes.find((s) => s.id === Number(aprobarSisMatch[1]));
+      if (target) {
+        target.nivel_jerarquia = body.nivel_jerarquia || 'tarea';
+        target.sprint_id = body.sprint_id || null;
+        target.estado_id = 3;
+        target.estado_codigo = 'ANALISIS';
+        target.estado_nombre = 'En Análisis';
+        target.estado_aprobacion = 'aprobada';
+      }
+      return route.fulfill({ json: { solicitud: target || solicitudes[0] } });
+    }
+
     const solDetailMatch = path.match(/^\/solicitudes\/(\d+)$/);
     if (solDetailMatch && method === 'GET') {
       const found = solicitudes.find((s) => s.id === Number(solDetailMatch[1])) || solicitudes[0];
       return route.fulfill({ json: { solicitud: found } });
+    }
+    if (solDetailMatch && method === 'DELETE') {
+      const idx = solicitudes.findIndex((s) => s.id === Number(solDetailMatch[1]));
+      if (idx !== -1) solicitudes.splice(idx, 1);
+      return route.fulfill({ json: { ok: true, deleted_id: Number(solDetailMatch[1]), deleted_subtareas: 0 } });
     }
     if (solDetailMatch && method === 'PATCH') {
       const body = req.postDataJSON();
@@ -466,7 +557,7 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       return route.fulfill({ json: { ok: true } });
     }
     if (path === '/kanban') {
-      let cards = [...solicitudes];
+      let cards = solicitudes.filter((s) => s.nivel_jerarquia === 'tarea');
       const asigParam = url.searchParams.get('asignado_a_id');
       const eqParam = url.searchParams.get('equipo_sistemas');
       if (eqParam && (eqParam === 'software' || eqParam === 'hardware')) {
@@ -522,18 +613,40 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       });
     }
     if (path === '/usuarios' && method === 'GET') return route.fulfill({ json: { items: mockUsuarios } });
+    if (path === '/usuarios' && method === 'POST') {
+      const body = req.postDataJSON() || {};
+      const created = {
+        id: mockUsuarios.length + 10,
+        nombre: body.nombre,
+        email: body.email,
+        area_id: body.area_id || null,
+        area_nombre: catalogos.areas.find((a) => a.id === Number(body.area_id))?.nombre || null,
+        roles: body.roles || ['solicitante'],
+        activo: true
+      };
+      mockUsuarios.push(created);
+      return route.fulfill({ status: 201, json: { usuario: created } });
+    }
     const usrMatch = path.match(/^\/usuarios\/(\d+)$/);
     if (usrMatch && method === 'PATCH') {
       const body = req.postDataJSON() || {};
       const found = mockUsuarios.find((u) => u.id === Number(usrMatch[1]));
       if (found) {
         if (Array.isArray(body.roles)) found.roles = body.roles;
+        if (body.nombre !== undefined) found.nombre = body.nombre;
+        if (body.email !== undefined) found.email = body.email;
+        if (body.activo !== undefined) found.activo = body.activo;
         if (body.area_id !== undefined) {
           found.area_id = body.area_id;
           found.area_nombre = catalogos.areas.find((a) => a.id === Number(body.area_id))?.nombre || null;
         }
       }
       return route.fulfill({ json: { usuario: found || mockUsuarios[0] } });
+    }
+    if (usrMatch && method === 'DELETE') {
+      const idx = mockUsuarios.findIndex((u) => u.id === Number(usrMatch[1]));
+      if (idx !== -1) mockUsuarios.splice(idx, 1);
+      return route.fulfill({ json: { ok: true } });
     }
     if (path === '/notificadores') return route.fulfill({ json: { items: [] } });
     if (path === '/reglas-aprobacion') return route.fulfill({ json: { items: [] } });

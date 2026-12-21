@@ -143,6 +143,78 @@ test('Autenticación y RBAC: rechaza sin Bearer, ignora X-User-Email y restringe
 
     const hwCfg = await request(server, 'GET', '/api/configuraciones', hwAuth);
     assert.equal(hwCfg.status, 403);
+
+    // 8. CRUD completo de Usuarios con validación de dominio, duplicados, constraints y promoción solicitante -> responsable
+    const prevDomain = process.env.ALLOWED_EMAIL_DOMAIN;
+    process.env.ALLOWED_EMAIL_DOMAIN = 'donyeyo.com.ar';
+    try {
+      const badDomain = await request(server, 'POST', '/api/usuarios', gabAuth, {
+        nombre: 'Usuario Externo',
+        email: 'externo@otro.com',
+        roles: ['solicitante']
+      });
+      assert.equal(badDomain.status, 400);
+
+      const createdUsr = await request(server, 'POST', '/api/usuarios', gabAuth, {
+        nombre: 'Nuevo Colaborador',
+        email: 'nuevo.colab@donyeyo.com.ar',
+        area_id: null,
+        roles: ['solicitante']
+      });
+      assert.equal(createdUsr.status, 201);
+      const newUid = createdUsr.body.usuario.id;
+      assert.equal(createdUsr.body.usuario.area_id, null);
+
+      const dupUsr = await request(server, 'POST', '/api/usuarios', gabAuth, {
+        nombre: 'Duplicado',
+        email: 'nuevo.colab@donyeyo.com.ar',
+        roles: ['solicitante']
+      });
+      assert.equal(dupUsr.status, 409);
+
+      // Usuario nuevo sin historial puede eliminarse
+      const delOk = await request(server, 'DELETE', `/api/usuarios/${newUid}`, gabAuth);
+      assert.equal(delOk.status, 200);
+
+      // Usuario con historial (operario id=5) es bloqueado con 409
+      const delBlocked = await request(server, 'DELETE', '/api/usuarios/5', gabAuth);
+      assert.equal(delBlocked.status, 409);
+
+      // Promoción solicitante -> responsable pasa solicitudes pendientes a Nueva (pendiente de Sistemas)
+      const promoUsr = await request(server, 'POST', '/api/usuarios', gabAuth, {
+        nombre: 'Sin Area Inicial',
+        email: 'sin.area@donyeyo.com.ar',
+        roles: ['solicitante']
+      });
+      const promoImp = await request(server, 'POST', '/api/dev/impersonate', {}, { email: 'sin.area@donyeyo.com.ar' });
+      const promoSol = await request(
+        server,
+        'POST',
+        '/api/solicitudes',
+        { Authorization: `Bearer ${promoImp.body.token}` },
+        {
+          titulo: 'Alta de acceso corporativo',
+          descripcion: 'Usuario nuevo sin área ni responsable.',
+          tipo_solicitud_id: 1,
+          prioridad_usuario: 'media'
+        }
+      );
+      assert.equal(promoSol.status, 201);
+      assert.equal(promoSol.body.solicitud.estado_aprobacion, 'pendiente');
+      assert.equal(promoSol.body.solicitud.estado_codigo, 'PEND_APROBACION');
+
+      const promoted = await request(server, 'PATCH', `/api/usuarios/${promoUsr.body.usuario.id}`, gabAuth, {
+        roles: ['responsable']
+      });
+      assert.equal(promoted.status, 200);
+
+      const solAfterPromo = await request(server, 'GET', `/api/solicitudes/${promoSol.body.solicitud.id}`, gabAuth);
+      assert.equal(solAfterPromo.status, 200);
+      assert.equal(solAfterPromo.body.solicitud.estado_codigo, 'NUEVA');
+      assert.equal(solAfterPromo.body.solicitud.estado_aprobacion, 'no_requerida');
+    } finally {
+      process.env.ALLOWED_EMAIL_DOMAIN = prevDomain;
+    }
   } finally {
     server.close();
   }
