@@ -1,6 +1,6 @@
 # DY Planner (`dy_planner`)
 
-Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitudes de servicio, mesa de ayuda y planificación ágil de proyectos para cualquier área operativa (backlog, sprints, épicas, tareas, subtareas, tablero Kanban y objetivos con seguimiento continuo).
+Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitudes de servicio, mesa de ayuda y planificación ágil de proyectos para cualquier área operativa (backlog, sprints, épicas, tareas, subtareas, tablero y objetivos con seguimiento continuo).
 
 ### Acceso para usuarios corporativos
 - **Crear una nueva solicitud directo:** [`https://dy-planner.netlify.app/nueva-solicitud`](https://dy-planner.netlify.app/nueva-solicitud) *(si el colaborador aún no inició sesión, el portal preserva el enlace y lo redirige automáticamente al formulario tras autenticarse con Microsoft 365).*

@@ -415,7 +415,7 @@ class MemoryRepository {
         workflow_id: 1,
         estado_id: 4,
         orden_kanban: 1,
-        titulo: 'Configurar tablero Kanban y workflow de transiciones',
+        titulo: 'Configurar tablero y workflow de transiciones',
         descripcion: 'Permitir movimiento de tarjetas entre estados respetando transiciones y roles permitidos.',
         datos_dinamicos_json: { componente: 'Frontend + Backend Kanban' },
         prioridad_usuario: 'alta',

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, useCallback, useRef } from 'react';
-import { ArrowRight, Lock, CheckSquare } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, Lock, CheckSquare } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
@@ -28,6 +28,38 @@ export function KanbanPage() {
 
   const boardRef = useRef(null);
   const pointerPosRef = useRef({ x: 0, y: 0, active: false });
+  const [scrollNav, setScrollNav] = useState({ left: false, right: false });
+
+  const updateScrollNav = useCallback(() => {
+    const el = boardRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setScrollNav((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  const scrollBoardBy = useCallback((direction) => {
+    const el = boardRef.current;
+    if (!el) return;
+    const step = Math.max(260, Math.min(380, Math.round(el.clientWidth * 0.4)));
+    el.scrollBy({ left: direction * step, behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    const el = boardRef.current;
+    const rafId = requestAnimationFrame(updateScrollNav);
+    window.addEventListener('resize', updateScrollNav);
+    let ro;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(updateScrollNav);
+      ro.observe(el);
+    }
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', updateScrollNav);
+      if (ro) ro.disconnect();
+    };
+  }, [board.columnas, updateScrollNav]);
 
   const loadBoard = useCallback(async () => {
     const teamParam = activeTeam && activeTeam !== 'todos' ? activeTeam : undefined;
@@ -197,7 +229,7 @@ export function KanbanPage() {
       <div className="page-header">
         <div>
           <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            Tablero Kanban
+            Tablero
             {readOnly && <span className="badge badge-muted">Solo lectura · Gerencia</span>}
           </h1>
           <p className="page-subtitle">
@@ -240,7 +272,33 @@ export function KanbanPage() {
         </div>
       </div>
 
-      <div className="kanban-board" data-testid="kanban-board" ref={boardRef}>
+      <div className="kanban-board-shell">
+        {scrollNav.left && (
+          <button
+            type="button"
+            className="kanban-scroll-arrow kanban-scroll-arrow-left"
+            data-testid="kanban-scroll-left"
+            aria-label="Desplazar tablero a la izquierda"
+            title="Desplazar a la izquierda"
+            onClick={() => scrollBoardBy(-1)}
+          >
+            <ChevronLeft size={22} />
+          </button>
+        )}
+        {scrollNav.right && (
+          <button
+            type="button"
+            className="kanban-scroll-arrow kanban-scroll-arrow-right"
+            data-testid="kanban-scroll-right"
+            aria-label="Desplazar tablero a la derecha"
+            title="Desplazar a la derecha"
+            onClick={() => scrollBoardBy(1)}
+          >
+            <ChevronRight size={22} />
+          </button>
+        )}
+
+        <div className="kanban-board" data-testid="kanban-board" ref={boardRef} onScroll={updateScrollNav}>
         {(board.columnas || []).map((col, colIdx) => {
           const nextCol = board.columnas[colIdx + 1];
           const isColTargeted = Boolean(draggedCard && dropTarget?.colId === col.id);
@@ -491,7 +549,7 @@ export function KanbanPage() {
                           <button
                             type="button"
                             className="inline-editable-trigger"
-                            style={{ maxWidth: '65%' }}
+                            style={{ maxWidth: '100%' }}
                             title="Clic para cambiar asignación"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -501,21 +559,25 @@ export function KanbanPage() {
                             <UserAvatar name={card.asignado_nombre} size={20} />
                           </button>
                         )}
+                      </div>
 
-                        {!readOnly && nextCol && (
+                      {!readOnly && nextCol && (
+                        <div className="kanban-card-advance-row">
                           <button
                             type="button"
-                            className="btn btn-secondary btn-sm"
+                            className="kanban-card-advance-btn"
+                            data-testid={`kanban-advance-${card.id}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               moveCard(card.id, nextCol.id);
                             }}
-                            title={`Mover a ${nextCol.nombre}`}
+                            title={`Avanzar a ${nextCol.nombre}`}
+                            aria-label={`Avanzar a ${nextCol.nombre}`}
                           >
-                            <ArrowRight size={13} /> {nextCol.nombre}
+                            <ArrowRight size={14} />
                           </button>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   </Fragment>
                 );
@@ -541,6 +603,7 @@ export function KanbanPage() {
             </div>
           );
         })}
+        </div>
       </div>
 
       <SolicitudDetailModal

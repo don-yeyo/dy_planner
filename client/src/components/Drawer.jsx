@@ -48,7 +48,7 @@ export function Drawer({ isOpen, onClose }) {
     {
       title: 'Soporte y Proyectos',
       items: [
-        { to: '/kanban', label: 'Tablero Kanban', icon: Columns3, show: canViewManagement },
+        { to: '/kanban', label: 'Tablero', icon: Columns3, show: canViewManagement },
         { to: '/backlog', label: 'Backlog y Sprints', icon: Layers, show: canViewManagement },
         { to: '/objetivos', label: 'Objetivos', icon: Target, show: canViewManagement }
       ]

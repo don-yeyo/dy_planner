@@ -145,12 +145,33 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
 
     // 7. Recorrer Kanban (solo Tareas con badge de épica + contador subtareas + modal checklist), Backlog (épicas ocultas por defecto + confirmación borrado), Objetivos, Informes y Configuraciones
     await page.getByTestId('drawer-toggle-btn').click();
-    await page.getByRole('link', { name: 'Tablero Kanban' }).click();
+    await page.getByRole('link', { name: 'Tablero', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Tablero', exact: true })).toBeVisible();
     await expect(page.getByTestId('kanban-board')).toBeVisible();
     await expect(page.getByLabel('Filtrar por asignado')).toBeVisible();
     await expect(page.getByTestId('kanban-card-10')).toHaveCount(0); // Épica oculta en Kanban
     await expect(page.getByTestId('kanban-epic-badge-1')).toContainText('DY-0010');
     await expect(page.getByTestId('kanban-subtask-counter-1')).toContainText('1/2');
+    if (!isMobile) {
+      const cardBox = await page.getByTestId('kanban-card-1').boundingBox();
+      const advBtn = page.getByTestId('kanban-advance-1');
+      await expect(advBtn).toHaveAttribute('title', /Avanzar a /);
+      const btnBox = await advBtn.boundingBox();
+      expect(cardBox && btnBox).toBeTruthy();
+      expect(btnBox.x + btnBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
+
+      const boardScrollInfo = await page.getByTestId('kanban-board').evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth
+      }));
+      if (boardScrollInfo.scrollWidth > boardScrollInfo.clientWidth + 2) {
+        const rightArrow = page.getByTestId('kanban-scroll-right');
+        await expect(rightArrow).toBeVisible();
+        await rightArrow.click();
+        await expect.poll(() => page.getByTestId('kanban-board').evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+        await expect(page.getByTestId('kanban-scroll-left')).toBeVisible();
+      }
+    }
     await page.getByTestId('kanban-card-1').getByText('DY-0001').click();
     await expect(page.getByTestId('solicitud-detail-modal')).toBeVisible();
     await expect(page.getByTestId('solicitud-detail-modal')).toContainText('Prioridad percibida');
@@ -317,14 +338,14 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await page.getByTestId('drawer-toggle-btn').click();
     await expect(page.getByRole('link', { name: 'Dashboard', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Solicitudes', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Tablero Kanban', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Tablero', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Backlog y Sprints', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Objetivos', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Informes y Gerencia', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Configuraciones', exact: true })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Auditoría', exact: true })).toHaveCount(0);
 
-    await page.getByRole('link', { name: 'Tablero Kanban', exact: true }).click();
+    await page.getByRole('link', { name: 'Tablero', exact: true }).click();
     await expect(page.getByTestId('kanban-board')).toBeVisible();
     await expect(page.getByText('Solo lectura · Gerencia')).toBeVisible();
     await page.getByTestId('kanban-card-1').click();
