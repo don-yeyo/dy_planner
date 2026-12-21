@@ -483,7 +483,7 @@ export function ObjetivosPage() {
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
-                          onClick={() => navigate(`/nueva-solicitud?objetivo_id=${obj.id}&nivel=tarea`)}
+                          onClick={() => navigate(`/backlog?new=backlog&objetivo_id=${obj.id}`)}
                         >
                           <PlusCircle size={13} /> Crear Épica / Tarea
                         </button>

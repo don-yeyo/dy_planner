@@ -9,34 +9,21 @@ export function SmartDynamicFields({ schema = [], values = {}, onChange }) {
   };
 
   return (
-    <div
-      style={{
-        background: 'var(--surface-hover)',
-        border: '1px solid var(--border)',
-        borderRadius: 14,
-        padding: 14,
-        marginTop: 12,
-        marginBottom: 12
-      }}
-      data-testid="smart-dynamic-fields"
-    >
-      <div style={{ fontWeight: 700, fontSize: '0.86rem', marginBottom: 10 }}>
-        Información específica del tipo seleccionado
-      </div>
+    <div style={{ marginTop: 14 }} data-testid="smart-dynamic-fields">
       <div className="form-grid">
         {schema.map((field) => {
           const val = values[field.key] ?? '';
+          const isLongText = field.type === 'textarea';
           return (
-            <div key={field.key} className="form-field">
+            <div key={field.key} className={`form-field ${isLongText ? 'form-field-full' : ''}`}>
               <label className="form-label" htmlFor={`dyn-${field.key}`}>
-                {field.label} {field.required ? '*' : ''}
+                {field.label}
               </label>
               {field.type === 'select' ? (
                 <select
                   id={`dyn-${field.key}`}
                   className="form-control"
                   value={val}
-                  required={Boolean(field.required)}
                   onChange={(e) => handleField(field.key, e.target.value)}
                 >
                   <option value="">Seleccionar...</option>
@@ -44,12 +31,12 @@ export function SmartDynamicFields({ schema = [], values = {}, onChange }) {
                     <option key={opt} value={opt}>{opt}</option>
                   ))}
                 </select>
-              ) : field.type === 'textarea' ? (
+              ) : isLongText ? (
                 <textarea
                   id={`dyn-${field.key}`}
                   className="form-control"
+                  rows={3}
                   value={val}
-                  required={Boolean(field.required)}
                   placeholder={field.placeholder || ''}
                   onChange={(e) => handleField(field.key, e.target.value)}
                 />
@@ -59,7 +46,6 @@ export function SmartDynamicFields({ schema = [], values = {}, onChange }) {
                   type={field.type || 'text'}
                   className="form-control"
                   value={val}
-                  required={Boolean(field.required)}
                   placeholder={field.placeholder || ''}
                   onChange={(e) => handleField(field.key, e.target.value)}
                 />

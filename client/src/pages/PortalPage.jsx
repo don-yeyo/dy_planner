@@ -1,11 +1,13 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { PlusCircle, Check, X, Link2 } from 'lucide-react';
+import { PlusCircle, Check, X, Link2, CheckCircle2 } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { ResponsiveTable } from '../components/ResponsiveTable';
 import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge } from '../components/Badges';
+import { PrioritySelect } from '../components/PrioritySelect';
+import { AprobarSistemasModal } from '../components/AprobarSistemasModal';
 import { UserAvatar } from '../components/UserAvatar';
 import { CommentThread } from '../components/CommentThread';
 import { formatHumanDateTime } from '../utils/dates';
@@ -34,6 +36,7 @@ export function PortalPage() {
   // Edición inline (solo equipo de sistemas)
   const [editingCell, setEditingCell] = useState(null);
   const [editingTitleVal, setEditingTitleVal] = useState('');
+  const [triageSolicitud, setTriageSolicitud] = useState(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -400,21 +403,17 @@ export function PortalPage() {
         const isEditing = isSystemsTeam && editingCell?.id === r.id && editingCell?.field === 'prioridad';
         if (isEditing) {
           return (
-            <select
-              className="form-control"
-              style={{ minHeight: 28, padding: '2px 6px', fontSize: '0.78rem', maxWidth: 115 }}
-              value={r.prioridad_sistemas || ''}
+            <PrioritySelect
+              compact
+              allowEmpty
               autoFocus
+              ariaLabel="Cambiar prioridad de Sistemas"
+              value={r.prioridad_sistemas || ''}
               onClick={(e) => e.stopPropagation()}
               onBlur={() => setEditingCell(null)}
-              onChange={(e) => handleInlinePatch(r.id, { prioridad_sistemas: e.target.value || null })}
-            >
-              <option value="">Sin definir</option>
-              <option value="baja">Baja</option>
-              <option value="media">Media</option>
-              <option value="alta">Alta</option>
-              <option value="critica">Crítica</option>
-            </select>
+              onChange={(val) => handleInlinePatch(r.id, { prioridad_sistemas: val || null })}
+              style={{ maxWidth: 125 }}
+            />
           );
         }
         if (isSystemsTeam) {
@@ -502,11 +501,43 @@ export function PortalPage() {
           {
             key: 'estado_aprobacion',
             label: 'Aprobación',
-            render: (r) => (
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                <AprobacionBadge estado={r.estado_aprobacion} />
-                {r.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam || isGerencia) && (
-                  <>
+            render: (r) => {
+              const canTriaje =
+                isSystemsTeam &&
+                r.nivel_jerarquia === 'solicitud' &&
+                !r.estado_es_final &&
+                ['NUEVA', 'PEND_APROBACION'].includes(r.estado_codigo);
+              const canAreaApprove = r.estado_aprobacion === 'pendiente' && !canTriaje && (isLeader || isGerencia);
+              const canRejectPending = r.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam || isGerencia);
+
+              return (
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <AprobacionBadge estado={r.estado_aprobacion} />
+                  {canTriaje && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-success btn-sm"
+                        data-testid={`btn-triaje-${r.id}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setTriageSolicitud(r);
+                        }}
+                        title="Aprobar e incorporar al Backlog o Sprint"
+                      >
+                        <CheckCircle2 size={14} /> Incorporar
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={(e) => handleAprobar(e, r, false)}
+                        title="Rechazar solicitud"
+                      >
+                        <X size={14} />
+                      </button>
+                    </>
+                  )}
+                  {canAreaApprove && (
                     <button
                       type="button"
                       className="btn btn-success btn-sm"
@@ -515,6 +546,8 @@ export function PortalPage() {
                     >
                       <Check size={14} />
                     </button>
+                  )}
+                  {canRejectPending && !canTriaje && (
                     <button
                       type="button"
                       className="btn btn-danger btn-sm"
@@ -523,10 +556,10 @@ export function PortalPage() {
                     >
                       <X size={14} />
                     </button>
-                  </>
-                )}
-              </div>
-            )
+                  )}
+                </div>
+              );
+            }
           }
         ]
       : [])
@@ -611,6 +644,16 @@ export function PortalPage() {
           emptyMessage={loading ? 'Cargando solicitudes...' : 'No se encontraron solicitudes.'}
         />
       </div>
+
+      <AprobarSistemasModal
+        solicitud={triageSolicitud}
+        catalogos={catalogos}
+        onClose={() => setTriageSolicitud(null)}
+        onApproved={async () => {
+          setTriageSolicitud(null);
+          await Promise.all([loadData(), refreshProfile?.()]);
+        }}
+      />
     </div>
   );
 }
