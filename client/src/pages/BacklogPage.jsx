@@ -17,6 +17,7 @@ import { useDialog } from '../config/DialogContext';
 import { EstadoBadge, PriorityBadge, NivelBadge } from '../components/Badges';
 import { Modal } from '../components/Modal';
 import { UserAvatar } from '../components/UserAvatar';
+import { formatHumanDate } from '../utils/dates';
 
 const SPRINT_STATUS_ORDER = { activo: 0, planificado: 1, cerrado: 2 };
 
@@ -581,7 +582,7 @@ export function BacklogPage() {
                         {sp.estado.toUpperCase()}
                       </span>
                       <span className="badge badge-muted">
-                        <Calendar size={11} /> {sp.fecha_inicio} al {sp.fecha_fin}
+                        <Calendar size={11} /> {formatHumanDate(sp.fecha_inicio)} al {formatHumanDate(sp.fecha_fin)}
                       </span>
                       <span className="badge badge-muted">
                         {sprintItems.length} ítem(s) · {sp.completadas}/{sp.total_items} cerrados

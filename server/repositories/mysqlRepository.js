@@ -1063,7 +1063,11 @@ class MysqlRepository {
        FROM ${tbl('sprints')} sp
        ORDER BY sp.id DESC`
     );
-    return rows;
+    return rows.map((r) => ({
+      ...r,
+      fecha_inicio: formatDateOnly(r.fecha_inicio),
+      fecha_fin: formatDateOnly(r.fecha_fin)
+    }));
   }
 
   async createSprint(data, currentUser) {

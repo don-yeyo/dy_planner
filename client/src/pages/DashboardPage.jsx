@@ -4,6 +4,7 @@ import { PlusCircle, Columns3, CheckCircle2, AlertTriangle, Clock } from 'lucide
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { EstadoBadge, PriorityBadge, NivelBadge } from '../components/Badges';
+import { formatHumanDate } from '../utils/dates';
 
 export function DashboardPage() {
   const { user, isSystemsTeam } = useAuth();
@@ -71,7 +72,7 @@ export function DashboardPage() {
         <div className="card" style={{ marginBottom: 18 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>
             <div>
-              <strong>Sprint Activo:</strong> {data.sprint_activo.nombre} ({data.sprint_activo.fecha_inicio} al {data.sprint_activo.fecha_fin})
+              <strong>Sprint Activo:</strong> {data.sprint_activo.nombre} ({formatHumanDate(data.sprint_activo.fecha_inicio)} al {formatHumanDate(data.sprint_activo.fecha_fin)})
             </div>
             <span className="badge badge-media">
               {data.sprint_activo.completadas} / {data.sprint_activo.total_items} ítems cerrados
