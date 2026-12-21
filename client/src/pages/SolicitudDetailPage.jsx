@@ -17,11 +17,13 @@ import { useDialog } from '../config/DialogContext';
 import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge } from '../components/Badges';
 import { AttachmentUploader } from '../components/AttachmentUploader';
 import { Modal } from '../components/Modal';
+import { RichTextContent } from '../components/RichTextContent';
+import { formatHumanDateTime } from '../utils/dates';
 
 export function SolicitudDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { isSystemsTeam, isLeader } = useAuth();
+  const { isSystemsTeam, isLeader, refreshProfile } = useAuth();
   const { showAlert, showConfirm, showPrompt } = useDialog();
 
   const [sol, setSol] = useState(null);
@@ -185,7 +187,17 @@ export function SolicitudDetailPage() {
     if (comentario === null) return;
     if (aprobar) await plannerApi.aprobarSolicitud(sol.id, comentario);
     else await plannerApi.rechazarSolicitud(sol.id, comentario);
-    await loadDetail();
+    await Promise.all([loadDetail(), refreshProfile?.()]);
+  };
+
+  const handleCopyTrackingLink = async () => {
+    const url = `${window.location.origin}/tracking/${sol.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      await showAlert({ title: 'Enlace copiado', message: `Enlace directo de tracking:\n${url}`, variant: 'success' });
+    } catch {
+      await showAlert({ title: 'Enlace directo', message: url, variant: 'info' });
+    }
   };
 
   if (loading || !sol) return <div className="card">Cargando solicitud...</div>;
@@ -219,6 +231,9 @@ export function SolicitudDetailPage() {
               </button>
             </>
           )}
+          <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyTrackingLink}>
+            <Link2 size={15} /> Copiar enlace tracking
+          </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleClonar}>
             <Copy size={15} /> Clonar
           </button>
@@ -411,10 +426,10 @@ export function SolicitudDetailPage() {
                       {Number(nov.horas_hombre) > 0 && (
                         <span className="badge badge-muted">{nov.horas_hombre} hs</span>
                       )}
-                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{nov.creado_en}</span>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{formatHumanDateTime(nov.creado_en)}</span>
                     </div>
                   </div>
-                  <div style={{ whiteSpace: 'pre-line', fontSize: '0.88rem' }}>{nov.contenido}</div>
+                  <div style={{ fontSize: '0.88rem' }}><RichTextContent text={nov.contenido} /></div>
                   {nov.url_referencia && (
                     <div style={{ marginTop: 4, fontSize: '0.8rem' }}>
                       <a href={nov.url_referencia} target="_blank" rel="noreferrer" style={{ color: '#2563eb' }}>

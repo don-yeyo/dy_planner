@@ -1,34 +1,22 @@
-import { useEffect, useState, useCallback } from 'react';
-import { Link } from 'react-router-dom';
-import { PlusCircle, Check, X, MessageSquareText, Lock, ExternalLink } from 'lucide-react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { PlusCircle, Check, X, Link2 } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { ResponsiveTable } from '../components/ResponsiveTable';
 import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge } from '../components/Badges';
 import { UserAvatar } from '../components/UserAvatar';
-
-function formatDateTime(val) {
-  if (!val) return '-';
-  const raw = String(val).trim();
-  const normalized = raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`;
-  const d = new Date(normalized);
-  if (Number.isNaN(d.getTime())) return raw;
-  return d.toLocaleString('es-AR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false
-  });
-}
+import { CommentThread } from '../components/CommentThread';
+import { formatHumanDateTime } from '../utils/dates';
 
 export function PortalPage() {
-  const { isSystemsTeam, isLeader } = useAuth();
+  const { isSystemsTeam, isLeader, refreshProfile } = useAuth();
   const { showPrompt, showAlert } = useDialog();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [vista, setVista] = useState(isSystemsTeam ? 'todas' : 'mias');
+  const onlyPendingApprovals = searchParams.get('aprobaciones') === '1';
+
   const [items, setItems] = useState([]);
   const [catalogos, setCatalogos] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -39,77 +27,107 @@ export function PortalPage() {
   const [areaId, setAreaId] = useState('');
   const [asignadoId, setAsignadoId] = useState('');
 
-  const [expandedIds, setExpandedIds] = useState(() => new Set());
-  const [detailsById, setDetailsById] = useState({});
+  // Cache de novedades completas por solicitud cuando se pulsa "Ver novedades anteriores" o se comenta
+  const [fullNovedadesById, setFullNovedadesById] = useState({});
+  const [loadingOlderById, setLoadingOlderById] = useState({});
 
-  // Edición inline: { id, field: 'titulo' | 'estado' | 'prioridad' | 'asignado' }
+  // Edición inline (solo equipo de sistemas)
   const [editingCell, setEditingCell] = useState(null);
   const [editingTitleVal, setEditingTitleVal] = useState('');
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
+      const params = isSystemsTeam
+        ? {
+            estado_id: estadoId || undefined,
+            categoria: categoria || undefined,
+            area_id: areaId || undefined,
+            asignado_a_id: asignadoId || undefined
+          }
+        : {};
+
       const [sols, cats] = await Promise.all([
-        plannerApi.listSolicitudes({
-          vista,
-          q,
-          estado_id: estadoId,
-          categoria,
-          area_id: areaId,
-          asignado_a_id: asignadoId
-        }),
+        plannerApi.listSolicitudes(params),
         catalogos ? Promise.resolve(catalogos) : plannerApi.getCatalogos()
       ]);
-      setItems(sols);
+
+      const sortedNewestFirst = [...(sols || [])].sort((a, b) => {
+        const cmp = String(b.creado_en || '').localeCompare(String(a.creado_en || ''));
+        return cmp !== 0 ? cmp : b.id - a.id;
+      });
+
+      setItems(sortedNewestFirst);
       if (!catalogos) setCatalogos(cats);
     } finally {
       setLoading(false);
     }
-  }, [vista, q, estadoId, categoria, areaId, asignadoId, catalogos]);
+  }, [isSystemsTeam, estadoId, categoria, areaId, asignadoId, catalogos]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
-  const invalidateDetailCache = (id) => {
-    setDetailsById((prev) => {
-      if (!prev[id]) return prev;
-      const copy = { ...prev };
-      delete copy[id];
-      return copy;
+  const filteredItems = useMemo(() => {
+    let list = items;
+    if (onlyPendingApprovals) {
+      list = list.filter((s) => s.estado_aprobacion === 'pendiente');
+    }
+    const needle = q.trim().toLowerCase();
+    if (!needle) return list;
+
+    return list.filter((s) => {
+      const haystack = [
+        s.codigo,
+        s.titulo,
+        s.descripcion,
+        s.tipo_nombre,
+        s.area_nombre,
+        s.estado_nombre,
+        s.solicitante_nombre,
+        s.asignado_nombre
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(needle);
     });
+  }, [items, q, onlyPendingApprovals]);
+
+  const handleLoadOlder = async (rowId) => {
+    setLoadingOlderById((prev) => ({ ...prev, [rowId]: true }));
+    try {
+      const detail = await plannerApi.getSolicitud(rowId);
+      setFullNovedadesById((prev) => ({ ...prev, [rowId]: detail.novedades || [] }));
+    } catch (err) {
+      await showAlert({
+        title: 'Error',
+        message: err?.response?.data?.error || 'No se pudieron cargar las novedades anteriores.',
+        variant: 'error'
+      });
+    } finally {
+      setLoadingOlderById((prev) => ({ ...prev, [rowId]: false }));
+    }
   };
 
-  const toggleExpand = async (row) => {
-    const id = row.id;
-    const isCurrentlyOpen = expandedIds.has(id);
-
-    setExpandedIds((prev) => {
-      const next = new Set(prev);
-      if (isCurrentlyOpen) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-
-    if (!isCurrentlyOpen && !detailsById[id]?.loaded) {
-      setDetailsById((prev) => ({ ...prev, [id]: { loading: true, novedades: [], loaded: false } }));
-      try {
-        const detail = await plannerApi.getSolicitud(id);
-        setDetailsById((prev) => ({
-          ...prev,
-          [id]: { loading: false, novedades: detail.novedades || [], loaded: true }
-        }));
-      } catch (err) {
-        setDetailsById((prev) => ({
-          ...prev,
-          [id]: {
-            loading: false,
-            novedades: [],
-            error: err?.response?.data?.error || 'No se pudieron cargar las novedades.',
-            loaded: false
-          }
-        }));
-      }
+  const handleCommentAdded = async (rowId) => {
+    try {
+      const detail = await plannerApi.getSolicitud(rowId);
+      setFullNovedadesById((prev) => ({ ...prev, [rowId]: detail.novedades || [] }));
+      setItems((prev) =>
+        prev.map((it) =>
+          it.id === rowId
+            ? {
+                ...it,
+                actualizado_en: detail.actualizado_en || it.actualizado_en,
+                cantidad_novedades: (detail.novedades || []).length,
+                ultimas_novedades: (detail.novedades || []).slice(-2)
+              }
+            : it
+        )
+      );
+    } catch {
+      await loadData();
     }
   };
 
@@ -117,9 +135,6 @@ export function PortalPage() {
     setEditingCell(null);
     try {
       await plannerApi.updateSolicitud(rowId, patch);
-      if (patch.estado_id !== undefined) {
-        invalidateDetailCache(rowId);
-      }
       await loadData();
     } catch (err) {
       await showAlert({
@@ -141,82 +156,67 @@ export function PortalPage() {
     try {
       if (aprobar) await plannerApi.aprobarSolicitud(row.id, comentario);
       else await plannerApi.rechazarSolicitud(row.id, comentario);
-      invalidateDetailCache(row.id);
-      await loadData();
+      setFullNovedadesById((prev) => {
+        if (!prev[row.id]) return prev;
+        const copy = { ...prev };
+        delete copy[row.id];
+        return copy;
+      });
+      await Promise.all([loadData(), refreshProfile?.()]);
     } catch (err) {
       await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
     }
   };
 
-  const renderExpandedRow = (row) => {
-    const entry = detailsById[row.id];
-    if (!entry || entry.loading) {
-      return <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>Cargando historial de novedades...</div>;
+  const handleCopyTrackingLink = async (e, rowId) => {
+    e.stopPropagation();
+    const url = `${window.location.origin}/tracking/${rowId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      await showAlert({
+        title: 'Enlace copiado',
+        message: `Enlace directo de seguimiento:\n${url}`,
+        variant: 'success'
+      });
+    } catch {
+      await showAlert({
+        title: 'Enlace directo',
+        message: url,
+        variant: 'info'
+      });
     }
-    if (entry.error) {
-      return <div style={{ fontSize: '0.84rem', color: 'var(--alert-danger-text)' }}>{entry.error}</div>;
-    }
+  };
 
-    const novedades = entry.novedades || [];
+  const clearPendingFilter = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('aprobaciones');
+    setSearchParams(next, { replace: true });
+  };
+
+  const renderCommentsSubRow = (row) => {
+    const allLoaded = Object.prototype.hasOwnProperty.call(fullNovedadesById, row.id);
+    const novedadesToShow = allLoaded ? fullNovedadesById[row.id] : (row.ultimas_novedades || []);
+    const totalCount = allLoaded
+      ? novedadesToShow.length
+      : Math.max(Number(row.cantidad_novedades || 0), novedadesToShow.length);
+
     return (
-      <div className="accordion-novedades-box">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <MessageSquareText size={15} />
-            Encadenado de novedades ({novedades.length})
-          </strong>
-          <Link
-            to={`/solicitudes/${row.id}`}
-            className="btn btn-primary btn-sm"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <ExternalLink size={13} /> Abrir detalle completo
-          </Link>
-        </div>
-
-        {novedades.length === 0 ? (
-          <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', padding: '6px 0' }}>
-            Aún no hay novedades registradas para esta solicitud.
-          </div>
-        ) : (
-          <div>
-            {novedades.map((nov) => (
-              <div
-                key={nov.id}
-                className={`timeline-item ${nov.visibilidad === 'interna' ? 'internal' : ''}`}
-                style={{ marginBottom: 8, background: 'var(--surface)' }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 3 }}>
-                  <span style={{ fontWeight: 700, fontSize: '0.8rem' }}>
-                    {nov.autor_nombre} · {String(nov.tipo_novedad || '').replace(/_/g, ' ')}
-                  </span>
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                    {nov.visibilidad === 'interna' && (
-                      <span className="badge badge-alta"><Lock size={10} /> Privada</span>
-                    )}
-                    {Number(nov.horas_hombre) > 0 && (
-                      <span className="badge badge-muted">{nov.horas_hombre} hs</span>
-                    )}
-                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{nov.creado_en}</span>
-                  </div>
-                </div>
-                <div style={{ whiteSpace: 'pre-line', fontSize: '0.84rem' }}>{nov.contenido}</div>
-                {nov.url_referencia && (
-                  <div style={{ marginTop: 4, fontSize: '0.78rem' }}>
-                    <a href={nov.url_referencia} target="_blank" rel="noreferrer" style={{ color: '#2563eb' }}>
-                      {nov.url_referencia}
-                    </a>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      <CommentThread
+        solicitudId={row.id}
+        novedades={novedadesToShow}
+        totalCount={totalCount}
+        allLoaded={allLoaded}
+        loadingOlder={Boolean(loadingOlderById[row.id])}
+        onLoadOlder={() => handleLoadOlder(row.id)}
+        onCommentAdded={() => handleCommentAdded(row.id)}
+        isSystemsTeam={isSystemsTeam}
+        compact
+      />
     );
   };
 
   const assignees = catalogos?.tecnicos || catalogos?.usuarios_basicos || [];
+  const showAprobacionCol = isSystemsTeam || isLeader || items.some((s) => s.estado_aprobacion && s.estado_aprobacion !== 'no_requerida');
 
   const columns = [
     {
@@ -224,19 +224,24 @@ export function PortalPage() {
       label: 'Código',
       sortable: true,
       render: (r) => (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
           <Link
-            to={`/solicitudes/${r.id}`}
+            to={isSystemsTeam ? `/solicitudes/${r.id}` : `/tracking/${r.id}`}
             style={{ fontWeight: 800, color: 'var(--primary)' }}
             onClick={(e) => e.stopPropagation()}
           >
             {r.codigo}
           </Link>
-          {Number(r.cantidad_novedades || 0) > 0 && (
-            <span className="badge badge-muted" title="Cantidad de novedades">
-              {r.cantidad_novedades} nov.
-            </span>
-          )}
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 24, height: 24, borderRadius: 6 }}
+            title="Copiar enlace directo de tracking"
+            aria-label={`Copiar enlace de tracking de ${r.codigo}`}
+            onClick={(e) => handleCopyTrackingLink(e, r.id)}
+          >
+            <Link2 size={12} />
+          </button>
         </div>
       )
     },
@@ -298,7 +303,9 @@ export function PortalPage() {
         );
       }
     },
-    { key: 'nivel_jerarquia', label: 'Nivel', hideMobile: true, render: (r) => <NivelBadge nivel={r.nivel_jerarquia} /> },
+    ...(isSystemsTeam
+      ? [{ key: 'nivel_jerarquia', label: 'Nivel', hideMobile: true, render: (r) => <NivelBadge nivel={r.nivel_jerarquia} /> }]
+      : []),
     {
       key: 'estado_nombre',
       label: 'Estado',
@@ -340,56 +347,64 @@ export function PortalPage() {
       }
     },
     {
-      key: 'prioridad',
-      label: 'Prioridad (Solicitante / Equipo)',
+      key: 'prioridad_usuario',
+      label: 'Prioridad Solicitante',
+      sortable: true,
+      render: (r) => <PriorityBadge value={r.prioridad_usuario} />
+    },
+    {
+      key: 'prioridad_sistemas',
+      label: 'Prioridad Sistemas',
+      sortable: true,
       render: (r) => {
         const isEditing = isSystemsTeam && editingCell?.id === r.id && editingCell?.field === 'prioridad';
-        return (
-          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
-            <PriorityBadge value={r.prioridad_usuario} prefix="Sol" />
-            {isEditing ? (
-              <select
-                className="form-control"
-                style={{ minHeight: 28, padding: '2px 6px', fontSize: '0.78rem', maxWidth: 110 }}
-                value={r.prioridad_sistemas || ''}
-                autoFocus
-                onClick={(e) => e.stopPropagation()}
-                onBlur={() => setEditingCell(null)}
-                onChange={(e) => handleInlinePatch(r.id, { prioridad_sistemas: e.target.value || null })}
-              >
-                <option value="">Sin definir</option>
-                <option value="baja">Baja</option>
-                <option value="media">Media</option>
-                <option value="alta">Alta</option>
-                <option value="critica">Crítica</option>
-              </select>
-            ) : isSystemsTeam ? (
-              <button
-                type="button"
-                className="inline-editable-trigger"
-                title="Clic para cambiar prioridad de equipo"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setEditingCell({ id: r.id, field: 'prioridad' });
-                }}
-              >
-                <PriorityBadge value={r.prioridad_sistemas} prefix="Eq" />
-              </button>
-            ) : (
-              <PriorityBadge value={r.prioridad_sistemas} prefix="Eq" />
-            )}
-          </div>
-        );
+        if (isEditing) {
+          return (
+            <select
+              className="form-control"
+              style={{ minHeight: 28, padding: '2px 6px', fontSize: '0.78rem', maxWidth: 115 }}
+              value={r.prioridad_sistemas || ''}
+              autoFocus
+              onClick={(e) => e.stopPropagation()}
+              onBlur={() => setEditingCell(null)}
+              onChange={(e) => handleInlinePatch(r.id, { prioridad_sistemas: e.target.value || null })}
+            >
+              <option value="">Sin definir</option>
+              <option value="baja">Baja</option>
+              <option value="media">Media</option>
+              <option value="alta">Alta</option>
+              <option value="critica">Crítica</option>
+            </select>
+          );
+        }
+        if (isSystemsTeam) {
+          return (
+            <button
+              type="button"
+              className="inline-editable-trigger"
+              title="Clic para cambiar prioridad de Sistemas"
+              onClick={(e) => {
+                e.stopPropagation();
+                setEditingCell({ id: r.id, field: 'prioridad' });
+              }}
+            >
+              <PriorityBadge value={r.prioridad_sistemas} />
+            </button>
+          );
+        }
+        return <PriorityBadge value={r.prioridad_sistemas} />;
       }
     },
-    { key: 'solicitante_nombre', label: 'Solicitante', hideMobile: true, sortable: true },
+    ...(isSystemsTeam || isLeader
+      ? [{ key: 'solicitante_nombre', label: 'Solicitante', hideMobile: true, sortable: true }]
+      : []),
     {
       key: 'creado_en',
       label: 'Fecha ingreso',
       hideMobile: true,
       sortable: true,
       sortValue: (r) => r.creado_en || '',
-      render: (r) => <span style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>{formatDateTime(r.creado_en)}</span>
+      render: (r) => <span style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>{formatHumanDateTime(r.creado_en)}</span>
     },
     {
       key: 'actualizado_en',
@@ -397,7 +412,7 @@ export function PortalPage() {
       hideMobile: true,
       sortable: true,
       sortValue: (r) => r.actualizado_en || '',
-      render: (r) => <span style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>{formatDateTime(r.actualizado_en)}</span>
+      render: (r) => <span style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>{formatHumanDateTime(r.actualizado_en)}</span>
     },
     {
       key: 'asignado_nombre',
@@ -442,127 +457,118 @@ export function PortalPage() {
         return <UserAvatar name={r.asignado_nombre} size={22} />;
       }
     },
-    {
-      key: 'estado_aprobacion',
-      label: 'Aprobación',
-      render: (r) => (
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          <AprobacionBadge estado={r.estado_aprobacion} />
-          {r.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam) && (
-            <>
-              <button
-                type="button"
-                className="btn btn-success btn-sm"
-                onClick={(e) => handleAprobar(e, r, true)}
-                title="Aprobar"
-              >
-                <Check size={14} />
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger btn-sm"
-                onClick={(e) => handleAprobar(e, r, false)}
-                title="Rechazar"
-              >
-                <X size={14} />
-              </button>
-            </>
-          )}
-        </div>
-      )
-    }
+    ...(showAprobacionCol
+      ? [
+          {
+            key: 'estado_aprobacion',
+            label: 'Aprobación',
+            render: (r) => (
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                <AprobacionBadge estado={r.estado_aprobacion} />
+                {r.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam) && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-success btn-sm"
+                      onClick={(e) => handleAprobar(e, r, true)}
+                      title="Aprobar"
+                    >
+                      <Check size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={(e) => handleAprobar(e, r, false)}
+                      title="Rechazar"
+                    >
+                      <X size={14} />
+                    </button>
+                  </>
+                )}
+              </div>
+            )
+          }
+        ]
+      : [])
   ];
 
   return (
-    <div>
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Portal de Solicitudes</h1>
-          <p className="page-subtitle">
-            Seguimiento histórico de tus solicitudes, aprobaciones y novedades (hacé clic en una fila para desplegar su historial)
-          </p>
-        </div>
-        <Link to="/nueva-solicitud" className="btn btn-primary">
-          <PlusCircle size={17} /> Nueva Solicitud
-        </Link>
-      </div>
+    <div data-testid="portal-page">
+      <div className="portal-topbar">
+        <div className="portal-topbar-filters">
+          <input
+            type="search"
+            className="form-control"
+            style={{ maxWidth: isSystemsTeam ? 260 : 340, flex: '1 1 200px' }}
+            placeholder="Buscar solicitud..."
+            aria-label="Buscar solicitud"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
 
-      <div className="tabs-bar">
-        <button type="button" className={`tab-btn ${vista === 'mias' ? 'active' : ''}`} onClick={() => setVista('mias')}>
-          Mis Solicitudes
-        </button>
-        {(isLeader || isSystemsTeam) && (
-          <button type="button" className={`tab-btn ${vista === 'equipo' ? 'active' : ''}`} onClick={() => setVista('equipo')}>
-            Mis Colaboradores / Área
-          </button>
-        )}
-        {(isLeader || isSystemsTeam) && (
-          <button type="button" className={`tab-btn ${vista === 'aprobaciones' ? 'active' : ''}`} onClick={() => setVista('aprobaciones')}>
-            Pendientes de Aprobación
-          </button>
-        )}
-        {isSystemsTeam && (
-          <button type="button" className={`tab-btn ${vista === 'todas' ? 'active' : ''}`} onClick={() => setVista('todas')}>
-            Todas
-          </button>
-        )}
-      </div>
+          {onlyPendingApprovals && (
+            <button
+              type="button"
+              className="badge badge-alta"
+              style={{ border: 'none', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '6px 10px' }}
+              onClick={clearPendingFilter}
+              title="Quitar filtro de pendientes de aprobación"
+            >
+              Pendientes de aprobación <X size={12} />
+            </button>
+          )}
 
-      <div className="card">
-        <ResponsiveTable
-          data={items}
-          columns={columns}
-          expandable
-          expandedIds={expandedIds}
-          onToggleExpand={toggleExpand}
-          renderExpandedRow={renderExpandedRow}
-          emptyMessage={loading ? 'Cargando solicitudes...' : 'No se encontraron solicitudes con los filtros aplicados.'}
-          filters={
+          {isSystemsTeam && (
             <>
-              <input
-                type="search"
-                className="form-control"
-                style={{ maxWidth: 240 }}
-                placeholder="Buscar código, título o detalle..."
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-              />
-              <select className="form-control" style={{ maxWidth: 180 }} value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+              <select className="form-control" style={{ maxWidth: 170 }} value={categoria} onChange={(e) => setCategoria(e.target.value)} aria-label="Filtrar por categoría">
                 <option value="">Todas las categorías</option>
                 <option value="software">Software</option>
                 <option value="hardware">Hardware</option>
                 <option value="infraestructura">Infraestructura</option>
                 <option value="proyecto">Proyecto</option>
               </select>
-              <select className="form-control" style={{ maxWidth: 180 }} value={estadoId} onChange={(e) => setEstadoId(e.target.value)}>
+              <select className="form-control" style={{ maxWidth: 170 }} value={estadoId} onChange={(e) => setEstadoId(e.target.value)} aria-label="Filtrar por estado">
                 <option value="">Todos los estados</option>
                 {(catalogos?.workflow_estados || []).map((est) => (
                   <option key={est.id} value={est.id}>{est.nombre}</option>
                 ))}
               </select>
-              <select className="form-control" style={{ maxWidth: 180 }} value={areaId} onChange={(e) => setAreaId(e.target.value)}>
+              <select className="form-control" style={{ maxWidth: 170 }} value={areaId} onChange={(e) => setAreaId(e.target.value)} aria-label="Filtrar por área">
                 <option value="">Todas las áreas</option>
                 {(catalogos?.areas || []).map((a) => (
                   <option key={a.id} value={a.id}>{a.nombre}</option>
                 ))}
               </select>
-              {isSystemsTeam && (
-                <select
-                  className="form-control"
-                  style={{ maxWidth: 195 }}
-                  value={asignadoId}
-                  onChange={(e) => setAsignadoId(e.target.value)}
-                  aria-label="Filtrar por asignado"
-                >
-                  <option value="">Todos los asignados</option>
-                  <option value="none">Sin asignar</option>
-                  {assignees.map((t) => (
-                    <option key={t.id} value={t.id}>{t.nombre}</option>
-                  ))}
-                </select>
-              )}
+              <select
+                className="form-control"
+                style={{ maxWidth: 185 }}
+                value={asignadoId}
+                onChange={(e) => setAsignadoId(e.target.value)}
+                aria-label="Filtrar por asignado"
+              >
+                <option value="">Todos los asignados</option>
+                <option value="none">Sin asignar</option>
+                {assignees.map((t) => (
+                  <option key={t.id} value={t.id}>{t.nombre}</option>
+                ))}
+              </select>
             </>
-          }
+          )}
+        </div>
+
+        <Link to="/nueva-solicitud" className="btn btn-primary" style={{ flexShrink: 0 }}>
+          <PlusCircle size={17} /> Nueva Solicitud
+        </Link>
+      </div>
+
+      <div className="card">
+        <ResponsiveTable
+          data={filteredItems}
+          columns={columns}
+          alwaysRenderSubRow
+          indentSubRowByFirstCol
+          renderExpandedRow={renderCommentsSubRow}
+          emptyMessage={loading ? 'Cargando solicitudes...' : 'No se encontraron solicitudes.'}
         />
       </div>
     </div>

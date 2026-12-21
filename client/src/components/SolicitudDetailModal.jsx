@@ -7,6 +7,8 @@ import { useDialog } from '../config/DialogContext';
 import { Modal } from './Modal';
 import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge } from './Badges';
 import { UserAvatar } from './UserAvatar';
+import { RichTextContent } from './RichTextContent';
+import { formatHumanDateTime } from '../utils/dates';
 
 export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
   const { isSystemsTeam } = useAuth();
@@ -253,10 +255,10 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                         {nov.visibilidad === 'interna' && <span className="badge badge-alta"><Lock size={10} /> Privada</span>}
                         {Number(nov.horas_hombre) > 0 && <span className="badge badge-muted">{nov.horas_hombre} hs</span>}
-                        <span style={{ color: 'var(--text-muted)' }}>{nov.creado_en}</span>
+                        <span style={{ color: 'var(--text-muted)' }}>{formatHumanDateTime(nov.creado_en)}</span>
                       </div>
                     </div>
-                    <div style={{ fontSize: '0.84rem', whiteSpace: 'pre-line' }}>{nov.contenido}</div>
+                    <div style={{ fontSize: '0.84rem' }}><RichTextContent text={nov.contenido} /></div>
                   </div>
                 ))}
               </div>

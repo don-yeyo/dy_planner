@@ -15,7 +15,9 @@ export function ResponsiveTable({
   expandable = false,
   expandedIds = null,
   onToggleExpand = null,
-  renderExpandedRow = null
+  renderExpandedRow = null,
+  alwaysRenderSubRow = false,
+  indentSubRowByFirstCol = false
 }) {
   const [sortConfig, setSortConfig] = useState({ key: null, dir: 'asc' });
 
@@ -43,15 +45,16 @@ export function ResponsiveTable({
     );
   };
 
+  const useAccordion = Boolean(expandable && !alwaysRenderSubRow);
   const handleRowInteraction = (row) => {
-    if (expandable && onToggleExpand) {
+    if (useAccordion && onToggleExpand) {
       onToggleExpand(row);
     } else if (onRowClick) {
       onRowClick(row);
     }
   };
 
-  const isClickable = Boolean((expandable && onToggleExpand) || onRowClick);
+  const isClickable = Boolean((useAccordion && onToggleExpand) || onRowClick);
 
   return (
     <div>
@@ -67,7 +70,7 @@ export function ResponsiveTable({
             <table className="data-table">
               <thead>
                 <tr>
-                  {expandable && <th style={{ width: 34 }} aria-label="Expandir" />}
+                  {useAccordion && <th style={{ width: 34 }} aria-label="Expandir" />}
                   {columns.map((col) => (
                     <th key={col.key} className={col.hideMobile ? 'hide-mobile' : ''}>
                       {col.sortable ? (
@@ -100,7 +103,8 @@ export function ResponsiveTable({
               <tbody>
                 {sortedData.map((row) => {
                   const rowKey = row[keyField];
-                  const isExpanded = Boolean(expandable && expandedIds?.has?.(rowKey));
+                  const isExpanded = Boolean(useAccordion && expandedIds?.has?.(rowKey));
+                  const showSubRow = Boolean(renderExpandedRow && (alwaysRenderSubRow || isExpanded));
                   return (
                     <Fragment key={rowKey}>
                       <tr
@@ -108,7 +112,7 @@ export function ResponsiveTable({
                         style={isClickable ? { cursor: 'pointer' } : undefined}
                         className={isExpanded ? 'accordion-row-open' : undefined}
                       >
-                        {expandable && (
+                        {useAccordion && (
                           <td style={{ width: 34, paddingRight: 4 }}>
                             <button
                               type="button"
@@ -131,9 +135,27 @@ export function ResponsiveTable({
                           </td>
                         ))}
                       </tr>
-                      {isExpanded && renderExpandedRow && (
+                      {showSubRow && alwaysRenderSubRow && (
+                        <tr className="nested-comments-row" data-testid={`nested-comments-${rowKey}`}>
+                          {indentSubRowByFirstCol && columns.length > 1 ? (
+                            <>
+                              <td className="nested-indent-cell" />
+                              <td colSpan={columns.length - 1} className="nested-comments-cell">
+                                <div className="nested-comments-connector">
+                                  {renderExpandedRow(row)}
+                                </div>
+                              </td>
+                            </>
+                          ) : (
+                            <td colSpan={columns.length} className="nested-comments-cell">
+                              {renderExpandedRow(row)}
+                            </td>
+                          )}
+                        </tr>
+                      )}
+                      {showSubRow && !alwaysRenderSubRow && (
                         <tr className="accordion-detail-row" data-testid={`accordion-detail-${rowKey}`}>
-                          <td colSpan={columns.length + 1}>
+                          <td colSpan={columns.length + (useAccordion ? 1 : 0)}>
                             {renderExpandedRow(row)}
                           </td>
                         </tr>
@@ -148,7 +170,8 @@ export function ResponsiveTable({
           <div className="mobile-cards-list" data-testid="responsive-mobile-cards">
             {sortedData.map((row) => {
               const rowKey = row[keyField];
-              const isExpanded = Boolean(expandable && expandedIds?.has?.(rowKey));
+              const isExpanded = Boolean(useAccordion && expandedIds?.has?.(rowKey));
+              const showSubRow = Boolean(renderExpandedRow && (alwaysRenderSubRow || isExpanded));
               return (
                 <div
                   key={rowKey}
@@ -164,7 +187,7 @@ export function ResponsiveTable({
                       </div>
                     </div>
                   ))}
-                  {expandable && (
+                  {useAccordion && (
                     <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 4 }}>
                       <button
                         type="button"
@@ -179,8 +202,11 @@ export function ResponsiveTable({
                       </button>
                     </div>
                   )}
-                  {isExpanded && renderExpandedRow && (
-                    <div className="mobile-accordion-content" onClick={(e) => e.stopPropagation()}>
+                  {showSubRow && (
+                    <div
+                      className={alwaysRenderSubRow ? 'mobile-nested-comments' : 'mobile-accordion-content'}
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       {renderExpandedRow(row)}
                     </div>
                   )}
