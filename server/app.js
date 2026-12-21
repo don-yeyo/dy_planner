@@ -110,8 +110,18 @@ app.post('/api/dev/impersonate', async (req, res, next) => {
 });
 
 // Perfil del usuario autenticado + Dashboard
-app.get('/api/me', requireAuth, (req, res) => {
-  res.json({ user: req.currentUser });
+app.get('/api/me', requireAuth, async (req, res, next) => {
+  try {
+    const pendientes_aprobacion_count = await getRepository().countPendingApprovalsForUser(req.currentUser);
+    res.json({
+      user: {
+        ...req.currentUser,
+        pendientes_aprobacion_count
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 app.get('/api/dashboard', requireAuth, async (req, res, next) => {

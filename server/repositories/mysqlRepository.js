@@ -336,6 +336,54 @@ class MysqlRepository {
     return Array.from(new Set([...rows1.map((r) => r.usuario_id), ...rows2.map((r) => r.usuario_id)]));
   }
 
+  async getResponsablesByArea(areaId) {
+    if (!areaId) return [];
+    const [rows] = await getPool().query(
+      `SELECT DISTINCT u.*, a.nombre AS area_nombre
+       FROM ${tbl('usuarios')} u
+       INNER JOIN ${tbl('usuario_roles')} ur ON ur.usuario_id = u.id
+       INNER JOIN ${tbl('roles')} r ON r.id = ur.rol_id
+       LEFT JOIN ${tbl('areas')} a ON a.id = u.area_id
+       WHERE u.activo = 1 AND u.area_id = ? AND r.codigo = 'responsable'`,
+      [Number(areaId)]
+    );
+    return this._attachUserRoles(rows);
+  }
+
+  async countPendingApprovalsForUser(currentUser) {
+    if (!currentUser) return 0;
+    const pool = getPool();
+    if (currentUser.es_equipo_sistemas) {
+      const [[row]] = await pool.query(
+        `SELECT COUNT(*) AS cnt FROM ${tbl('solicitudes')} WHERE estado_aprobacion = 'pendiente'`
+      );
+      return Number(row?.cnt || 0);
+    }
+    if (!currentUser.es_lider) return 0;
+
+    const subIds = await this.getSubordinateIdsForLeader(currentUser.id);
+    const scopeClauses = [
+      `EXISTS(SELECT 1 FROM ${tbl('solicitud_seguidores')} ss WHERE ss.solicitud_id = s.id AND ss.usuario_id = ?)`
+    ];
+    const params = [Number(currentUser.id)];
+    if (subIds.length > 0) {
+      scopeClauses.push(`s.solicitante_id IN (${subIds.map(() => '?').join(',')})`);
+      params.push(...subIds);
+    }
+    if (currentUser.area_id) {
+      scopeClauses.push('s.area_id = ?');
+      params.push(Number(currentUser.area_id));
+    }
+
+    const [[row]] = await pool.query(
+      `SELECT COUNT(*) AS cnt
+       FROM ${tbl('solicitudes')} s
+       WHERE s.estado_aprobacion = 'pendiente' AND (${scopeClauses.join(' OR ')})`,
+      params
+    );
+    return Number(row?.cnt || 0);
+  }
+
   async getCatalogos() {
     const pool = getPool();
     const [areas] = await pool.query(`SELECT * FROM ${tbl('areas')} WHERE activo = 1 ORDER BY nombre ASC`);
@@ -770,8 +818,70 @@ class MysqlRepository {
     if (filters.estado_aprobacion) { clauses.push('s.estado_aprobacion = ?'); params.push(filters.estado_aprobacion); }
     if (filters.categoria) { clauses.push('ts.categoria = ?'); params.push(filters.categoria); }
 
-    const orderSql = filters.ordenar_por === 'backlog' ? 's.orden_backlog ASC, s.id DESC' : 's.id DESC';
-    return this._fetchHydratedSolicitudes(clauses.join(' AND '), params, orderSql);
+    const orderSql = filters.ordenar_por === 'backlog'
+      ? 's.orden_backlog ASC, s.id DESC'
+      : 's.creado_en DESC, s.id DESC';
+    const items = await this._fetchHydratedSolicitudes(clauses.join(' AND '), params, orderSql);
+    if (items.length === 0) return [];
+
+    const pool = getPool();
+    const solIds = items.map((s) => s.id);
+    const solPlaceholders = solIds.map(() => '?').join(',');
+    const canSeeInternal = Boolean(currentUser?.es_equipo_sistemas);
+    const visSql = canSeeInternal ? '' : "AND n.visibilidad = 'publica'";
+
+    const [novRows] = await pool.query(
+      `SELECT n.*, u.nombre AS autor_nombre, u.email AS autor_email
+       FROM ${tbl('novedades')} n
+       INNER JOIN ${tbl('usuarios')} u ON u.id = n.autor_id
+       WHERE n.solicitud_id IN (${solPlaceholders}) ${visSql}
+       ORDER BY n.creado_en ASC, n.id ASC`,
+      solIds
+    );
+
+    const novsBySol = new Map();
+    for (const n of novRows) {
+      if (!novsBySol.has(n.solicitud_id)) novsBySol.set(n.solicitud_id, []);
+      novsBySol.get(n.solicitud_id).push(n);
+    }
+
+    const latestNovIds = [];
+    for (const list of novsBySol.values()) {
+      for (const n of list.slice(-2)) {
+        latestNovIds.push(n.id);
+      }
+    }
+
+    const adjByNov = new Map();
+    if (latestNovIds.length > 0) {
+      const adjPlaceholders = latestNovIds.map(() => '?').join(',');
+      const [adjRows] = await pool.query(
+        `SELECT a.id, a.solicitud_id, a.novedad_id, a.nombre_original, a.nombre_almacenado,
+                a.mime_type, a.extension, a.tamano_bytes, a.sha256_hash, a.storage_driver,
+                a.remote_url, a.remote_path, a.subido_por_id, a.creado_en, u.nombre AS subido_por_nombre
+         FROM ${tbl('adjuntos')} a
+         INNER JOIN ${tbl('usuarios')} u ON u.id = a.subido_por_id
+         WHERE a.novedad_id IN (${adjPlaceholders})
+         ORDER BY a.id ASC`,
+        latestNovIds
+      );
+      for (const a of adjRows) {
+        if (!adjByNov.has(a.novedad_id)) adjByNov.set(a.novedad_id, []);
+        adjByNov.get(a.novedad_id).push(a);
+      }
+    }
+
+    return items.map((s) => {
+      const list = novsBySol.get(s.id) || [];
+      return {
+        ...s,
+        cantidad_novedades: list.length,
+        ultimas_novedades: list.slice(-2).map((n) => ({
+          ...n,
+          adjuntos: adjByNov.get(n.id) || []
+        }))
+      };
+    });
   }
 
   async createSolicitud(data, currentUser) {

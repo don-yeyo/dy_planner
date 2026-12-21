@@ -904,6 +904,30 @@ class MemoryRepository {
     return Array.from(ids);
   }
 
+  async getResponsablesByArea(areaId) {
+    if (!areaId) return [];
+    const targetAreaId = Number(areaId);
+    const matches = this.usuarios.filter(
+      (u) => u.activo && Number(u.area_id) === targetAreaId && Array.isArray(u.roles) && u.roles.includes('responsable')
+    );
+    return matches.map((u) => clone(u));
+  }
+
+  async countPendingApprovalsForUser(currentUser) {
+    if (!currentUser) return 0;
+    if (currentUser.es_equipo_sistemas) {
+      return this.solicitudes.filter((s) => s.estado_aprobacion === 'pendiente').length;
+    }
+    if (!currentUser.es_lider) return 0;
+    const subIds = await this.getSubordinateIdsForLeader(currentUser.id);
+    return this.solicitudes.filter((s) => {
+      if (s.estado_aprobacion !== 'pendiente') return false;
+      if (subIds.includes(s.solicitante_id)) return true;
+      if (currentUser.area_id && Number(s.area_id) === Number(currentUser.area_id)) return true;
+      return this.solicitud_seguidores.some((seg) => seg.solicitud_id === s.id && seg.usuario_id === currentUser.id);
+    }).length;
+  }
+
   async getCatalogos() {
     return {
       areas: clone(this.areas.filter((a) => a.activo)),
@@ -1224,9 +1248,40 @@ class MemoryRepository {
     if (filters.ordenar_por === 'backlog') {
       items.sort((a, b) => (a.orden_backlog || 0) - (b.orden_backlog || 0) || b.id - a.id);
     } else {
-      items.sort((a, b) => b.id - a.id);
+      items.sort((a, b) => {
+        const cmpDate = String(b.creado_en || '').localeCompare(String(a.creado_en || ''));
+        return cmpDate !== 0 ? cmpDate : b.id - a.id;
+      });
     }
-    return items.map((s) => this._hydrateSolicitud(s));
+
+    const canSeeInternal = Boolean(currentUser?.es_equipo_sistemas);
+    return items.map((s) => {
+      const hydrated = this._hydrateSolicitud(s);
+      const visibleNovs = this.novedades
+        .filter((n) => n.solicitud_id === s.id && (canSeeInternal || n.visibilidad === 'publica'))
+        .sort((a, b) => {
+          const cmpDate = String(a.creado_en || '').localeCompare(String(b.creado_en || ''));
+          return cmpDate !== 0 ? cmpDate : a.id - b.id;
+        });
+
+      const ultimasNovedades = visibleNovs.slice(-2).map((n) => {
+        const autor = this.usuarios.find((u) => u.id === n.autor_id);
+        return {
+          ...clone(n),
+          autor_nombre: autor?.nombre || 'Sistema',
+          autor_email: autor?.email || null,
+          adjuntos: this.adjuntos
+            .filter((a) => a.novedad_id === n.id)
+            .map((a) => ({ ...clone(a), contenido_blob: undefined }))
+        };
+      });
+
+      return {
+        ...hydrated,
+        cantidad_novedades: visibleNovs.length,
+        ultimas_novedades: ultimasNovedades
+      };
+    });
   }
 
   async createSolicitud(data, currentUser) {
