@@ -1,7 +1,7 @@
 'use strict';
 
 const express = require('express');
-const { requireAuth, requireSysadmin, requireSystemsTeam } = require('../middleware/auth');
+const { requireAuth, requireSysadmin, requireSystemsTeam, requireManagementViewer } = require('../middleware/auth');
 const { validateBody } = require('../middleware/validate');
 const {
   updateUserAdminSchema,
@@ -85,8 +85,8 @@ router.post('/configuraciones/test-teams', requireAuth, requireSysadmin, async (
   }
 });
 
-// Usuarios y Roles múltiples
-router.get('/usuarios', requireAuth, requireSystemsTeam, async (_req, res, next) => {
+// Usuarios y Roles exclusivos
+router.get('/usuarios', requireAuth, requireManagementViewer, async (_req, res, next) => {
   try {
     const users = await getRepository().listUsers();
     res.json({ items: users });
@@ -290,10 +290,10 @@ router.delete(
   }
 );
 
-// Auditoría
-router.get('/auditoria', requireAuth, requireSysadmin, async (req, res, next) => {
+// Auditoría (Sysadmin ve todo; Técnicos y Desarrollo ven la de su equipo; Gerencia bloqueada)
+router.get('/auditoria', requireAuth, requireSystemsTeam, async (req, res, next) => {
   try {
-    const items = await getRepository().listAuditoria(req.query);
+    const items = await getRepository().listAuditoria(req.query, req.currentUser);
     res.json({ items });
   } catch (err) {
     next(err);

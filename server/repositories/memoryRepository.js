@@ -9,6 +9,26 @@ const {
   getPeriodBounds,
   resolveFechaInicioInput
 } = require('../config/objetivos');
+const {
+  TEAMS_META,
+  normalizeAndValidateUserRoles,
+  resolveBaseRole,
+  resolveUserTeam,
+  resolveEffectiveTeam
+} = require('../middleware/auth');
+
+function inferEquipoSistemas(tipo, data, currentUser) {
+  if (data?.equipo_sistemas === 'hardware' || data?.equipo_sistemas === 'software') {
+    return data.equipo_sistemas;
+  }
+  if (tipo && ['hardware', 'infraestructura'].includes(tipo.categoria)) {
+    return 'hardware';
+  }
+  if (tipo && ['EPICA', 'TAREA', 'SUBTAREA'].includes(tipo.codigo) && currentUser?.equipo_sistemas) {
+    return currentUser.equipo_sistemas;
+  }
+  return 'software';
+}
 
 function clone(obj) {
   return obj === undefined ? undefined : JSON.parse(JSON.stringify(obj));
@@ -61,23 +81,23 @@ class MemoryRepository {
     ];
 
     this.roles = [
-      { id: 1, codigo: 'solicitante', nombre: 'Solicitante', descripcion: 'Usuario estándar que registra y sigue sus solicitudes', es_equipo_sistemas: false },
-      { id: 2, codigo: 'responsable', nombre: 'Responsable / Líder', descripcion: 'Jefe o líder de área notificado y aprobador de colaboradores', es_equipo_sistemas: false },
-      { id: 3, codigo: 'sysadmin', nombre: 'SysAdmin', descripcion: 'Control total del sistema, configuraciones y auditoría', es_equipo_sistemas: true },
-      { id: 4, codigo: 'hardware', nombre: 'Hardware', descripcion: 'Soporte y mantenimiento de equipamiento físico', es_equipo_sistemas: true },
-      { id: 5, codigo: 'software', nombre: 'Software', descripcion: 'Desarrollo, ERP y mantenimiento de aplicaciones', es_equipo_sistemas: true },
-      { id: 6, codigo: 'helpdesk', nombre: 'Helpdesk', descripcion: 'Mesa de ayuda de primer y segundo nivel', es_equipo_sistemas: true },
-      { id: 7, codigo: 'proyectos', nombre: 'Proyectos', descripcion: 'Gestión de backlog, sprints, épicas y objetivos', es_equipo_sistemas: true }
+      { id: 1, codigo: 'solicitante', nombre: 'Solicitante', descripcion: 'Usuario externo a Sistemas: crea y sigue sus solicitudes', es_equipo_sistemas: false },
+      { id: 2, codigo: 'responsable', nombre: 'Responsable', descripcion: 'Superior externo a Sistemas: aprueba y sigue solicitudes de su área/equipo', es_equipo_sistemas: false },
+      { id: 3, codigo: 'hardware', nombre: 'Hardware, Redes e Infraestructura', descripcion: 'Equipo Técnico de Sistemas: infraestructura, redes, equipamiento y soporte', es_equipo_sistemas: true },
+      { id: 4, codigo: 'software', nombre: 'Software y Consultoría', descripcion: 'Equipo de Desarrollo de Sistemas: desarrollos, ERP, automatizaciones y consultoría', es_equipo_sistemas: true },
+      { id: 5, codigo: 'gerencia', nombre: 'Gerencia', descripcion: 'Externo a Sistemas: lectura integral de equipos, informes y aprobación global', es_equipo_sistemas: false },
+      { id: 6, codigo: 'sysadmin', nombre: 'Sysadmin', descripcion: 'Control total del sistema (exclusivo de Software y Consultoría)', es_equipo_sistemas: true }
     ];
 
     this.usuarios = [
-      { id: 1, email: 'gabriel@donyeyo.com.ar', nombre: 'Gabriel Tonelli', area_id: 1, cargo: 'Gerente de Sistemas', teams_user_id: null, activo: true, roles: ['sysadmin', 'proyectos', 'software'] },
-      { id: 2, email: 'soporte@donyeyo.com.ar', nombre: 'Lucía Fernández', area_id: 1, cargo: 'Analista Helpdesk & Hardware', teams_user_id: null, activo: true, roles: ['helpdesk', 'hardware'] },
-      { id: 3, email: 'dev@donyeyo.com.ar', nombre: 'Martín Gómez', area_id: 1, cargo: 'Desarrollador Fullstack', teams_user_id: null, activo: true, roles: ['software', 'proyectos'] },
-      { id: 4, email: 'jefe.produccion@donyeyo.com.ar', nombre: 'Carlos Pereyra', area_id: 2, cargo: 'Jefe de Producción', teams_user_id: null, activo: true, roles: ['responsable', 'solicitante'] },
+      { id: 1, email: 'gabriel@donyeyo.com.ar', nombre: 'Gabriel Tonelli', area_id: 1, cargo: 'Gerente de Sistemas', teams_user_id: null, activo: true, roles: ['software', 'sysadmin'] },
+      { id: 2, email: 'soporte@donyeyo.com.ar', nombre: 'Lucía Fernández', area_id: 1, cargo: 'Técnica Hardware, Redes e Infraestructura', teams_user_id: null, activo: true, roles: ['hardware'] },
+      { id: 3, email: 'dev@donyeyo.com.ar', nombre: 'Martín Gómez', area_id: 1, cargo: 'Desarrollador Software y Consultoría', teams_user_id: null, activo: true, roles: ['software'] },
+      { id: 4, email: 'jefe.produccion@donyeyo.com.ar', nombre: 'Carlos Pereyra', area_id: 2, cargo: 'Jefe de Producción', teams_user_id: null, activo: true, roles: ['responsable'] },
       { id: 5, email: 'operario@donyeyo.com.ar', nombre: 'Ana Martínez', area_id: 2, cargo: 'Supervisora de Línea', teams_user_id: null, activo: true, roles: ['solicitante'] },
       { id: 6, email: 'admin.finanzas@donyeyo.com.ar', nombre: 'Sofía Ruiz', area_id: 3, cargo: 'Analista Contable', teams_user_id: null, activo: true, roles: ['solicitante'] },
-      { id: 7, email: 'jefe.admin@donyeyo.com.ar', nombre: 'Roberto Díaz', area_id: 3, cargo: 'Gerente Administrativo', teams_user_id: null, activo: true, roles: ['responsable', 'solicitante'] }
+      { id: 7, email: 'jefe.admin@donyeyo.com.ar', nombre: 'Roberto Díaz', area_id: 3, cargo: 'Gerente Administrativo', teams_user_id: null, activo: true, roles: ['responsable'] },
+      { id: 8, email: 'gerencia@donyeyo.com.ar', nombre: 'Laura Giménez', area_id: 3, cargo: 'Gerencia General', teams_user_id: null, activo: true, roles: ['gerencia'] }
     ];
 
     this.usuario_notificadores = [
@@ -243,14 +263,16 @@ class MemoryRepository {
     ];
 
     this.sprints = [
-      { id: 1, codigo: 'SPR-2026-12', nombre: 'Sprint 12 · Cierre Diciembre', objetivo_sprint: 'Estabilizar portal de solicitudes y cerrar pendientes de Planta', fecha_inicio: '2026-12-07', fecha_fin: '2026-12-20', estado: 'activo', creado_por_id: 1 },
-      { id: 2, codigo: 'SPR-2027-01', nombre: 'Sprint 13 · Arranque Enero 2027', objetivo_sprint: 'Integración ERP Finnegans y automatización de remitos', fecha_inicio: '2027-01-04', fecha_fin: '2027-01-17', estado: 'planificado', creado_por_id: 1 }
+      { id: 1, codigo: 'SPR-2026-12', nombre: 'Sprint 12 · Cierre Diciembre', equipo_sistemas: 'software', objetivo_sprint: 'Estabilizar portal de solicitudes y cerrar pendientes de Planta', fecha_inicio: '2026-12-07', fecha_fin: '2026-12-20', estado: 'activo', creado_por_id: 1 },
+      { id: 2, codigo: 'SPR-2027-01', nombre: 'Sprint 13 · Arranque Enero 2027', equipo_sistemas: 'software', objetivo_sprint: 'Integración ERP Finnegans y automatización de remitos', fecha_inicio: '2027-01-04', fecha_fin: '2027-01-17', estado: 'planificado', creado_por_id: 1 },
+      { id: 3, codigo: 'SPR-HW-2026-12', nombre: 'Sprint 12 · Infraestructura (Técnico)', equipo_sistemas: 'hardware', objetivo_sprint: 'Mantenimiento etiquetadoras y Wi-Fi depósito', fecha_inicio: '2026-12-07', fecha_fin: '2026-12-20', estado: 'activo', creado_por_id: 2 }
     ];
 
     this.objetivos = [
       {
         id: 1,
         usuario_id: 1,
+        equipo_sistemas: 'software',
         anio: 2026,
         mes: 12,
         fecha_inicio: '2026-12-01',
@@ -264,7 +286,8 @@ class MemoryRepository {
       },
       {
         id: 2,
-        usuario_id: 1,
+        usuario_id: 2,
+        equipo_sistemas: 'hardware',
         anio: 2026,
         mes: 12,
         fecha_inicio: '2026-12-05',
@@ -279,6 +302,7 @@ class MemoryRepository {
       {
         id: 3,
         usuario_id: 3,
+        equipo_sistemas: 'software',
         anio: 2026,
         mes: 12,
         fecha_inicio: '2026-12-10',
@@ -326,6 +350,7 @@ class MemoryRepository {
       {
         id: 1,
         codigo: 'DY-0001',
+        equipo_sistemas: 'software',
         nivel_jerarquia: 'epica',
         padre_id: null,
         epica_id: null,
@@ -365,6 +390,7 @@ class MemoryRepository {
       {
         id: 2,
         codigo: 'DY-0002',
+        equipo_sistemas: 'software',
         nivel_jerarquia: 'tarea',
         padre_id: 1,
         epica_id: 1,
@@ -404,6 +430,7 @@ class MemoryRepository {
       {
         id: 3,
         codigo: 'DY-0003',
+        equipo_sistemas: 'hardware',
         nivel_jerarquia: 'solicitud',
         padre_id: null,
         epica_id: null,
@@ -443,6 +470,7 @@ class MemoryRepository {
       {
         id: 4,
         codigo: 'DY-0004',
+        equipo_sistemas: 'software',
         nivel_jerarquia: 'solicitud',
         padre_id: null,
         epica_id: null,
@@ -482,6 +510,7 @@ class MemoryRepository {
       {
         id: 5,
         codigo: 'DY-0005',
+        equipo_sistemas: 'software',
         nivel_jerarquia: 'subtarea',
         padre_id: 2,
         epica_id: 1,
@@ -730,7 +759,7 @@ class MemoryRepository {
     if (patch.cargo !== undefined) current.cargo = patch.cargo;
     if (patch.activo !== undefined) current.activo = patch.activo;
     if (Array.isArray(patch.roles) && patch.roles.length > 0) {
-      current.roles = [...new Set(patch.roles)];
+      current.roles = normalizeAndValidateUserRoles(patch.roles);
     }
     this._audit('usuarios', id, 'UPDATE', actorEmail, before, current);
     return this._hydrateUser(current);
@@ -915,8 +944,14 @@ class MemoryRepository {
 
   async countPendingApprovalsForUser(currentUser) {
     if (!currentUser) return 0;
-    if (currentUser.es_equipo_sistemas) {
+    const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
+    const isGerencia = Boolean(currentUser.es_gerencia || currentUser.roles?.includes('gerencia'));
+    if (isSysadmin || isGerencia) {
       return this.solicitudes.filter((s) => s.estado_aprobacion === 'pendiente').length;
+    }
+    if (currentUser.es_equipo_sistemas) {
+      const team = currentUser.equipo_sistemas || resolveUserTeam(currentUser.roles) || 'software';
+      return this.solicitudes.filter((s) => s.estado_aprobacion === 'pendiente' && (s.equipo_sistemas || 'software') === team).length;
     }
     if (!currentUser.es_lider) return 0;
     const subIds = await this.getSubordinateIdsForLeader(currentUser.id);
@@ -932,6 +967,7 @@ class MemoryRepository {
     return {
       areas: clone(this.areas.filter((a) => a.activo)),
       roles: clone(this.roles),
+      equipos_sistemas: Object.values(TEAMS_META),
       categorias: clone(this.categorias_solicitud.filter((c) => c.activo)),
       tipos_solicitud: clone(this.tipos_solicitud.filter((t) => t.activo)),
       workflows: clone(this.workflows.filter((w) => w.activo)),
@@ -940,11 +976,14 @@ class MemoryRepository {
       sprints: clone(this.sprints),
       objetivo_estados: getObjetivoEstados(),
       tecnicos: this.usuarios
-        .filter((u) => u.activo && u.roles.some((r) => ['sysadmin', 'hardware', 'software', 'helpdesk', 'proyectos'].includes(r)))
-        .map((u) => this._hydrateUser(u)),
+        .filter((u) => u.activo && u.roles.some((r) => ['sysadmin', 'hardware', 'software'].includes(r)))
+        .map((u) => {
+          const hydrated = this._hydrateUser(u);
+          return { ...hydrated, equipo_sistemas: resolveUserTeam(u.roles) };
+        }),
       usuarios_basicos: this.usuarios
         .filter((u) => u.activo)
-        .map((u) => ({ id: u.id, nombre: u.nombre, email: u.email, area_id: u.area_id, roles: u.roles }))
+        .map((u) => ({ id: u.id, nombre: u.nombre, email: u.email, area_id: u.area_id, roles: u.roles, equipo_sistemas: resolveUserTeam(u.roles) }))
     };
   }
 
@@ -1190,15 +1229,40 @@ class MemoryRepository {
   async listSolicitudes(filters = {}, currentUser = null) {
     let items = [...this.solicitudes];
 
-    if (currentUser && !currentUser.es_equipo_sistemas) {
-      const subIds = currentUser.es_lider ? await this.getSubordinateIdsForLeader(currentUser.id) : [];
-      items = items.filter((s) => {
-        if (s.solicitante_id === currentUser.id || s.creado_por_id === currentUser.id) return true;
-        if (subIds.includes(s.solicitante_id)) return true;
-        if (currentUser.es_lider && currentUser.area_id && s.area_id === currentUser.area_id) return true;
-        if (this.solicitud_seguidores.some((seg) => seg.solicitud_id === s.id && seg.usuario_id === currentUser.id)) return true;
-        return false;
-      });
+    if (currentUser) {
+      const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
+      const isGerencia = Boolean(currentUser.es_gerencia || currentUser.roles?.includes('gerencia'));
+      if (isSysadmin || isGerencia) {
+        if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+          items = items.filter((s) => (s.equipo_sistemas || 'software') === filters.equipo_sistemas);
+        }
+      } else if (currentUser.es_equipo_sistemas) {
+        const userTeam = currentUser.equipo_sistemas || resolveUserTeam(currentUser.roles) || 'software';
+        if (filters.solo_mi_equipo) {
+          items = items.filter((s) => (s.equipo_sistemas || 'software') === userTeam);
+        } else {
+          items = items.filter(
+            (s) =>
+              (s.equipo_sistemas || 'software') === userTeam ||
+              s.solicitante_id === currentUser.id ||
+              s.creado_por_id === currentUser.id
+          );
+          if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+            items = items.filter((s) => (s.equipo_sistemas || 'software') === filters.equipo_sistemas);
+          }
+        }
+      } else {
+        const subIds = currentUser.es_lider ? await this.getSubordinateIdsForLeader(currentUser.id) : [];
+        items = items.filter((s) => {
+          if (s.solicitante_id === currentUser.id || s.creado_por_id === currentUser.id) return true;
+          if (subIds.includes(s.solicitante_id)) return true;
+          if (currentUser.es_lider && currentUser.area_id && s.area_id === currentUser.area_id) return true;
+          if (this.solicitud_seguidores.some((seg) => seg.solicitud_id === s.id && seg.usuario_id === currentUser.id)) return true;
+          return false;
+        });
+      }
+    } else if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+      items = items.filter((s) => (s.equipo_sistemas || 'software') === filters.equipo_sistemas);
     }
 
     if (filters.vista === 'mias' && currentUser) {
@@ -1346,11 +1410,16 @@ class MemoryRepository {
         areaId = createdArea.id;
       }
     }
-    const evalAprob = await this.evaluateApprovalRequirement({
-      usuarioId: currentUser.id,
-      areaId,
-      tipoSolicitudId: tipo.id
-    });
+    const baseRole = currentUser.rol_base || resolveBaseRole(currentUser.roles);
+    const evalAprob = baseRole === 'solicitante'
+      ? await this.evaluateApprovalRequirement({
+          usuarioId: currentUser.id,
+          areaId,
+          tipoSolicitudId: tipo.id
+        })
+      : { requiere_aprobacion: false, aprobadores_ids: [] };
+
+    const equipoSistemas = inferEquipoSistemas(tipo, data, currentUser);
 
     const estadosWf = this.workflow_estados
       .filter((e) => e.workflow_id === tipo.workflow_id)
@@ -1371,6 +1440,7 @@ class MemoryRepository {
     const nueva = {
       id: nextId,
       codigo,
+      equipo_sistemas: equipoSistemas,
       nivel_jerarquia: nivel,
       padre_id: data.padre_id || null,
       epica_id: resolvedEpicaId,
@@ -1433,19 +1503,38 @@ class MemoryRepository {
     const s = this.solicitudes.find((item) => item.id === Number(id));
     if (!s) return null;
 
-    if (currentUser && !currentUser.es_equipo_sistemas) {
-      const subIds = currentUser.es_lider ? await this.getSubordinateIdsForLeader(currentUser.id) : [];
-      const isFollower = this.solicitud_seguidores.some((seg) => seg.solicitud_id === s.id && seg.usuario_id === currentUser.id);
-      const allowed =
-        s.solicitante_id === currentUser.id ||
-        s.creado_por_id === currentUser.id ||
-        subIds.includes(s.solicitante_id) ||
-        (currentUser.es_lider && currentUser.area_id && s.area_id === currentUser.area_id) ||
-        isFollower;
-      if (!allowed) {
-        const err = new Error('No tenés permisos para visualizar esta solicitud.');
-        err.statusCode = 403;
-        throw err;
+    if (currentUser) {
+      const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
+      const isGerencia = Boolean(currentUser.es_gerencia || currentUser.roles?.includes('gerencia'));
+      if (!isSysadmin && !isGerencia) {
+        if (currentUser.es_equipo_sistemas) {
+          const userTeam = currentUser.equipo_sistemas || resolveUserTeam(currentUser.roles) || 'software';
+          const isFollower = this.solicitud_seguidores.some((seg) => seg.solicitud_id === s.id && seg.usuario_id === currentUser.id);
+          const allowed =
+            (s.equipo_sistemas || 'software') === userTeam ||
+            s.solicitante_id === currentUser.id ||
+            s.creado_por_id === currentUser.id ||
+            isFollower;
+          if (!allowed) {
+            const err = new Error('No tenés permisos para visualizar esta solicitud.');
+            err.statusCode = 403;
+            throw err;
+          }
+        } else {
+          const subIds = currentUser.es_lider ? await this.getSubordinateIdsForLeader(currentUser.id) : [];
+          const isFollower = this.solicitud_seguidores.some((seg) => seg.solicitud_id === s.id && seg.usuario_id === currentUser.id);
+          const allowed =
+            s.solicitante_id === currentUser.id ||
+            s.creado_por_id === currentUser.id ||
+            subIds.includes(s.solicitante_id) ||
+            (currentUser.es_lider && currentUser.area_id && s.area_id === currentUser.area_id) ||
+            isFollower;
+          if (!allowed) {
+            const err = new Error('No tenés permisos para visualizar esta solicitud.');
+            err.statusCode = 403;
+            throw err;
+          }
+        }
       }
     }
 
@@ -1567,6 +1656,29 @@ class MemoryRepository {
       if (patch.justificacion_prioridad !== undefined) s.justificacion_prioridad = patch.justificacion_prioridad;
     }
 
+    if (patch.equipo_sistemas !== undefined && patch.equipo_sistemas !== (s.equipo_sistemas || 'software')) {
+      if (!currentUser.es_equipo_sistemas) {
+        const err = new Error('Solo el equipo de Sistemas puede derivar solicitudes a otro equipo.');
+        err.statusCode = 403;
+        throw err;
+      }
+      const nextTeam = patch.equipo_sistemas;
+      s.equipo_sistemas = nextTeam;
+      s.sprint_id = null;
+      if (s.asignado_a_id) {
+        const assignee = this.usuarios.find((u) => u.id === Number(s.asignado_a_id));
+        if (!assignee || resolveUserTeam(assignee.roles) !== nextTeam) {
+          s.asignado_a_id = null;
+        }
+      }
+      await this.addNovedad(s.id, {
+        tipo_novedad: 'sistema',
+        visibilidad: 'publica',
+        contenido: `Solicitud derivada al equipo **${TEAMS_META[nextTeam]?.label || nextTeam}**.`,
+        horas_hombre: 0
+      }, currentUser);
+    }
+
     if (patch.objetivo_id) {
       const exists = this.objetivo_solicitudes.some((o) => o.objetivo_id === Number(patch.objetivo_id) && o.solicitud_id === s.id);
       if (!exists) {
@@ -1583,9 +1695,14 @@ class MemoryRepository {
     const s = this.solicitudes.find((item) => item.id === Number(id));
     if (!s) return null;
 
-    const isLeader = currentUser.roles.includes('sysadmin') || currentUser.es_lider;
-    if (!isLeader) {
-      const err = new Error('Solo responsables/líderes o SysAdmin pueden aprobar o rechazar solicitudes.');
+    const canApprove =
+      currentUser.roles.includes('sysadmin') ||
+      currentUser.es_gerencia ||
+      currentUser.roles.includes('gerencia') ||
+      currentUser.es_equipo_sistemas ||
+      currentUser.es_lider;
+    if (!canApprove) {
+      const err = new Error('Solo Responsables, Gerencia o equipos de Sistemas pueden aprobar o rechazar solicitudes.');
       err.statusCode = 403;
       throw err;
     }
@@ -1820,8 +1937,12 @@ class MemoryRepository {
     return this.adjuntos.find((a) => a.id === Number(id)) || null;
   }
 
-  async listSprints() {
-    return this.sprints.map((sp) => {
+  async listSprints(filters = {}, currentUser = null) {
+    const team = resolveEffectiveTeam(currentUser, filters?.equipo_sistemas);
+    const list = team
+      ? this.sprints.filter((sp) => (sp.equipo_sistemas || 'software') === team)
+      : this.sprints;
+    return list.map((sp) => {
       const items = this.solicitudes.filter((s) => s.sprint_id === sp.id);
       const completadas = items.filter((s) => {
         const est = this.workflow_estados.find((e) => e.id === s.estado_id);
@@ -1829,6 +1950,7 @@ class MemoryRepository {
       }).length;
       return {
         ...clone(sp),
+        equipo_sistemas: sp.equipo_sistemas || 'software',
         total_items: items.length,
         completadas
       };
@@ -1837,10 +1959,15 @@ class MemoryRepository {
 
   async createSprint(data, currentUser) {
     const id = ++this.seq.sprints;
+    const team =
+      data.equipo_sistemas === 'hardware' || data.equipo_sistemas === 'software'
+        ? data.equipo_sistemas
+        : (currentUser?.equipo_sistemas || 'software');
     const sp = {
       id,
       codigo: data.codigo || `SPR-${new Date().getFullYear()}-${String(id).padStart(2, '0')}`,
       nombre: data.nombre,
+      equipo_sistemas: team,
       objetivo_sprint: data.objetivo_sprint || '',
       fecha_inicio: data.fecha_inicio,
       fecha_fin: data.fecha_fin,
@@ -1857,8 +1984,11 @@ class MemoryRepository {
     if (!sp) return null;
     const before = clone(sp);
     if (patch.estado === 'activo') {
+      const spTeam = sp.equipo_sistemas || 'software';
       for (const other of this.sprints) {
-        if (other.id !== sp.id && other.estado === 'activo') other.estado = 'cerrado';
+        if (other.id !== sp.id && other.estado === 'activo' && (other.equipo_sistemas || 'software') === spTeam) {
+          other.estado = 'cerrado';
+        }
       }
     }
     Object.assign(sp, patch);
@@ -1866,13 +1996,15 @@ class MemoryRepository {
     return clone(sp);
   }
 
-  async getKanbanData({ sprint_id = null, tipo_solicitud_id = null, asignado_a_id = null, q = '' } = {}) {
+  async getKanbanData({ sprint_id = null, tipo_solicitud_id = null, asignado_a_id = null, equipo_sistemas = null, q = '' } = {}, currentUser = null) {
+    const team = resolveEffectiveTeam(currentUser, equipo_sistemas);
     const columnas = clone(this.workflow_estados.filter((e) => e.visible_en_kanban)).sort((a, b) => a.orden - b.orden);
     let cards = this.solicitudes.filter((s) => {
       const est = this.workflow_estados.find((e) => e.id === s.estado_id);
       return est?.visible_en_kanban;
     });
 
+    if (team) cards = cards.filter((s) => (s.equipo_sistemas || 'software') === team);
     if (sprint_id) cards = cards.filter((s) => s.sprint_id === Number(sprint_id));
     if (tipo_solicitud_id) cards = cards.filter((s) => s.tipo_solicitud_id === Number(tipo_solicitud_id));
     if (asignado_a_id === 'none' || asignado_a_id === 'unassigned') {
@@ -2008,8 +2140,13 @@ class MemoryRepository {
     };
   }
 
-  async listObjetivos(filters = {}) {
+  async listObjetivos(filters = {}, currentUser = null) {
     let hydrated = this.objetivos.map((o) => this._hydrateObjetivo(o));
+
+    const team = resolveEffectiveTeam(currentUser, filters.equipo_sistemas);
+    if (team) {
+      hydrated = hydrated.filter((o) => (o.equipo_sistemas || 'software') === team);
+    }
 
     const ownerFilter = filters.propietario_id || filters.usuario_id;
     if (ownerFilter) {
@@ -2073,6 +2210,10 @@ class MemoryRepository {
     const obj = {
       id: ++this.seq.objetivos,
       usuario_id: owners[0],
+      equipo_sistemas:
+        data.equipo_sistemas === 'hardware' || data.equipo_sistemas === 'software'
+          ? data.equipo_sistemas
+          : (currentUser?.equipo_sistemas || 'software'),
       anio: dt.getFullYear(),
       mes: dt.getMonth() + 1,
       fecha_inicio: fechaInicio,
@@ -2222,8 +2363,12 @@ class MemoryRepository {
     return true;
   }
 
-  async getDashboardData(currentUser) {
-    const visible = await this.listSolicitudes({}, currentUser);
+  async getDashboardData(currentUser, filters = {}) {
+    const team = resolveEffectiveTeam(currentUser, filters?.equipo_sistemas);
+    const visible = await this.listSolicitudes(
+      team ? { equipo_sistemas: team, solo_mi_equipo: true } : {},
+      currentUser
+    );
     const activas = visible.filter((s) => !s.estado_es_final);
     const resueltas = visible.filter((s) => s.estado_tipo === 'completado');
     const bloqueadas = visible.filter((s) => s.estado_tipo === 'bloqueado' || s.esta_bloqueada);
@@ -2243,9 +2388,11 @@ class MemoryRepository {
       }
     }
 
-    const activeSprint = this.sprints.find((sp) => sp.estado === 'activo') || null;
+    const scopedSprints = await this.listSprints({ equipo_sistemas: team }, currentUser);
+    const activeSprint = scopedSprints.find((sp) => sp.estado === 'activo') || null;
+    const visibleIds = new Set(visible.map((s) => s.id));
     const recentNovs = this.novedades
-      .filter((n) => currentUser.es_equipo_sistemas || n.visibilidad === 'publica')
+      .filter((n) => visibleIds.has(n.solicitud_id) && (currentUser.es_equipo_sistemas || n.visibilidad === 'publica'))
       .slice(-8)
       .reverse()
       .map((n) => {
@@ -2268,7 +2415,7 @@ class MemoryRepository {
         pendientes_aprobacion: pendAprob.length,
         criticas: criticas.length
       },
-      sprint_activo: activeSprint ? (await this.listSprints()).find((sp) => sp.id === activeSprint.id) : null,
+      sprint_activo: activeSprint,
       por_estado: Array.from(porEstadoMap.values()),
       por_categoria: Array.from(porCategoriaMap.entries()).map(([categoria, cantidad]) => ({ categoria, cantidad })),
       carga_tecnicos: Array.from(cargaTecnicosMap.entries()).map(([tecnico, activasCount]) => ({ tecnico, activas: activasCount })),
@@ -2278,7 +2425,7 @@ class MemoryRepository {
     };
   }
 
-  async getAvancesReportData({ desde, hasta, solicitud_id = null, area_id = null, asignado_a_id = null }) {
+  async getAvancesReportData({ desde, hasta, solicitud_id = null, area_id = null, asignado_a_id = null, equipo_sistemas = null }) {
     const startStr = `${desde} 00:00:00`;
     const endStr = `${hasta} 23:59:59`;
 
@@ -2287,6 +2434,7 @@ class MemoryRepository {
       .map((n) => {
         const s = this.solicitudes.find((item) => item.id === n.solicitud_id);
         if (!s) return null;
+        if (equipo_sistemas && (s.equipo_sistemas || 'software') !== equipo_sistemas) return null;
         if (solicitud_id && s.id !== Number(solicitud_id)) return null;
         if (area_id && s.area_id !== Number(area_id)) return null;
         if (asignado_a_id && s.asignado_a_id !== Number(asignado_a_id)) return null;
@@ -2305,6 +2453,7 @@ class MemoryRepository {
           solicitud_id: s.id,
           solicitud_codigo: s.codigo,
           solicitud_titulo: s.titulo,
+          equipo_sistemas: s.equipo_sistemas || 'software',
           nivel_jerarquia: s.nivel_jerarquia,
           estado_nombre: estado?.nombre || '',
           area_nombre: area?.nombre || 'Sin área',
@@ -2315,12 +2464,17 @@ class MemoryRepository {
       .sort((a, b) => a.fecha.localeCompare(b.fecha));
   }
 
-  async getGerencialReportData({ desde, hasta }) {
+  async getGerencialReportData({ desde, hasta, equipo_sistemas = null }) {
     const startStr = `${desde} 00:00:00`;
     const endStr = `${hasta} 23:59:59`;
-    const enPeriodo = this.solicitudes.filter((s) => s.creado_en >= startStr && s.creado_en <= endStr);
-    const novsPeriodo = this.novedades.filter((n) => n.creado_en >= startStr && n.creado_en <= endStr);
-    const hydrated = this.solicitudes.map((s) => this._hydrateSolicitud(s));
+    const scopedSols = equipo_sistemas
+      ? this.solicitudes.filter((s) => (s.equipo_sistemas || 'software') === equipo_sistemas)
+      : this.solicitudes;
+    const scopedIds = new Set(scopedSols.map((s) => s.id));
+    const enPeriodo = scopedSols.filter((s) => s.creado_en >= startStr && s.creado_en <= endStr);
+    const novsPeriodo = this.novedades.filter((n) => scopedIds.has(n.solicitud_id) && n.creado_en >= startStr && n.creado_en <= endStr);
+    const hydrated = scopedSols.map((s) => this._hydrateSolicitud(s));
+    const scopedObjetivos = await this.listObjetivos({ equipo_sistemas });
 
     const resueltas = enPeriodo.filter((s) => {
       const est = this.workflow_estados.find((e) => e.id === s.estado_id);
@@ -2329,8 +2483,8 @@ class MemoryRepository {
     const activas = hydrated.filter((s) => !s.estado_es_final);
     const slaVencidas = activas.filter((s) => s.fecha_limite_sla && s.fecha_limite_sla < nowIso());
     const horasPeriodo = novsPeriodo.reduce((acc, n) => acc + Number(n.horas_hombre || 0), 0);
-    const promObj = this.objetivos.length > 0
-      ? Math.round(this.objetivos.reduce((acc, o) => acc + Number(o.progreso_porcentaje || 0), 0) / this.objetivos.length)
+    const promObj = scopedObjetivos.length > 0
+      ? Math.round(scopedObjetivos.reduce((acc, o) => acc + Number(o.progreso_porcentaje || 0), 0) / scopedObjetivos.length)
       : 0;
 
     const soporteCount = enPeriodo.filter((s) => {
@@ -2357,7 +2511,7 @@ class MemoryRepository {
         proyecto_count: proyectoCount
       },
       por_area: porArea,
-      objetivos_equipo: await this.listObjetivos({}),
+      objetivos_equipo: scopedObjetivos,
       criticas_activas: activas.filter((s) => (s.prioridad_sistemas || s.prioridad_usuario) === 'critica')
     };
   }
@@ -2401,8 +2555,48 @@ class MemoryRepository {
     this.push_subscriptions = this.push_subscriptions.filter((p) => p.id !== Number(id));
   }
 
-  async listAuditoria(filters = {}) {
+  async listAuditoria(filters = {}, currentUser = null) {
     let items = [...this.auditoria];
+    const isSysadmin = Boolean(!currentUser || currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
+    const teamFilter = isSysadmin
+      ? (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software' ? filters.equipo_sistemas : null)
+      : (currentUser?.equipo_sistemas || resolveUserTeam(currentUser?.roles) || 'software');
+
+    if (!isSysadmin || teamFilter) {
+      const allowedTables = new Set(['solicitudes', 'novedades', 'sprints', 'objetivos']);
+      const solIdsByTeam = new Set(
+        this.solicitudes.filter((s) => !teamFilter || (s.equipo_sistemas || 'software') === teamFilter).map((s) => String(s.id))
+      );
+      const spIdsByTeam = new Set(
+        this.sprints.filter((sp) => !teamFilter || (sp.equipo_sistemas || 'software') === teamFilter).map((sp) => String(sp.id))
+      );
+      const objIdsByTeam = new Set(
+        this.objetivos.filter((o) => !teamFilter || (o.equipo_sistemas || 'software') === teamFilter).map((o) => String(o.id))
+      );
+
+      items = items.filter((a) => {
+        if (!isSysadmin && !allowedTables.has(a.tabla_nombre)) return false;
+        if (!teamFilter) return true;
+        if (a.tabla_nombre === 'solicitudes') {
+          const recTeam = a.datos_nuevos_json?.equipo_sistemas || a.datos_anteriores_json?.equipo_sistemas;
+          return recTeam ? recTeam === teamFilter : solIdsByTeam.has(String(a.registro_id));
+        }
+        if (a.tabla_nombre === 'novedades') {
+          const solId = a.datos_nuevos_json?.solicitud_id || a.datos_anteriores_json?.solicitud_id;
+          return solId ? solIdsByTeam.has(String(solId)) : false;
+        }
+        if (a.tabla_nombre === 'sprints') {
+          const recTeam = a.datos_nuevos_json?.equipo_sistemas || a.datos_anteriores_json?.equipo_sistemas;
+          return recTeam ? recTeam === teamFilter : spIdsByTeam.has(String(a.registro_id));
+        }
+        if (a.tabla_nombre === 'objetivos') {
+          const recTeam = a.datos_nuevos_json?.equipo_sistemas || a.datos_anteriores_json?.equipo_sistemas;
+          return recTeam ? recTeam === teamFilter : objIdsByTeam.has(String(a.registro_id));
+        }
+        return isSysadmin;
+      });
+    }
+
     if (filters.tabla_nombre) items = items.filter((a) => a.tabla_nombre === filters.tabla_nombre);
     if (filters.operacion) items = items.filter((a) => a.operacion === filters.operacion);
     if (filters.usuario_actor) {

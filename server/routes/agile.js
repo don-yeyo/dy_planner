@@ -1,7 +1,7 @@
 'use strict';
 
 const express = require('express');
-const { requireAuth, requireSystemsTeam } = require('../middleware/auth');
+const { requireAuth, requireSystemsTeam, requireManagementViewer } = require('../middleware/auth');
 const { validateBody } = require('../middleware/validate');
 const {
   createSprintSchema,
@@ -19,9 +19,11 @@ const { getRepository } = require('../repositories');
 const router = express.Router();
 
 // --- Sprints ---
-router.get('/sprints', requireAuth, async (_req, res, next) => {
+router.get('/sprints', requireAuth, async (req, res, next) => {
   try {
-    const sprints = await getRepository().listSprints();
+    const sprints = await getRepository().listSprints({
+      equipo_sistemas: req.query.equipo_sistemas || null
+    }, req.currentUser);
     res.json({ items: sprints });
   } catch (err) {
     next(err);
@@ -68,14 +70,15 @@ router.post('/sprints/:id/cerrar', requireAuth, requireSystemsTeam, async (req, 
 });
 
 // --- Kanban ---
-router.get('/kanban', requireAuth, requireSystemsTeam, async (req, res, next) => {
+router.get('/kanban', requireAuth, requireManagementViewer, async (req, res, next) => {
   try {
     const board = await getRepository().getKanbanData({
       sprint_id: req.query.sprint_id || null,
       tipo_solicitud_id: req.query.tipo_solicitud_id || null,
       asignado_a_id: req.query.asignado_a_id || null,
+      equipo_sistemas: req.query.equipo_sistemas || null,
       q: req.query.q || ''
-    });
+    }, req.currentUser);
     res.json(board);
   } catch (err) {
     next(err);
@@ -115,17 +118,18 @@ router.patch('/backlog/reordenar', requireAuth, requireSystemsTeam, validateBody
 });
 
 // --- Objetivos ---
-router.get('/objetivos', requireAuth, requireSystemsTeam, async (req, res, next) => {
+router.get('/objetivos', requireAuth, requireManagementViewer, async (req, res, next) => {
   try {
     const items = await getRepository().listObjetivos({
       usuario_id: req.query.usuario_id || null,
       propietario_id: req.query.propietario_id || null,
+      equipo_sistemas: req.query.equipo_sistemas || null,
       anio: req.query.anio || null,
       mes: req.query.mes || null,
       estado: req.query.estado || null,
       estado_cierre: req.query.estado_cierre || null,
       q: req.query.q || ''
-    });
+    }, req.currentUser);
     res.json({ items });
   } catch (err) {
     next(err);

@@ -9,6 +9,26 @@ const {
   getPeriodBounds,
   resolveFechaInicioInput
 } = require('../config/objetivos');
+const {
+  TEAMS_META,
+  normalizeAndValidateUserRoles,
+  resolveBaseRole,
+  resolveUserTeam,
+  resolveEffectiveTeam
+} = require('../middleware/auth');
+
+function inferEquipoSistemas(tipo, data, currentUser) {
+  if (data?.equipo_sistemas === 'hardware' || data?.equipo_sistemas === 'software') {
+    return data.equipo_sistemas;
+  }
+  if (tipo && ['hardware', 'infraestructura'].includes(tipo.categoria)) {
+    return 'hardware';
+  }
+  if (tipo && ['EPICA', 'TAREA', 'SUBTAREA'].includes(tipo.codigo) && currentUser?.equipo_sistemas) {
+    return currentUser.equipo_sistemas;
+  }
+  return 'software';
+}
 
 const RELATION_INVERSES = {
   bloquea: 'es_bloqueada_por',
@@ -145,8 +165,8 @@ class MysqlRepository {
       }
 
       if (Array.isArray(patch.roles) && patch.roles.length > 0) {
+        const uniqueRoles = normalizeAndValidateUserRoles(patch.roles);
         await conn.query(`DELETE FROM ${tbl('usuario_roles')} WHERE usuario_id = ?`, [Number(id)]);
-        const uniqueRoles = [...new Set(patch.roles)];
         const placeholders = uniqueRoles.map(() => '?').join(',');
         const [roleRows] = await conn.query(`SELECT id FROM ${tbl('roles')} WHERE codigo IN (${placeholders})`, uniqueRoles);
         for (const r of roleRows) {
@@ -353,9 +373,19 @@ class MysqlRepository {
   async countPendingApprovalsForUser(currentUser) {
     if (!currentUser) return 0;
     const pool = getPool();
-    if (currentUser.es_equipo_sistemas) {
+    const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
+    const isGerencia = Boolean(currentUser.es_gerencia || currentUser.roles?.includes('gerencia'));
+    if (isSysadmin || isGerencia) {
       const [[row]] = await pool.query(
         `SELECT COUNT(*) AS cnt FROM ${tbl('solicitudes')} WHERE estado_aprobacion = 'pendiente'`
+      );
+      return Number(row?.cnt || 0);
+    }
+    if (currentUser.es_equipo_sistemas) {
+      const team = currentUser.equipo_sistemas || resolveUserTeam(currentUser.roles) || 'software';
+      const [[row]] = await pool.query(
+        `SELECT COUNT(*) AS cnt FROM ${tbl('solicitudes')} WHERE estado_aprobacion = 'pendiente' AND equipo_sistemas = ?`,
+        [team]
       );
       return Number(row?.cnt || 0);
     }
@@ -399,6 +429,7 @@ class MysqlRepository {
     return {
       areas,
       roles,
+      equipos_sistemas: Object.values(TEAMS_META),
       categorias,
       tipos_solicitud: tipos.map((t) => ({
         ...t,
@@ -411,8 +442,12 @@ class MysqlRepository {
       workflow_transiciones: transiciones,
       sprints,
       objetivo_estados: getObjetivoEstados(),
-      tecnicos: usuarios.filter((u) => u.activo && u.roles.some((r) => ['sysadmin', 'hardware', 'software', 'helpdesk', 'proyectos'].includes(r))),
-      usuarios_basicos: usuarios.filter((u) => u.activo).map((u) => ({ id: u.id, nombre: u.nombre, email: u.email, area_id: u.area_id, roles: u.roles }))
+      tecnicos: usuarios
+        .filter((u) => u.activo && u.roles.some((r) => ['sysadmin', 'hardware', 'software'].includes(r)))
+        .map((u) => ({ ...u, equipo_sistemas: resolveUserTeam(u.roles) })),
+      usuarios_basicos: usuarios
+        .filter((u) => u.activo)
+        .map((u) => ({ id: u.id, nombre: u.nombre, email: u.email, area_id: u.area_id, roles: u.roles, equipo_sistemas: resolveUserTeam(u.roles) }))
     };
   }
 
@@ -767,23 +802,48 @@ class MysqlRepository {
     const clauses = ['1=1'];
     const params = [];
 
-    if (currentUser && !currentUser.es_equipo_sistemas) {
-      const subIds = currentUser.es_lider ? await this.getSubordinateIdsForLeader(currentUser.id) : [];
-      const subClauses = [
-        's.solicitante_id = ?',
-        's.creado_por_id = ?',
-        `EXISTS(SELECT 1 FROM ${tbl('solicitud_seguidores')} ss WHERE ss.solicitud_id = s.id AND ss.usuario_id = ?)`
-      ];
-      params.push(currentUser.id, currentUser.id, currentUser.id);
-      if (subIds.length > 0) {
-        subClauses.push(`s.solicitante_id IN (${subIds.map(() => '?').join(',')})`);
-        params.push(...subIds);
+    if (currentUser) {
+      const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
+      const isGerencia = Boolean(currentUser.es_gerencia || currentUser.roles?.includes('gerencia'));
+      if (isSysadmin || isGerencia) {
+        if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+          clauses.push('s.equipo_sistemas = ?');
+          params.push(filters.equipo_sistemas);
+        }
+      } else if (currentUser.es_equipo_sistemas) {
+        const userTeam = currentUser.equipo_sistemas || resolveUserTeam(currentUser.roles) || 'software';
+        if (filters.solo_mi_equipo) {
+          clauses.push('s.equipo_sistemas = ?');
+          params.push(userTeam);
+        } else {
+          clauses.push('(s.equipo_sistemas = ? OR s.solicitante_id = ? OR s.creado_por_id = ?)');
+          params.push(userTeam, currentUser.id, currentUser.id);
+          if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+            clauses.push('s.equipo_sistemas = ?');
+            params.push(filters.equipo_sistemas);
+          }
+        }
+      } else {
+        const subIds = currentUser.es_lider ? await this.getSubordinateIdsForLeader(currentUser.id) : [];
+        const subClauses = [
+          's.solicitante_id = ?',
+          's.creado_por_id = ?',
+          `EXISTS(SELECT 1 FROM ${tbl('solicitud_seguidores')} ss WHERE ss.solicitud_id = s.id AND ss.usuario_id = ?)`
+        ];
+        params.push(currentUser.id, currentUser.id, currentUser.id);
+        if (subIds.length > 0) {
+          subClauses.push(`s.solicitante_id IN (${subIds.map(() => '?').join(',')})`);
+          params.push(...subIds);
+        }
+        if (currentUser.es_lider && currentUser.area_id) {
+          subClauses.push('s.area_id = ?');
+          params.push(currentUser.area_id);
+        }
+        clauses.push(`(${subClauses.join(' OR ')})`);
       }
-      if (currentUser.es_lider && currentUser.area_id) {
-        subClauses.push('s.area_id = ?');
-        params.push(currentUser.area_id);
-      }
-      clauses.push(`(${subClauses.join(' OR ')})`);
+    } else if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+      clauses.push('s.equipo_sistemas = ?');
+      params.push(filters.equipo_sistemas);
     }
 
     if (filters.vista === 'mias' && currentUser) {
@@ -948,11 +1008,16 @@ class MysqlRepository {
         areaId = createdArea.id;
       }
     }
-    const evalAprob = await this.evaluateApprovalRequirement({
-      usuarioId: currentUser.id,
-      areaId,
-      tipoSolicitudId: tipo.id
-    });
+    const baseRole = currentUser.rol_base || resolveBaseRole(currentUser.roles);
+    const evalAprob = baseRole === 'solicitante'
+      ? await this.evaluateApprovalRequirement({
+          usuarioId: currentUser.id,
+          areaId,
+          tipoSolicitudId: tipo.id
+        })
+      : { requiere_aprobacion: false, aprobadores_ids: [] };
+
+    const equipoSistemas = inferEquipoSistemas(tipo, data, currentUser);
 
     const [estadosWf] = await pool.query(
       `SELECT * FROM ${tbl('workflow_estados')} WHERE workflow_id = ? ORDER BY orden ASC`,
@@ -976,14 +1041,15 @@ class MysqlRepository {
       const tempCode = `TMP-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       const [res] = await conn.query(
         `INSERT INTO ${tbl('solicitudes')}
-           (codigo, nivel_jerarquia, padre_id, epica_id, tipo_solicitud_id, categoria_id, area_id,
+           (codigo, equipo_sistemas, nivel_jerarquia, padre_id, epica_id, tipo_solicitud_id, categoria_id, area_id,
             solicitante_id, asignado_a_id, creado_por_id, sprint_id, objetivo_id, workflow_id, estado_id,
             titulo, descripcion, datos_dinamicos_json, prioridad_usuario, prioridad_sistemas, justificacion_prioridad,
             requiere_aprobacion, estado_aprobacion, fecha_necesidad, fecha_limite_sla, estimacion_horas,
             solucion_propuesta, clonada_desde_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           tempCode,
+          equipoSistemas,
           nivel,
           data.padre_id || null,
           resolvedEpicaId,
@@ -1046,19 +1112,38 @@ class MysqlRepository {
       [Number(id)]
     );
 
-    if (currentUser && !currentUser.es_equipo_sistemas) {
-      const subIds = currentUser.es_lider ? await this.getSubordinateIdsForLeader(currentUser.id) : [];
-      const isFollower = segRows.some((seg) => seg.usuario_id === currentUser.id);
-      const allowed =
-        hydrated.solicitante_id === currentUser.id ||
-        hydrated.creado_por_id === currentUser.id ||
-        subIds.includes(hydrated.solicitante_id) ||
-        (currentUser.es_lider && currentUser.area_id && hydrated.area_id === currentUser.area_id) ||
-        isFollower;
-      if (!allowed) {
-        const err = new Error('No tenés permisos para visualizar esta solicitud.');
-        err.statusCode = 403;
-        throw err;
+    if (currentUser) {
+      const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
+      const isGerencia = Boolean(currentUser.es_gerencia || currentUser.roles?.includes('gerencia'));
+      if (!isSysadmin && !isGerencia) {
+        if (currentUser.es_equipo_sistemas) {
+          const userTeam = currentUser.equipo_sistemas || resolveUserTeam(currentUser.roles) || 'software';
+          const isFollower = segRows.some((seg) => seg.usuario_id === currentUser.id);
+          const allowed =
+            (hydrated.equipo_sistemas || 'software') === userTeam ||
+            hydrated.solicitante_id === currentUser.id ||
+            hydrated.creado_por_id === currentUser.id ||
+            isFollower;
+          if (!allowed) {
+            const err = new Error('No tenés permisos para visualizar esta solicitud.');
+            err.statusCode = 403;
+            throw err;
+          }
+        } else {
+          const subIds = currentUser.es_lider ? await this.getSubordinateIdsForLeader(currentUser.id) : [];
+          const isFollower = segRows.some((seg) => seg.usuario_id === currentUser.id);
+          const allowed =
+            hydrated.solicitante_id === currentUser.id ||
+            hydrated.creado_por_id === currentUser.id ||
+            subIds.includes(hydrated.solicitante_id) ||
+            (currentUser.es_lider && currentUser.area_id && hydrated.area_id === currentUser.area_id) ||
+            isFollower;
+          if (!allowed) {
+            const err = new Error('No tenés permisos para visualizar esta solicitud.');
+            err.statusCode = 403;
+            throw err;
+          }
+        }
       }
     }
 
@@ -1137,6 +1222,33 @@ class MysqlRepository {
         throw err;
       }
 
+      if (patch.equipo_sistemas !== undefined && patch.equipo_sistemas !== (current.equipo_sistemas || 'software')) {
+        if (!currentUser.es_equipo_sistemas) {
+          const err = new Error('Solo el equipo de Sistemas puede derivar solicitudes a otro equipo.');
+          err.statusCode = 403;
+          throw err;
+        }
+        const nextTeam = patch.equipo_sistemas;
+        await conn.query(`UPDATE ${tbl('solicitudes')} SET equipo_sistemas = ?, sprint_id = NULL WHERE id = ?`, [nextTeam, Number(id)]);
+        const targetAssigneeId = patch.asignado_a_id !== undefined ? patch.asignado_a_id : current.asignado_a_id;
+        if (targetAssigneeId) {
+          const [roleRows] = await conn.query(
+            `SELECT r.codigo FROM ${tbl('usuario_roles')} ur INNER JOIN ${tbl('roles')} r ON r.id = ur.rol_id WHERE ur.usuario_id = ?`,
+            [Number(targetAssigneeId)]
+          );
+          const assigneeTeam = resolveUserTeam(roleRows.map((r) => r.codigo));
+          if (assigneeTeam !== nextTeam) {
+            await conn.query(`UPDATE ${tbl('solicitudes')} SET asignado_a_id = NULL WHERE id = ?`, [Number(id)]);
+            patch = { ...patch, asignado_a_id: undefined };
+          }
+        }
+        await conn.query(
+          `INSERT INTO ${tbl('novedades')} (solicitud_id, tipo_novedad, visibilidad, autor_id, contenido, horas_hombre, notificar_email)
+           VALUES (?, 'sistema', 'publica', ?, ?, 0, 0)`,
+          [Number(id), currentUser.id, `Solicitud derivada al equipo **${TEAMS_META[nextTeam]?.label || nextTeam}**.`]
+        );
+      }
+
       const fields = [];
       const values = [];
       const simpleCols = [
@@ -1169,8 +1281,14 @@ class MysqlRepository {
   }
 
   async approveSolicitud(id, approved, comentario, currentUser) {
-    if (!currentUser.roles.includes('sysadmin') && !currentUser.es_lider) {
-      const err = new Error('Solo responsables/líderes o SysAdmin pueden aprobar o rechazar solicitudes.');
+    const canApprove =
+      currentUser.roles.includes('sysadmin') ||
+      currentUser.es_gerencia ||
+      currentUser.roles.includes('gerencia') ||
+      currentUser.es_equipo_sistemas ||
+      currentUser.es_lider;
+    if (!canApprove) {
+      const err = new Error('Solo Responsables, Gerencia o equipos de Sistemas pueden aprobar o rechazar solicitudes.');
       err.statusCode = 403;
       throw err;
     }
@@ -1366,16 +1484,27 @@ class MysqlRepository {
     return rows[0] || null;
   }
 
-  async listSprints() {
+  async listSprints(filters = {}, currentUser = null) {
+    const team = resolveEffectiveTeam(currentUser, filters?.equipo_sistemas);
+    const clauses = [];
+    const params = [];
+    if (team) {
+      clauses.push('sp.equipo_sistemas = ?');
+      params.push(team);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
     const [rows] = await getPool().query(
       `SELECT sp.*,
               (SELECT COUNT(*) FROM ${tbl('solicitudes')} s WHERE s.sprint_id = sp.id) AS total_items,
               (SELECT COUNT(*) FROM ${tbl('solicitudes')} s INNER JOIN ${tbl('workflow_estados')} we ON we.id = s.estado_id WHERE s.sprint_id = sp.id AND we.tipo_estado = 'completado') AS completadas
        FROM ${tbl('sprints')} sp
-       ORDER BY sp.id DESC`
+       ${whereSql}
+       ORDER BY sp.id DESC`,
+      params
     );
     return rows.map((r) => ({
       ...r,
+      equipo_sistemas: r.equipo_sistemas || 'software',
       fecha_inicio: formatDateOnly(r.fecha_inicio),
       fecha_fin: formatDateOnly(r.fecha_fin)
     }));
@@ -1384,9 +1513,13 @@ class MysqlRepository {
   async createSprint(data, currentUser) {
     return withActorConnection(currentUser.email, async (conn) => {
       const code = data.codigo || `SPR-${new Date().getFullYear()}-${Date.now().toString().slice(-3)}`;
+      const team =
+        data.equipo_sistemas === 'hardware' || data.equipo_sistemas === 'software'
+          ? data.equipo_sistemas
+          : (currentUser?.equipo_sistemas || 'software');
       const [res] = await conn.query(
-        `INSERT INTO ${tbl('sprints')} (codigo, nombre, objetivo_sprint, fecha_inicio, fecha_fin, estado, creado_por_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [code, data.nombre, data.objetivo_sprint || '', data.fecha_inicio, data.fecha_fin, 'planificado', currentUser.id]
+        `INSERT INTO ${tbl('sprints')} (codigo, nombre, equipo_sistemas, objetivo_sprint, fecha_inicio, fecha_fin, estado, creado_por_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [code, data.nombre, team, data.objetivo_sprint || '', data.fecha_inicio, data.fecha_fin, 'planificado', currentUser.id]
       );
       const [rows] = await conn.query(`SELECT * FROM ${tbl('sprints')} WHERE id = ?`, [res.insertId]);
       return rows[0];
@@ -1395,12 +1528,18 @@ class MysqlRepository {
 
   async updateSprint(id, patch, currentUser) {
     return withActorConnection(currentUser.email, async (conn) => {
+      const [[existing]] = await conn.query(`SELECT * FROM ${tbl('sprints')} WHERE id = ? LIMIT 1`, [Number(id)]);
+      if (!existing) return null;
       if (patch.estado === 'activo') {
-        await conn.query(`UPDATE ${tbl('sprints')} SET estado = 'cerrado' WHERE estado = 'activo' AND id <> ?`, [Number(id)]);
+        const spTeam = patch.equipo_sistemas || existing.equipo_sistemas || 'software';
+        await conn.query(
+          `UPDATE ${tbl('sprints')} SET estado = 'cerrado' WHERE estado = 'activo' AND equipo_sistemas = ? AND id <> ?`,
+          [spTeam, Number(id)]
+        );
       }
       const fields = [];
       const values = [];
-      for (const key of ['nombre', 'objetivo_sprint', 'fecha_inicio', 'fecha_fin', 'estado']) {
+      for (const key of ['nombre', 'equipo_sistemas', 'objetivo_sprint', 'fecha_inicio', 'fecha_fin', 'estado']) {
         if (patch[key] !== undefined) { fields.push(`${key} = ?`); values.push(patch[key]); }
       }
       if (fields.length > 0) {
@@ -1412,9 +1551,20 @@ class MysqlRepository {
     }, { transactional: true });
   }
 
-  async getKanbanData({ sprint_id = null, tipo_solicitud_id = null, asignado_a_id = null, q = '' } = {}) {
+  async getKanbanData({ sprint_id = null, tipo_solicitud_id = null, asignado_a_id = null, equipo_sistemas = null, q = '' } = {}, currentUser = null) {
+    const team = resolveEffectiveTeam(currentUser, equipo_sistemas);
     const [cols] = await getPool().query(`SELECT * FROM ${tbl('workflow_estados')} WHERE visible_en_kanban = 1 ORDER BY orden ASC`);
-    const items = await this.listSolicitudes({ sprint_id, tipo_solicitud_id, asignado_a_id, q });
+    const items = await this.listSolicitudes(
+      {
+        sprint_id,
+        tipo_solicitud_id,
+        asignado_a_id,
+        q,
+        equipo_sistemas: team || undefined,
+        solo_mi_equipo: Boolean(team)
+      },
+      currentUser
+    );
     items.sort((a, b) => (a.orden_kanban || 0) - (b.orden_kanban || 0) || b.id - a.id);
     return {
       columnas: cols.map((col) => ({
@@ -1551,9 +1701,15 @@ class MysqlRepository {
     return results;
   }
 
-  async listObjetivos(filters = {}) {
+  async listObjetivos(filters = {}, currentUser = null) {
     const clauses = ['1=1'];
     const params = [];
+
+    const team = resolveEffectiveTeam(currentUser, filters.equipo_sistemas);
+    if (team) {
+      clauses.push('o.equipo_sistemas = ?');
+      params.push(team);
+    }
 
     const ownerFilter = filters.propietario_id || filters.usuario_id;
     if (ownerFilter) {
@@ -1622,12 +1778,17 @@ class MysqlRepository {
     if (owners.length === 0) owners.push(currentUser.id);
 
     const id = await withActorConnection(currentUser.email, async (conn) => {
+      const team =
+        data.equipo_sistemas === 'hardware' || data.equipo_sistemas === 'software'
+          ? data.equipo_sistemas
+          : (currentUser?.equipo_sistemas || 'software');
       const [res] = await conn.query(
         `INSERT INTO ${tbl('objetivos')}
-           (usuario_id, anio, mes, fecha_inicio, fecha_fin, titulo, descripcion, peso_porcentaje, estado, progreso_porcentaje, creado_por_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (usuario_id, equipo_sistemas, anio, mes, fecha_inicio, fecha_fin, titulo, descripcion, peso_porcentaje, estado, progreso_porcentaje, creado_por_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           owners[0],
+          team,
           dt.getFullYear(),
           dt.getMonth() + 1,
           fechaInicio,
@@ -1806,8 +1967,12 @@ class MysqlRepository {
     return true;
   }
 
-  async getDashboardData(currentUser) {
-    const visible = await this.listSolicitudes({}, currentUser);
+  async getDashboardData(currentUser, filters = {}) {
+    const team = resolveEffectiveTeam(currentUser, filters?.equipo_sistemas);
+    const visible = await this.listSolicitudes(
+      team ? { equipo_sistemas: team, solo_mi_equipo: true } : {},
+      currentUser
+    );
     const activas = visible.filter((s) => !s.estado_es_final);
     const resueltas = visible.filter((s) => s.estado_tipo === 'completado');
     const bloqueadas = visible.filter((s) => s.estado_tipo === 'bloqueado' || s.esta_bloqueada);
@@ -1827,16 +1992,24 @@ class MysqlRepository {
       }
     }
 
-    const sprints = await this.listSprints();
+    const sprints = await this.listSprints({ equipo_sistemas: team }, currentUser);
     const sprintActivo = sprints.find((sp) => sp.estado === 'activo') || null;
-    const visCond = currentUser.es_equipo_sistemas ? '' : "WHERE n.visibilidad = 'publica'";
+    const novClauses = [];
+    const novParams = [];
+    if (!currentUser.es_equipo_sistemas) novClauses.push("n.visibilidad = 'publica'");
+    if (team) {
+      novClauses.push('s.equipo_sistemas = ?');
+      novParams.push(team);
+    }
+    const novWhere = novClauses.length > 0 ? `WHERE ${novClauses.join(' AND ')}` : '';
     const [recentNovs] = await getPool().query(
       `SELECT n.*, s.codigo AS solicitud_codigo, s.titulo AS solicitud_titulo, u.nombre AS autor_nombre
        FROM ${tbl('novedades')} n
        INNER JOIN ${tbl('solicitudes')} s ON s.id = n.solicitud_id
        INNER JOIN ${tbl('usuarios')} u ON u.id = n.autor_id
-       ${visCond}
-       ORDER BY n.creado_en DESC LIMIT 8`
+       ${novWhere}
+       ORDER BY n.creado_en DESC LIMIT 8`,
+      novParams
     );
 
     return {
@@ -1858,9 +2031,10 @@ class MysqlRepository {
     };
   }
 
-  async getAvancesReportData({ desde, hasta, solicitud_id = null, area_id = null, asignado_a_id = null }) {
+  async getAvancesReportData({ desde, hasta, solicitud_id = null, area_id = null, asignado_a_id = null, equipo_sistemas = null }) {
     const clauses = ['n.creado_en BETWEEN ? AND ?'];
     const params = [`${desde} 00:00:00`, `${hasta} 23:59:59`];
+    if (equipo_sistemas) { clauses.push('s.equipo_sistemas = ?'); params.push(equipo_sistemas); }
     if (solicitud_id) { clauses.push('s.id = ?'); params.push(Number(solicitud_id)); }
     if (area_id) { clauses.push('s.area_id = ?'); params.push(Number(area_id)); }
     if (asignado_a_id) { clauses.push('s.asignado_a_id = ?'); params.push(Number(asignado_a_id)); }
@@ -1870,7 +2044,7 @@ class MysqlRepository {
               n.tipo_novedad, n.visibilidad, n.contenido, n.horas_hombre,
               u.nombre AS autor_nombre,
               s.id AS solicitud_id, s.codigo AS solicitud_codigo, s.titulo AS solicitud_titulo,
-              s.nivel_jerarquia, we.nombre AS estado_nombre,
+              s.equipo_sistemas, s.nivel_jerarquia, we.nombre AS estado_nombre,
               COALESCE(a.nombre, 'Sin área') AS area_nombre,
               COALESCE(ua.nombre, 'Sin asignar') AS asignado_nombre
        FROM ${tbl('novedades')} n
@@ -1886,16 +2060,18 @@ class MysqlRepository {
     return rows;
   }
 
-  async getGerencialReportData({ desde, hasta }) {
+  async getGerencialReportData({ desde, hasta, equipo_sistemas = null }) {
     const startStr = `${desde} 00:00:00`;
     const endStr = `${hasta} 23:59:59`;
-    const all = await this._fetchHydratedSolicitudes('1=1', []);
+    const all = equipo_sistemas
+      ? await this._fetchHydratedSolicitudes('s.equipo_sistemas = ?', [equipo_sistemas])
+      : await this._fetchHydratedSolicitudes('1=1', []);
     const enPeriodo = all.filter((s) => {
       const f = new Date(s.creado_en).toISOString().slice(0, 19).replace('T', ' ');
       return f >= startStr && f <= endStr;
     });
-    const novs = await this.getAvancesReportData({ desde, hasta });
-    const objetivos = await this.listObjetivos({});
+    const novs = await this.getAvancesReportData({ desde, hasta, equipo_sistemas });
+    const objetivos = await this.listObjetivos({ equipo_sistemas });
     const areas = await this.listAreas();
 
     const resueltas = enPeriodo.filter((s) => s.estado_tipo === 'completado');
@@ -1972,22 +2148,64 @@ class MysqlRepository {
     await getPool().query(`DELETE FROM ${tbl('push_subscriptions')} WHERE id = ?`, [Number(id)]);
   }
 
-  async listAuditoria(filters = {}) {
+  async listAuditoria(filters = {}, currentUser = null) {
+    const isSysadmin = Boolean(!currentUser || currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
+    const teamFilter = isSysadmin
+      ? (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software' ? filters.equipo_sistemas : null)
+      : (currentUser?.equipo_sistemas || resolveUserTeam(currentUser?.roles) || 'software');
+
     const clauses = ['1=1'];
     const params = [];
+    if (!isSysadmin) {
+      clauses.push("tabla_nombre IN ('solicitudes', 'novedades', 'sprints', 'objetivos')");
+    }
     if (filters.tabla_nombre) { clauses.push('tabla_nombre = ?'); params.push(filters.tabla_nombre); }
     if (filters.operacion) { clauses.push('operacion = ?'); params.push(filters.operacion); }
     if (filters.usuario_actor) { clauses.push('usuario_actor LIKE ?'); params.push(`%${filters.usuario_actor}%`); }
 
     const [rows] = await getPool().query(
-      `SELECT * FROM ${tbl('auditoria')} WHERE ${clauses.join(' AND ')} ORDER BY id DESC LIMIT 200`,
+      `SELECT * FROM ${tbl('auditoria')} WHERE ${clauses.join(' AND ')} ORDER BY id DESC LIMIT 400`,
       params
     );
-    return rows.map((r) => ({
+    let parsed = rows.map((r) => ({
       ...r,
       datos_anteriores_json: parseJsonSafe(r.datos_anteriores_json, null),
       datos_nuevos_json: parseJsonSafe(r.datos_nuevos_json, null)
     }));
+
+    if (teamFilter) {
+      const pool = getPool();
+      const [[solIdsRows], [spIdsRows], [objIdsRows]] = await Promise.all([
+        pool.query(`SELECT id FROM ${tbl('solicitudes')} WHERE equipo_sistemas = ?`, [teamFilter]),
+        pool.query(`SELECT id FROM ${tbl('sprints')} WHERE equipo_sistemas = ?`, [teamFilter]),
+        pool.query(`SELECT id FROM ${tbl('objetivos')} WHERE equipo_sistemas = ?`, [teamFilter])
+      ]);
+      const solSet = new Set(solIdsRows.map((x) => String(x.id)));
+      const spSet = new Set(spIdsRows.map((x) => String(x.id)));
+      const objSet = new Set(objIdsRows.map((x) => String(x.id)));
+
+      parsed = parsed.filter((a) => {
+        if (a.tabla_nombre === 'solicitudes') {
+          const recTeam = a.datos_nuevos_json?.equipo_sistemas || a.datos_anteriores_json?.equipo_sistemas;
+          return recTeam ? recTeam === teamFilter : solSet.has(String(a.registro_id));
+        }
+        if (a.tabla_nombre === 'novedades') {
+          const solId = a.datos_nuevos_json?.solicitud_id || a.datos_anteriores_json?.solicitud_id;
+          return solId ? solSet.has(String(solId)) : false;
+        }
+        if (a.tabla_nombre === 'sprints') {
+          const recTeam = a.datos_nuevos_json?.equipo_sistemas || a.datos_anteriores_json?.equipo_sistemas;
+          return recTeam ? recTeam === teamFilter : spSet.has(String(a.registro_id));
+        }
+        if (a.tabla_nombre === 'objetivos') {
+          const recTeam = a.datos_nuevos_json?.equipo_sistemas || a.datos_anteriores_json?.equipo_sistemas;
+          return recTeam ? recTeam === teamFilter : objSet.has(String(a.registro_id));
+        }
+        return isSysadmin;
+      });
+    }
+
+    return parsed.slice(0, 200);
   }
 }
 

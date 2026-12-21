@@ -1,7 +1,7 @@
 'use strict';
 
 const express = require('express');
-const { requireAuth, requireSystemsTeam } = require('../middleware/auth');
+const { requireAuth, requireSystemsTeam, requireManagementViewer, resolveEffectiveTeam } = require('../middleware/auth');
 const { validateBody } = require('../middleware/validate');
 const { enviarInformeSchema } = require('../validations/schemas');
 const { getRepository } = require('../repositories');
@@ -23,14 +23,16 @@ function defaultDateRange() {
   };
 }
 
-router.get('/avances', requireAuth, requireSystemsTeam, async (req, res, next) => {
+router.get('/avances', requireAuth, requireManagementViewer, async (req, res, next) => {
   try {
     const def = defaultDateRange();
     const desde = req.query.desde || def.desde;
     const hasta = req.query.hasta || def.hasta;
+    const equipo_sistemas = resolveEffectiveTeam(req.currentUser, req.query.equipo_sistemas);
     const report = await generateAvancesReport(getRepository(), {
       desde,
       hasta,
+      equipo_sistemas,
       solicitud_id: req.query.solicitud_id || null,
       area_id: req.query.area_id || null,
       asignado_a_id: req.query.asignado_a_id || null
@@ -41,26 +43,29 @@ router.get('/avances', requireAuth, requireSystemsTeam, async (req, res, next) =
   }
 });
 
-router.get('/gerencial', requireAuth, requireSystemsTeam, async (req, res, next) => {
+router.get('/gerencial', requireAuth, requireManagementViewer, async (req, res, next) => {
   try {
     const def = defaultDateRange();
     const desde = req.query.desde || def.desde;
     const hasta = req.query.hasta || def.hasta;
-    const report = await generateGerencialReport(getRepository(), { desde, hasta });
+    const equipo_sistemas = resolveEffectiveTeam(req.currentUser, req.query.equipo_sistemas);
+    const report = await generateGerencialReport(getRepository(), { desde, hasta, equipo_sistemas });
     res.json(report);
   } catch (err) {
     next(err);
   }
 });
 
-router.get('/export-csv', requireAuth, requireSystemsTeam, async (req, res, next) => {
+router.get('/export-csv', requireAuth, requireManagementViewer, async (req, res, next) => {
   try {
     const def = defaultDateRange();
     const desde = req.query.desde || def.desde;
     const hasta = req.query.hasta || def.hasta;
+    const equipo_sistemas = resolveEffectiveTeam(req.currentUser, req.query.equipo_sistemas);
     const report = await generateAvancesReport(getRepository(), {
       desde,
       hasta,
+      equipo_sistemas,
       solicitud_id: req.query.solicitud_id || null,
       area_id: req.query.area_id || null,
       asignado_a_id: req.query.asignado_a_id || null

@@ -3,8 +3,8 @@
 const { sendEmail, escapeHtml } = require('./mailerService');
 const { sendTeamsMessage } = require('./teamsService');
 
-async function generateAvancesReport(repo, { desde, hasta, solicitud_id = null, area_id = null, asignado_a_id = null }) {
-  const rows = await repo.getAvancesReportData({ desde, hasta, solicitud_id, area_id, asignado_a_id });
+async function generateAvancesReport(repo, { desde, hasta, equipo_sistemas = null, solicitud_id = null, area_id = null, asignado_a_id = null }) {
+  const rows = await repo.getAvancesReportData({ desde, hasta, equipo_sistemas, solicitud_id, area_id, asignado_a_id });
 
   const totalHoras = rows.reduce((acc, r) => acc + Number(r.horas_hombre || 0), 0);
   const porSolicitudMap = new Map();
@@ -42,8 +42,8 @@ async function generateAvancesReport(repo, { desde, hasta, solicitud_id = null, 
   };
 }
 
-async function generateGerencialReport(repo, { desde, hasta }) {
-  const data = await repo.getGerencialReportData({ desde, hasta });
+async function generateGerencialReport(repo, { desde, hasta, equipo_sistemas = null }) {
+  const data = await repo.getGerencialReportData({ desde, hasta, equipo_sistemas });
   return {
     periodo: { desde, hasta },
     ...data
@@ -63,7 +63,7 @@ function toCsv(rows, columns) {
   return [header, ...lines].join('\r\n');
 }
 
-async function dispatchReport({ repo, tipo, desde, hasta, solicitud_id, area_id, asignado_a_id, destinatarios, enviar_teams }) {
+async function dispatchReport({ repo, tipo, desde, hasta, equipo_sistemas = null, solicitud_id, area_id, asignado_a_id, destinatarios, enviar_teams }) {
   const configuredEmails = await repo.getConfigValue('informes.emails_destinatarios_periodicos');
   const targets = Array.isArray(destinatarios) && destinatarios.length > 0
     ? destinatarios
@@ -76,7 +76,7 @@ async function dispatchReport({ repo, tipo, desde, hasta, solicitud_id, area_id,
   let facts;
 
   if (tipo === 'avances') {
-    const report = await generateAvancesReport(repo, { desde, hasta, solicitud_id, area_id, asignado_a_id });
+    const report = await generateAvancesReport(repo, { desde, hasta, equipo_sistemas, solicitud_id, area_id, asignado_a_id });
     subject = `[DY Planner] Informe de Avances (${desde} al ${hasta})`;
     title = 'Informe de Avances de Tareas y Solicitudes';
     const itemsHtml = report.por_solicitud
@@ -99,7 +99,7 @@ async function dispatchReport({ repo, tipo, desde, hasta, solicitud_id, area_id,
       { title: 'Horas', value: `${report.resumen.total_horas_hombre} hs` }
     ];
   } else {
-    const report = await generateGerencialReport(repo, { desde, hasta });
+    const report = await generateGerencialReport(repo, { desde, hasta, equipo_sistemas });
     subject = `[DY Planner] Informe Gerencial (${desde} al ${hasta})`;
     title = 'Informe Gerencial — Solicitudes y Proyectos';
     bodyHtml = `
