@@ -16,6 +16,16 @@ const {
   resolveUserTeam,
   resolveEffectiveTeam
 } = require('../config/roles');
+const { isWorkflowEnforced, getCommentEditWindowHours } = require('../config/workflow');
+
+function defaultDashboardRange() {
+  const now = new Date();
+  const hasta = now.toISOString().slice(0, 10);
+  const yearAgo = new Date(now.getTime());
+  yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+  const desde = yearAgo.toISOString().slice(0, 10);
+  return { desde, hasta };
+}
 
 function inferEquipoSistemas(tipo, data, currentUser) {
   if (data?.equipo_sistemas === 'hardware' || data?.equipo_sistemas === 'software') {
@@ -1418,6 +1428,14 @@ class MemoryRepository {
       const tipoIds = new Set(this.tipos_solicitud.filter((t) => t.categoria === filters.categoria).map((t) => t.id));
       items = items.filter((s) => tipoIds.has(s.tipo_solicitud_id));
     }
+    if (filters.desde) {
+      const startStr = `${filters.desde} 00:00:00`;
+      items = items.filter((s) => String(s.creado_en || '').slice(0, 19).replace('T', ' ') >= startStr);
+    }
+    if (filters.hasta) {
+      const endStr = `${filters.hasta} 23:59:59`;
+      items = items.filter((s) => String(s.creado_en || '').slice(0, 19).replace('T', ' ') <= endStr);
+    }
 
     if (filters.ordenar_por === 'backlog') {
       items.sort((a, b) => (a.orden_backlog || 0) - (b.orden_backlog || 0) || b.id - a.id);
@@ -1426,6 +1444,11 @@ class MemoryRepository {
         const cmpDate = String(b.creado_en || '').localeCompare(String(a.creado_en || ''));
         return cmpDate !== 0 ? cmpDate : b.id - a.id;
       });
+    }
+
+    const includeNovs = filters.incluir_novedades !== '0' && filters.incluir_novedades !== false;
+    if (!includeNovs) {
+      return items.map((s) => this._hydrateSolicitud(s));
     }
 
     const canSeeInternal = Boolean(currentUser?.es_equipo_sistemas);
@@ -1710,10 +1733,13 @@ class MemoryRepository {
         return { ...clone(seg), nombre: u?.nombre || null, email: u?.email || null };
       });
 
-    const transicionesIds = this.workflow_transiciones
-      .filter((t) => t.workflow_id === s.workflow_id && t.estado_origen_id === s.estado_id)
-      .map((t) => t.estado_destino_id);
-    const transiciones_permitidas = this.workflow_estados.filter((e) => transicionesIds.includes(e.id));
+    const transiciones_permitidas = isWorkflowEnforced() && s.nivel_jerarquia !== 'subtarea'
+      ? this.workflow_estados.filter((e) =>
+          this.workflow_transiciones.some(
+            (t) => t.workflow_id === s.workflow_id && t.estado_origen_id === s.estado_id && t.estado_destino_id === e.id
+          )
+        )
+      : this.workflow_estados.filter((e) => e.workflow_id === s.workflow_id && e.id !== s.estado_id);
 
     return {
       ...hydrated,
@@ -1732,13 +1758,16 @@ class MemoryRepository {
     const before = clone(s);
 
     if (patch.estado_id !== undefined && Number(patch.estado_id) !== s.estado_id) {
-      const valid = this.workflow_transiciones.some(
-        (t) => t.workflow_id === s.workflow_id && t.estado_origen_id === s.estado_id && t.estado_destino_id === Number(patch.estado_id)
-      );
-      if (!valid && !currentUser.roles.includes('sysadmin')) {
-        const err = new Error('Transición de estado no permitida por el workflow configurado.');
-        err.statusCode = 400;
-        throw err;
+      const shouldEnforce = isWorkflowEnforced() && s.nivel_jerarquia !== 'subtarea' && !currentUser.roles.includes('sysadmin');
+      if (shouldEnforce) {
+        const valid = this.workflow_transiciones.some(
+          (t) => t.workflow_id === s.workflow_id && t.estado_origen_id === s.estado_id && t.estado_destino_id === Number(patch.estado_id)
+        );
+        if (!valid) {
+          const err = new Error('Transición de estado no permitida por el workflow configurado.');
+          err.statusCode = 400;
+          throw err;
+        }
       }
       const nextEstado = this.workflow_estados.find((e) => e.id === Number(patch.estado_id));
       if (!nextEstado) {
@@ -2266,6 +2295,45 @@ class MemoryRepository {
     };
   }
 
+  async updateNovedad(solicitudId, novedadId, data, currentUser) {
+    const nov = this.novedades.find((n) => n.id === Number(novedadId) && n.solicitud_id === Number(solicitudId));
+    if (!nov) return null;
+    if (['sistema', 'cambio_estado', 'aprobacion'].includes(nov.tipo_novedad)) {
+      const err = new Error('Los registros automáticos del sistema no se pueden editar.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (Number(nov.autor_id) !== Number(currentUser.id)) {
+      const err = new Error('Solo el autor puede editar este comentario.');
+      err.statusCode = 403;
+      throw err;
+    }
+    const maxHours = getCommentEditWindowHours();
+    const ageMs = Date.now() - new Date(nov.creado_en).getTime();
+    if (ageMs > maxHours * 3600 * 1000) {
+      const err = new Error(`Solo se pueden editar comentarios dentro de las primeras ${maxHours} horas desde su envío.`);
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const before = clone(nov);
+    nov.contenido = data.contenido;
+    nov.actualizado_en = nowIso();
+    this._audit('novedades', nov.id, 'UPDATE', currentUser.email, before, nov);
+
+    const autor = this.usuarios.find((u) => u.id === nov.autor_id);
+    const adjuntos = this.adjuntos
+      .filter((a) => a.novedad_id === nov.id)
+      .map((a) => ({ ...clone(a), contenido_blob: undefined }));
+    return {
+      ...clone(nov),
+      editado: true,
+      autor_nombre: autor?.nombre || currentUser.nombre,
+      autor_email: autor?.email || currentUser.email,
+      adjuntos
+    };
+  }
+
   async markNovedadNotification(novedadId, { emailSent, teamsSent }) {
     const nov = this.novedades.find((n) => n.id === Number(novedadId));
     if (!nov) return;
@@ -2738,8 +2806,16 @@ class MemoryRepository {
 
   async getDashboardData(currentUser, filters = {}) {
     const team = resolveEffectiveTeam(currentUser, filters?.equipo_sistemas);
+    const defaults = defaultDashboardRange();
+    const desde = filters?.desde || defaults.desde;
+    const hasta = filters?.hasta || defaults.hasta;
     const visible = await this.listSolicitudes(
-      team ? { equipo_sistemas: team, solo_mi_equipo: true } : {},
+      {
+        ...(team ? { equipo_sistemas: team, solo_mi_equipo: true } : {}),
+        desde,
+        hasta,
+        incluir_novedades: false
+      },
       currentUser
     );
     const activas = visible.filter((s) => !s.estado_es_final);
@@ -2764,8 +2840,15 @@ class MemoryRepository {
     const scopedSprints = await this.listSprints({ equipo_sistemas: team }, currentUser);
     const activeSprint = scopedSprints.find((sp) => sp.estado === 'activo') || null;
     const visibleIds = new Set(visible.map((s) => s.id));
+    const startStr = `${desde} 00:00:00`;
+    const endStr = `${hasta} 23:59:59`;
     const recentNovs = this.novedades
-      .filter((n) => visibleIds.has(n.solicitud_id) && (currentUser.es_equipo_sistemas || n.visibilidad === 'publica'))
+      .filter((n) => {
+        if (!visibleIds.has(n.solicitud_id)) return false;
+        if (!currentUser.es_equipo_sistemas && n.visibilidad !== 'publica') return false;
+        const ts = String(n.creado_en || '').slice(0, 19).replace('T', ' ');
+        return ts >= startStr && ts <= endStr;
+      })
       .slice(-8)
       .reverse()
       .map((n) => {
@@ -2780,6 +2863,7 @@ class MemoryRepository {
       });
 
     return {
+      periodo: { desde, hasta },
       kpis: {
         total_visibles: visible.length,
         activas: activas.length,

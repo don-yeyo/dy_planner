@@ -11,7 +11,8 @@ const {
   deleteSolicitudSchema,
   clonarSchema,
   createRelacionSchema,
-  createNovedadSchema
+  createNovedadSchema,
+  updateNovedadSchema
 } = require('../validations/schemas');
 const { getRepository } = require('../repositories');
 const {
@@ -32,6 +33,25 @@ const upload = multer({
   }
 });
 
+const IS_SERVERLESS = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
+
+async function runNotificationTask(fn) {
+  if (IS_SERVERLESS || process.env.NODE_ENV === 'test') {
+    try {
+      return await fn();
+    } catch (err) {
+      console.error('[DY-Planner Notif Error]', err?.message || err);
+      return null;
+    }
+  }
+  setImmediate(() => {
+    Promise.resolve()
+      .then(fn)
+      .catch((err) => console.error('[DY-Planner Notif Async Error]', err?.message || err));
+  });
+  return { queued: true };
+}
+
 router.get('/', requireAuth, async (req, res, next) => {
   try {
     const repo = getRepository();
@@ -46,7 +66,7 @@ router.post('/', requireAuth, validateBody(createSolicitudSchema), async (req, r
   try {
     const repo = getRepository();
     const { solicitud, notificadores } = await repo.createSolicitud(req.body, req.currentUser);
-    const notificaciones = await notifyOnSolicitudCreated({ repo, solicitud, notificadores });
+    const notificaciones = await runNotificationTask(() => notifyOnSolicitudCreated({ repo, solicitud, notificadores }));
     res.status(201).json({ solicitud, notificaciones });
   } catch (err) {
     next(err);
@@ -75,17 +95,14 @@ router.patch('/:id', requireAuth, validateBody(updateSolicitudSchema), async (re
     }
 
     const updated = await repo.updateSolicitud(req.params.id, req.body, req.currentUser);
-    let notificaciones = null;
-    try {
-      notificaciones = await notifyOnSolicitudUpdated({
+    const notificaciones = await runNotificationTask(() =>
+      notifyOnSolicitudUpdated({
         repo,
         before: existing,
         after: updated,
         autor: req.currentUser
-      });
-    } catch (notifErr) {
-      console.error('[DY-Planner Notif Error]', notifErr?.message || notifErr);
-    }
+      })
+    );
     res.json({ solicitud: updated, notificaciones });
   } catch (err) {
     next(err);
@@ -122,17 +139,14 @@ router.post('/:id/aprobar-sistemas', requireAuth, requireSystemsTeam, validateBo
     const existing = await repo.getSolicitudById(req.params.id, req.currentUser);
     if (!existing) return res.status(404).json({ error: 'Solicitud no encontrada.' });
     const updated = await repo.approveSolicitudBySystems(req.params.id, req.body, req.currentUser);
-    let notificaciones = null;
-    try {
-      notificaciones = await notifyOnSolicitudUpdated({
+    const notificaciones = await runNotificationTask(() =>
+      notifyOnSolicitudUpdated({
         repo,
         before: existing,
         after: updated,
         autor: req.currentUser
-      });
-    } catch (notifErr) {
-      console.error('[DY-Planner Notif Error]', notifErr?.message || notifErr);
-    }
+      })
+    );
     res.json({ solicitud: updated, notificaciones });
   } catch (err) {
     next(err);
@@ -210,21 +224,36 @@ router.post('/:id/novedades', requireAuth, validateBody(createNovedadSchema), as
     }
 
     const novedad = await repo.addNovedad(req.params.id, req.body, req.currentUser);
-    const notifResult = await notifyOnRespuestaNovedad({
-      repo,
-      solicitud,
-      novedad,
-      autor: req.currentUser
+    const notifResult = await runNotificationTask(async () => {
+      const resNotif = await notifyOnRespuestaNovedad({
+        repo,
+        solicitud,
+        novedad,
+        autor: req.currentUser
+      });
+      if (resNotif?.email?.sent || resNotif?.teams?.sent) {
+        await repo.markNovedadNotification(novedad.id, {
+          emailSent: Boolean(resNotif.email?.sent),
+          teamsSent: Boolean(resNotif.teams?.sent)
+        });
+      }
+      return resNotif;
     });
 
-    if (notifResult.email?.sent || notifResult.teams?.sent) {
-      await repo.markNovedadNotification(novedad.id, {
-        emailSent: Boolean(notifResult.email?.sent),
-        teamsSent: Boolean(notifResult.teams?.sent)
-      });
-    }
-
     res.status(201).json({ novedad, notificaciones: notifResult });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/:id/novedades/:novedadId', requireAuth, validateBody(updateNovedadSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const solicitud = await repo.getSolicitudById(req.params.id, req.currentUser);
+    if (!solicitud) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+    const updated = await repo.updateNovedad(req.params.id, req.params.novedadId, req.body, req.currentUser);
+    if (!updated) return res.status(404).json({ error: 'Comentario no encontrado.' });
+    res.json({ novedad: updated });
   } catch (err) {
     next(err);
   }

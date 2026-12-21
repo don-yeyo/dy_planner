@@ -16,6 +16,16 @@ const {
   resolveUserTeam,
   resolveEffectiveTeam
 } = require('../config/roles');
+const { isWorkflowEnforced, getCommentEditWindowHours } = require('../config/workflow');
+
+function defaultDashboardRange() {
+  const now = new Date();
+  const hasta = now.toISOString().slice(0, 10);
+  const yearAgo = new Date(now.getTime());
+  yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+  const desde = yearAgo.toISOString().slice(0, 10);
+  return { desde, hasta };
+}
 
 function inferEquipoSistemas(tipo, data, currentUser) {
   if (data?.equipo_sistemas === 'hardware' || data?.equipo_sistemas === 'software') {
@@ -46,6 +56,16 @@ function parseJsonSafe(val, fallback = null) {
 }
 
 class MysqlRepository {
+  constructor() {
+    this._catalogosCache = null;
+    this._catalogosCacheExp = 0;
+  }
+
+  _invalidateCatalogosCache() {
+    this._catalogosCache = null;
+    this._catalogosCacheExp = 0;
+  }
+
   async ping() {
     return pingDatabase();
   }
@@ -162,6 +182,7 @@ class MysqlRepository {
       return userId;
     }, { transactional: true });
 
+    this._invalidateCatalogosCache();
     return this.findUserById(createdId);
   }
 
@@ -246,6 +267,7 @@ class MysqlRepository {
       }
     }, { transactional: true });
 
+    this._invalidateCatalogosCache();
     return this.findUserById(uid);
   }
 
@@ -530,18 +552,33 @@ class MysqlRepository {
   }
 
   async getCatalogos() {
+    if (this._catalogosCache && Date.now() < this._catalogosCacheExp) {
+      return this._catalogosCache;
+    }
     const pool = getPool();
-    const [areas] = await pool.query(`SELECT * FROM ${tbl('areas')} WHERE activo = 1 ORDER BY nombre ASC`);
-    const [roles] = await pool.query(`SELECT * FROM ${tbl('roles')} ORDER BY id ASC`);
-    const [categorias] = await pool.query(`SELECT * FROM ${tbl('categorias_solicitud')} WHERE activo = 1 ORDER BY nombre ASC`);
-    const [tipos] = await pool.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE activo = 1 AND codigo <> 'SUBTAREA' ORDER BY id ASC`);
-    const [workflows] = await pool.query(`SELECT * FROM ${tbl('workflows')} WHERE activo = 1 ORDER BY id ASC`);
-    const [estados] = await pool.query(`SELECT * FROM ${tbl('workflow_estados')} ORDER BY orden ASC`);
-    const [transiciones] = await pool.query(`SELECT * FROM ${tbl('workflow_transiciones')}`);
-    const [sprints] = await pool.query(`SELECT * FROM ${tbl('sprints')} ORDER BY id DESC`);
-    const usuarios = await this.listUsers();
+    const [
+      [areas],
+      [roles],
+      [categorias],
+      [tipos],
+      [workflows],
+      [estados],
+      [transiciones],
+      [sprints],
+      usuarios
+    ] = await Promise.all([
+      pool.query(`SELECT * FROM ${tbl('areas')} WHERE activo = 1 ORDER BY nombre ASC`),
+      pool.query(`SELECT * FROM ${tbl('roles')} ORDER BY id ASC`),
+      pool.query(`SELECT * FROM ${tbl('categorias_solicitud')} WHERE activo = 1 ORDER BY nombre ASC`),
+      pool.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE activo = 1 AND codigo <> 'SUBTAREA' ORDER BY id ASC`),
+      pool.query(`SELECT * FROM ${tbl('workflows')} WHERE activo = 1 ORDER BY id ASC`),
+      pool.query(`SELECT * FROM ${tbl('workflow_estados')} ORDER BY orden ASC`),
+      pool.query(`SELECT * FROM ${tbl('workflow_transiciones')}`),
+      pool.query(`SELECT * FROM ${tbl('sprints')} ORDER BY id DESC`),
+      this.listUsers()
+    ]);
 
-    return {
+    const result = {
       areas,
       roles,
       equipos_sistemas: Object.values(TEAMS_META),
@@ -564,6 +601,9 @@ class MysqlRepository {
         .filter((u) => u.activo)
         .map((u) => ({ id: u.id, nombre: u.nombre, email: u.email, area_id: u.area_id, roles: u.roles, equipo_sistemas: resolveUserTeam(u.roles) }))
     };
+    this._catalogosCache = result;
+    this._catalogosCacheExp = Date.now() + 15000;
+    return result;
   }
 
   async listAreas() {
@@ -1004,12 +1044,17 @@ class MysqlRepository {
     if (filters.prioridad_sistemas) { clauses.push('s.prioridad_sistemas = ?'); params.push(filters.prioridad_sistemas); }
     if (filters.estado_aprobacion) { clauses.push('s.estado_aprobacion = ?'); params.push(filters.estado_aprobacion); }
     if (filters.categoria) { clauses.push('ts.categoria = ?'); params.push(filters.categoria); }
+    if (filters.desde) { clauses.push('s.creado_en >= ?'); params.push(`${filters.desde} 00:00:00`); }
+    if (filters.hasta) { clauses.push('s.creado_en <= ?'); params.push(`${filters.hasta} 23:59:59`); }
 
     const orderSql = filters.ordenar_por === 'backlog'
       ? 's.orden_backlog ASC, s.id DESC'
       : 's.creado_en DESC, s.id DESC';
     const items = await this._fetchHydratedSolicitudes(clauses.join(' AND '), params, orderSql);
     if (items.length === 0) return [];
+
+    const includeNovs = filters.incluir_novedades !== '0' && filters.incluir_novedades !== false;
+    if (!includeNovs) return items;
 
     const pool = getPool();
     const solIds = items.map((s) => s.id);
@@ -1315,14 +1360,23 @@ class MysqlRepository {
       [hydrated.id]
     );
 
-    const [transiciones] = await pool.query(
-      `SELECT we.*
-       FROM ${tbl('workflow_transiciones')} wt
-       INNER JOIN ${tbl('workflow_estados')} we ON we.id = wt.estado_destino_id
-       WHERE wt.workflow_id = ? AND wt.estado_origen_id = ?
-       ORDER BY we.orden ASC`,
-      [hydrated.workflow_id, hydrated.estado_id]
-    );
+    const transQuery = isWorkflowEnforced() && hydrated.nivel_jerarquia !== 'subtarea'
+      ? pool.query(
+          `SELECT we.*
+           FROM ${tbl('workflow_transiciones')} wt
+           INNER JOIN ${tbl('workflow_estados')} we ON we.id = wt.estado_destino_id
+           WHERE wt.workflow_id = ? AND wt.estado_origen_id = ?
+           ORDER BY we.orden ASC`,
+          [hydrated.workflow_id, hydrated.estado_id]
+        )
+      : pool.query(
+          `SELECT we.*
+           FROM ${tbl('workflow_estados')} we
+           WHERE we.workflow_id = ? AND we.id <> ?
+           ORDER BY we.orden ASC`,
+          [hydrated.workflow_id, hydrated.estado_id]
+        );
+    const [transiciones] = await transQuery;
 
     return {
       ...hydrated,
@@ -1341,16 +1395,30 @@ class MysqlRepository {
     const current = rows[0];
 
     await withActorConnection(currentUser.email, async (conn) => {
+      let nextEstadoEsFinal = null;
       if (patch.estado_id !== undefined && Number(patch.estado_id) !== current.estado_id) {
-        const [validRows] = await conn.query(
-          `SELECT 1 FROM ${tbl('workflow_transiciones')} WHERE workflow_id = ? AND estado_origen_id = ? AND estado_destino_id = ? LIMIT 1`,
-          [current.workflow_id, current.estado_id, Number(patch.estado_id)]
+        const shouldEnforce = isWorkflowEnforced() && current.nivel_jerarquia !== 'subtarea' && !currentUser.roles.includes('sysadmin');
+        if (shouldEnforce) {
+          const [validRows] = await conn.query(
+            `SELECT 1 FROM ${tbl('workflow_transiciones')} WHERE workflow_id = ? AND estado_origen_id = ? AND estado_destino_id = ? LIMIT 1`,
+            [current.workflow_id, current.estado_id, Number(patch.estado_id)]
+          );
+          if (validRows.length === 0) {
+            const err = new Error('Transición de estado no permitida por el workflow configurado.');
+            err.statusCode = 400;
+            throw err;
+          }
+        }
+        const [[nextEst]] = await conn.query(
+          `SELECT es_final FROM ${tbl('workflow_estados')} WHERE id = ? LIMIT 1`,
+          [Number(patch.estado_id)]
         );
-        if (validRows.length === 0 && !currentUser.roles.includes('sysadmin')) {
-          const err = new Error('Transición de estado no permitida por el workflow configurado.');
+        if (!nextEst) {
+          const err = new Error('Estado destino inválido.');
           err.statusCode = 400;
           throw err;
         }
+        nextEstadoEsFinal = Boolean(nextEst.es_final);
       }
 
       if ((patch.prioridad_sistemas !== undefined || patch.justificacion_prioridad !== undefined) && !currentUser.es_equipo_sistemas) {
@@ -1403,6 +1471,10 @@ class MysqlRepository {
       if (patch.datos_dinamicos_json !== undefined) {
         fields.push('datos_dinamicos_json = ?');
         values.push(JSON.stringify(patch.datos_dinamicos_json));
+      }
+      if (nextEstadoEsFinal !== null) {
+        fields.push('cerrado_en = ?');
+        values.push(nextEstadoEsFinal ? new Date() : null);
       }
       if (fields.length > 0) {
         values.push(Number(id));
@@ -1825,7 +1897,53 @@ class MysqlRepository {
       `SELECT n.*, u.nombre AS autor_nombre, u.email AS autor_email FROM ${tbl('novedades')} n INNER JOIN ${tbl('usuarios')} u ON u.id = n.autor_id WHERE n.id = ?`,
       [insertedId]
     );
-    return { ...row, adjuntos: [] };
+    const [updated] = await this._fetchHydratedSolicitudes('s.id = ?', [Number(id)]);
+    return updated;
+  }
+
+  async updateNovedad(solicitudId, novedadId, data, currentUser) {
+    const pool = getPool();
+    const [[nov]] = await pool.query(
+      `SELECT * FROM ${tbl('novedades')} WHERE id = ? AND solicitud_id = ? LIMIT 1`,
+      [Number(novedadId), Number(solicitudId)]
+    );
+    if (!nov) return null;
+    if (['sistema', 'cambio_estado', 'aprobacion'].includes(nov.tipo_novedad)) {
+      const err = new Error('Los registros automáticos del sistema no se pueden editar.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (Number(nov.autor_id) !== Number(currentUser.id)) {
+      const err = new Error('Solo el autor puede editar este comentario.');
+      err.statusCode = 403;
+      throw err;
+    }
+    const maxHours = getCommentEditWindowHours();
+    const ageMs = Date.now() - new Date(nov.creado_en).getTime();
+    if (ageMs > maxHours * 3600 * 1000) {
+      const err = new Error(`Solo se pueden editar comentarios dentro de las primeras ${maxHours} horas desde su envío.`);
+      err.statusCode = 403;
+      throw err;
+    }
+
+    await withActorConnection(currentUser.email, async (conn) => {
+      await conn.query(
+        `UPDATE ${tbl('novedades')} SET contenido = ?, actualizado_en = NOW() WHERE id = ?`,
+        [data.contenido, Number(novedadId)]
+      );
+    }, { transactional: true });
+
+    const [[row]] = await pool.query(
+      `SELECT n.*, u.nombre AS autor_nombre, u.email AS autor_email
+       FROM ${tbl('novedades')} n INNER JOIN ${tbl('usuarios')} u ON u.id = n.autor_id WHERE n.id = ?`,
+      [Number(novedadId)]
+    );
+    const [adjRows] = await pool.query(
+      `SELECT id, solicitud_id, novedad_id, nombre_original, nombre_almacenado, mime_type, extension, tamano_bytes, sha256_hash, storage_driver, remote_url, remote_path, subido_por_id, creado_en
+       FROM ${tbl('adjuntos')} WHERE novedad_id = ?`,
+      [Number(novedadId)]
+    );
+    return { ...row, editado: true, adjuntos: adjRows };
   }
 
   async markNovedadNotification(novedadId, { emailSent, teamsSent }) {
@@ -1963,7 +2081,8 @@ class MysqlRepository {
         q,
         nivel_jerarquia: 'tarea',
         equipo_sistemas: team || undefined,
-        solo_mi_equipo: Boolean(team)
+        solo_mi_equipo: Boolean(team),
+        incluir_novedades: false
       },
       currentUser
     );
@@ -2371,10 +2490,40 @@ class MysqlRepository {
 
   async getDashboardData(currentUser, filters = {}) {
     const team = resolveEffectiveTeam(currentUser, filters?.equipo_sistemas);
-    const visible = await this.listSolicitudes(
-      team ? { equipo_sistemas: team, solo_mi_equipo: true } : {},
-      currentUser
-    );
+    const defaults = defaultDashboardRange();
+    const desde = filters?.desde || defaults.desde;
+    const hasta = filters?.hasta || defaults.hasta;
+
+    const novClauses = ['n.creado_en BETWEEN ? AND ?'];
+    const novParams = [`${desde} 00:00:00`, `${hasta} 23:59:59`];
+    if (!currentUser.es_equipo_sistemas) novClauses.push("n.visibilidad = 'publica'");
+    if (team) {
+      novClauses.push('s.equipo_sistemas = ?');
+      novParams.push(team);
+    }
+
+    const [visible, sprints, [recentNovs]] = await Promise.all([
+      this.listSolicitudes(
+        {
+          ...(team ? { equipo_sistemas: team, solo_mi_equipo: true } : {}),
+          desde,
+          hasta,
+          incluir_novedades: false
+        },
+        currentUser
+      ),
+      this.listSprints({ equipo_sistemas: team }, currentUser),
+      getPool().query(
+        `SELECT n.*, s.codigo AS solicitud_codigo, s.titulo AS solicitud_titulo, u.nombre AS autor_nombre
+         FROM ${tbl('novedades')} n
+         INNER JOIN ${tbl('solicitudes')} s ON s.id = n.solicitud_id
+         INNER JOIN ${tbl('usuarios')} u ON u.id = n.autor_id
+         WHERE ${novClauses.join(' AND ')}
+         ORDER BY n.creado_en DESC LIMIT 8`,
+        novParams
+      )
+    ]);
+
     const activas = visible.filter((s) => !s.estado_es_final);
     const resueltas = visible.filter((s) => s.estado_tipo === 'completado');
     const bloqueadas = visible.filter((s) => s.estado_tipo === 'bloqueado' || s.esta_bloqueada);
@@ -2394,27 +2543,10 @@ class MysqlRepository {
       }
     }
 
-    const sprints = await this.listSprints({ equipo_sistemas: team }, currentUser);
     const sprintActivo = sprints.find((sp) => sp.estado === 'activo') || null;
-    const novClauses = [];
-    const novParams = [];
-    if (!currentUser.es_equipo_sistemas) novClauses.push("n.visibilidad = 'publica'");
-    if (team) {
-      novClauses.push('s.equipo_sistemas = ?');
-      novParams.push(team);
-    }
-    const novWhere = novClauses.length > 0 ? `WHERE ${novClauses.join(' AND ')}` : '';
-    const [recentNovs] = await getPool().query(
-      `SELECT n.*, s.codigo AS solicitud_codigo, s.titulo AS solicitud_titulo, u.nombre AS autor_nombre
-       FROM ${tbl('novedades')} n
-       INNER JOIN ${tbl('solicitudes')} s ON s.id = n.solicitud_id
-       INNER JOIN ${tbl('usuarios')} u ON u.id = n.autor_id
-       ${novWhere}
-       ORDER BY n.creado_en DESC LIMIT 8`,
-      novParams
-    );
 
     return {
+      periodo: { desde, hasta },
       kpis: {
         total_visibles: visible.length,
         activas: activas.length,
