@@ -1605,3 +1605,314 @@ textarea.form-control {
     border-color: #cbd5e1;
   }
 }
+
+/* ========================================================================== */
+/* Portal limpio, badge WhatsApp en avatar e historial de comentarios chat    */
+/* ========================================================================== */
+
+.avatar-btn-icon-only {
+  position: relative;
+  padding: 2px;
+  border-radius: 50%;
+}
+
+.avatar-notif-badge {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 18px;
+  text-align: center;
+  border: 2px solid var(--surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+.header-title-portal {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.portal-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.portal-topbar-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 220px;
+}
+
+.nested-comments-row > td {
+  background: var(--surface);
+  border-bottom: 2px solid var(--border);
+  padding-top: 0;
+  padding-bottom: 12px;
+}
+
+.nested-indent-cell {
+  border-right: none;
+  padding: 0 !important;
+  background: var(--surface);
+}
+
+.nested-comments-cell {
+  padding: 4px 14px 12px 0 !important;
+}
+
+.nested-comments-connector {
+  border-left: 2px solid var(--border);
+  padding-left: 12px;
+  margin-left: 2px;
+}
+
+.mobile-nested-comments {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.comment-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.comment-load-older-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.comment-load-older-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--primary);
+}
+
+.comment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.comment-item {
+  background: var(--surface-hover);
+  border-left: 3px solid var(--dy-blue);
+  border-radius: 0 10px 10px 0;
+  padding: 7px 10px;
+}
+
+.comment-item.internal {
+  border-left-color: var(--warning);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.comment-item-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 2px;
+}
+
+.comment-author {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.comment-date {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.comment-body {
+  font-size: 0.84rem;
+  line-height: 1.4;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.comment-attachments,
+.comment-pending-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.comment-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.comment-attachment-chip.pending {
+  cursor: default;
+  border-style: dashed;
+}
+
+.comment-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  padding: 0;
+  cursor: pointer;
+}
+
+.comment-chat-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 7px 9px;
+  background: var(--surface);
+}
+
+.comment-chat-composer:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(13, 44, 92, 0.12);
+}
+
+.dark-theme .comment-chat-composer:focus-within {
+  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.22);
+}
+
+.comment-chat-input {
+  width: 100%;
+  border: none;
+  outline: none;
+  resize: vertical;
+  min-height: 30px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.84rem;
+  line-height: 1.35;
+}
+
+.comment-chat-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.comment-chat-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.comment-tool-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.comment-tool-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.comment-type-select {
+  border: 1px solid var(--border);
+  background: var(--surface-hover);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 3px 6px;
+  font-size: 0.74rem;
+  min-height: 28px;
+}
+
+.tracking-shell {
+  max-width: 880px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tracking-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.tracking-meta-box {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-hover);
+  font-size: 0.82rem;
+}
+
+.tracking-meta-label {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  font-weight: 700;
+  margin-bottom: 3px;
+}
+
+@media (max-width: 768px) {
+  .header-title-portal {
+    display: flex !important;
+  }
+
+  .header-title-portal .header-title {
+    display: block !important;
+    font-size: 0.94rem;
+  }
+
+  .avatar-btn-icon-only {
+    padding: 2px;
+  }
+}

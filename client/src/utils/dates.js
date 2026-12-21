@@ -23,3 +23,38 @@ export function formatHumanDate(val) {
     year: 'numeric'
   });
 }
+
+/**
+ * Formatea una fecha y hora (ISO `2026-12-18T12:31:09.000Z`, MySQL `YYYY-MM-DD HH:mm:ss` o Date)
+ * en formato legible en español (ej. `18 dic 2026, 09:31`).
+ */
+export function formatHumanDateTime(val) {
+  if (!val) return '—';
+  let dateObj;
+  if (val instanceof Date) {
+    dateObj = val;
+  } else {
+    const raw = String(val).trim();
+    const hasTz = /[zZ]|[+-]\d{2}:?\d{2}$/.test(raw);
+    const normalized = raw.includes('T')
+      ? raw
+      : hasTz
+        ? raw.replace(' ', 'T')
+        : `${raw.replace(' ', 'T')}Z`;
+    dateObj = new Date(normalized);
+  }
+
+  if (Number.isNaN(dateObj.getTime())) return String(val);
+
+  const datePart = dateObj.toLocaleDateString('es-AR', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric'
+  });
+  const timePart = dateObj.toLocaleTimeString('es-AR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  });
+  return `${datePart}, ${timePart}`;
+}
