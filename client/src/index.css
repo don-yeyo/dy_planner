@@ -786,7 +786,6 @@ textarea.form-control {
   display: flex;
   align-items: center;
   justify-content: center;
-  pointer-events: none;
 }
 
 .dark-theme .kanban-drop-placeholder {
@@ -1071,7 +1070,6 @@ textarea.form-control {
   display: flex;
   align-items: center;
   justify-content: center;
-  pointer-events: none;
 }
 
 .dark-theme .item-drop-line {

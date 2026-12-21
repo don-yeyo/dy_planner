@@ -56,7 +56,19 @@ function PlanItemRow({
   return (
     <Fragment>
       {showDropBefore && (
-        <div className="item-drop-line" data-testid={`backlog-drop-line-${groupKey}`}>
+        <div
+          className="item-drop-line"
+          data-testid={`backlog-drop-line-${groupKey}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onDropItem(groupKey, item.sprint_id || null);
+          }}
+        >
           Soltar ítem aquí
         </div>
       )}
@@ -646,7 +658,19 @@ export function BacklogPage() {
                     ))
                   )}
                   {showTrailingDrop && (
-                    <div className="item-drop-line" data-testid={`backlog-drop-line-${groupKey}`}>
+                    <div
+                      className="item-drop-line"
+                      data-testid={`backlog-drop-line-${groupKey}`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleDropItem(groupKey, sp.id);
+                      }}
+                    >
                       Soltar en {sp.nombre}
                     </div>
                   )}
@@ -726,7 +750,19 @@ export function BacklogPage() {
             dropTarget?.groupKey === 'backlog' &&
             dropTarget.index >= backlogItems.length &&
             !(draggedItem.groupKey === 'backlog' && draggedItem.index === backlogItems.length - 1) && (
-              <div className="item-drop-line" data-testid="backlog-drop-line-backlog">
+              <div
+                className="item-drop-line"
+                data-testid="backlog-drop-line-backlog"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleDropItem('backlog', null);
+                }}
+              >
                 Soltar en Backlog
               </div>
             )}

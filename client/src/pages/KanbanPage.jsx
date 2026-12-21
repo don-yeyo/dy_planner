@@ -235,8 +235,32 @@ export function KanbanPage() {
               onDragOver={(e) => {
                 e.preventDefault();
                 if (!draggedCard) return;
-                if (dropTarget?.colId !== col.id || e.target === e.currentTarget) {
-                  setDropTarget({ colId: col.id, index: col.items.length });
+                if (col.items.length === 0) {
+                  if (dropTarget?.colId !== col.id || dropTarget?.index !== 0) {
+                    setDropTarget({ colId: col.id, index: 0 });
+                  }
+                  return;
+                }
+                if (e.target === e.currentTarget || dropTarget?.colId !== col.id) {
+                  const cards = e.currentTarget.querySelectorAll('.kanban-card');
+                  let nextIdx = col.items.length;
+                  if (cards.length > 0) {
+                    const firstRect = cards[0].getBoundingClientRect();
+                    if (e.clientY <= firstRect.top + firstRect.height / 2) {
+                      nextIdx = 0;
+                    } else {
+                      for (let i = 0; i < cards.length; i += 1) {
+                        const r = cards[i].getBoundingClientRect();
+                        if (e.clientY < r.top + r.height / 2) {
+                          nextIdx = i;
+                          break;
+                        }
+                      }
+                    }
+                  }
+                  if (dropTarget?.colId !== col.id || dropTarget?.index !== nextIdx) {
+                    setDropTarget({ colId: col.id, index: nextIdx });
+                  }
                 }
               }}
               onDragLeave={(e) => {
@@ -249,7 +273,23 @@ export function KanbanPage() {
                 handleDropInColumn(col);
               }}
             >
-              <div className="kanban-col-header" style={{ borderBottomColor: col.color_hex }}>
+              <div
+                className="kanban-col-header"
+                style={{ borderBottomColor: col.color_hex }}
+                onDragOver={(e) => {
+                  if (!draggedCard) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (dropTarget?.colId !== col.id || dropTarget?.index !== 0) {
+                    setDropTarget({ colId: col.id, index: 0 });
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleDropInColumn(col);
+                }}
+              >
                 <span>{col.nombre}</span>
                 <span className="badge badge-muted">{col.items.length}</span>
               </div>
@@ -262,7 +302,19 @@ export function KanbanPage() {
                 return (
                   <Fragment key={card.id}>
                     {shouldShowPlaceholderAt(cardIdx) && (
-                      <div className="kanban-drop-placeholder" data-testid={`kanban-drop-placeholder-${col.id}`}>
+                      <div
+                        className="kanban-drop-placeholder"
+                        data-testid={`kanban-drop-placeholder-${col.id}`}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleDropInColumn(col);
+                        }}
+                      >
                         Soltar tarjeta aquí
                       </div>
                     )}
@@ -424,7 +476,19 @@ export function KanbanPage() {
               })}
 
               {shouldShowPlaceholderAt(col.items.length) && (
-                <div className="kanban-drop-placeholder" data-testid={`kanban-drop-placeholder-${col.id}`}>
+                <div
+                  className="kanban-drop-placeholder"
+                  data-testid={`kanban-drop-placeholder-${col.id}`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleDropInColumn(col);
+                  }}
+                >
                   Soltar tarjeta aquí
                 </div>
               )}
