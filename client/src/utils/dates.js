@@ -58,3 +58,33 @@ export function formatHumanDateTime(val) {
   });
   return `${datePart}, ${timePart}`;
 }
+
+/**
+ * Formatea una fecha y hora en formato compacto `dd/mm/yy HH:mm` (ej. `18/12/26 09:31`)
+ * ideal para columnas densas en grillas de escritorio.
+ */
+export function formatCompactDateTime(val) {
+  if (!val) return '—';
+  let dateObj;
+  if (val instanceof Date) {
+    dateObj = val;
+  } else {
+    const raw = String(val).trim();
+    const hasTz = /[zZ]|[+-]\d{2}:?\d{2}$/.test(raw);
+    const normalized = raw.includes('T')
+      ? raw
+      : hasTz
+        ? raw.replace(' ', 'T')
+        : `${raw.replace(' ', 'T')}Z`;
+    dateObj = new Date(normalized);
+  }
+
+  if (Number.isNaN(dateObj.getTime())) return String(val);
+
+  const dd = String(dateObj.getDate()).padStart(2, '0');
+  const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const yy = String(dateObj.getFullYear()).slice(-2);
+  const hh = String(dateObj.getHours()).padStart(2, '0');
+  const min = String(dateObj.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yy} ${hh}:${min}`;
+}

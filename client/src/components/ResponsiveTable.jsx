@@ -17,7 +17,8 @@ export function ResponsiveTable({
   onToggleExpand = null,
   renderExpandedRow = null,
   alwaysRenderSubRow = false,
-  indentSubRowByFirstCol = false
+  indentSubRowByFirstCol = false,
+  tableClassName = ''
 }) {
   const [sortConfig, setSortConfig] = useState({ key: null, dir: 'asc' });
 
@@ -67,12 +68,12 @@ export function ResponsiveTable({
       ) : (
         <>
           <div className="table-container">
-            <table className="data-table">
+            <table className={`data-table ${tableClassName}`.trim()}>
               <thead>
                 <tr>
                   {useAccordion && <th style={{ width: 34 }} aria-label="Expandir" />}
                   {columns.map((col) => (
-                    <th key={col.key} className={col.hideMobile ? 'hide-mobile' : ''}>
+                    <th key={col.key} className={col.hideMobile ? 'hide-mobile' : ''} style={col.thStyle}>
                       {col.sortable ? (
                         <button
                           type="button"
@@ -87,11 +88,13 @@ export function ResponsiveTable({
                             alignItems: 'center',
                             gap: 4,
                             cursor: 'pointer',
-                            padding: 0
+                            padding: 0,
+                            textAlign: 'left',
+                            lineHeight: 1.2
                           }}
                         >
-                          {col.label}
-                          <ArrowUpDown size={13} />
+                          <span>{col.label}</span>
+                          <ArrowUpDown size={12} style={{ flexShrink: 0 }} />
                         </button>
                       ) : (
                         col.label
@@ -130,7 +133,7 @@ export function ResponsiveTable({
                           </td>
                         )}
                         {columns.map((col) => (
-                          <td key={col.key} className={col.hideMobile ? 'hide-mobile' : ''}>
+                          <td key={col.key} className={col.hideMobile ? 'hide-mobile' : ''} style={col.tdStyle}>
                             {col.render ? col.render(row) : row[col.key]}
                           </td>
                         ))}

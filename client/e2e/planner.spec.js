@@ -68,8 +68,14 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
       await expect(page.getByLabel('Filtrar por asignado')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Prioridad Solicitante' })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Prioridad Sistemas' })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Fecha ingreso' })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Última mod.' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Fechas' })).toBeVisible();
+      const portalTableOverflow = await page.evaluate(() => {
+        const el = document.querySelector('.table-container');
+        if (!el) return null;
+        return { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth };
+      });
+      expect(portalTableOverflow).not.toBeNull();
+      expect(portalTableOverflow.scrollWidth).toBeLessThanOrEqual(portalTableOverflow.clientWidth + 2);
       const nested1 = page.getByTestId('nested-comments-1');
       await expect(nested1).toContainText('Avance inicial OK');
       // Ver novedades anteriores carga el histórico previo
@@ -97,6 +103,10 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.getByLabel('Fecha límite estimada')).toBeVisible();
     await expect(page.locator('#prioridad-usuario')).toHaveClass(/priority-select/);
     await expect(page.locator('#tipo-solicitud')).not.toContainText('Subtarea');
+    const prioBox = await page.locator('#prioridad-usuario').boundingBox();
+    const dateBox = await page.locator('#fecha-necesidad').boundingBox();
+    expect(prioBox && dateBox).toBeTruthy();
+    expect(Math.abs(prioBox.height - dateBox.height)).toBeLessThanOrEqual(2);
 
     const strayZeroAfterGrid = await page.evaluate(() => {
       const grid = document.querySelector('form .form-grid');
@@ -143,6 +153,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.getByTestId('kanban-subtask-counter-1')).toContainText('1/2');
     await page.getByTestId('kanban-card-1').getByText('DY-0001').click();
     await expect(page.getByTestId('solicitud-detail-modal')).toBeVisible();
+    await expect(page.getByTestId('solicitud-detail-modal')).toContainText('Prioridad percibida');
     await expect(page.getByTestId('subtareas-checklist')).toBeVisible();
     await page.getByRole('button', { name: 'Cerrar diálogo' }).click();
 

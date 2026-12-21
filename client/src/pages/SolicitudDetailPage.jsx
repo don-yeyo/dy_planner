@@ -291,6 +291,7 @@ export function SolicitudDetailPage() {
             <TeamBadge equipo={sol.equipo_sistemas} />
             <NivelBadge nivel={sol.nivel_jerarquia} />
             <EstadoBadge nombre={sol.estado_nombre} color={sol.estado_color} />
+            <PriorityBadge value={sol.prioridad_usuario} prefix="Percibida" />
             <AprobacionBadge estado={sol.estado_aprobacion} />
             {sol.nivel_jerarquia === 'tarea' && sol.epica_codigo && (
               <span className="epic-tag-badge epic-tag-wrap" data-testid="detail-epic-badge">
@@ -385,8 +386,8 @@ export function SolicitudDetailPage() {
             )}
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }}>
-              <PriorityBadge value={sol.prioridad_usuario} prefix="Prioridad Solicitante" />
-              <PriorityBadge value={sol.prioridad_sistemas} prefix="Prioridad Equipo" />
+              <PriorityBadge value={sol.prioridad_usuario} prefix="Prioridad percibida" />
+              <PriorityBadge value={sol.prioridad_sistemas} prefix="Prioridad de gestión" />
             </div>
             {sol.justificacion_prioridad && (
               <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: 0 }}>
@@ -423,7 +424,7 @@ export function SolicitudDetailPage() {
                   </select>
                 </div>
                 <div className="form-field">
-                  <label className="form-label">Prioridad de gestión (según objetivos)</label>
+                  <label className="form-label">Prioridad de gestión</label>
                   <PrioritySelect
                     ariaLabel="Prioridad de gestión"
                     allowEmpty

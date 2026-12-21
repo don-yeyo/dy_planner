@@ -10,7 +10,7 @@ import { PrioritySelect } from '../components/PrioritySelect';
 import { AprobarSistemasModal } from '../components/AprobarSistemasModal';
 import { UserAvatar } from '../components/UserAvatar';
 import { CommentThread } from '../components/CommentThread';
-import { formatHumanDateTime } from '../utils/dates';
+import { formatHumanDateTime, formatCompactDateTime } from '../utils/dates';
 
 export function PortalPage() {
   const { isSystemsTeam, isGerencia, canViewManagement, isLeader, userTeam, activeTeam, refreshProfile } = useAuth();
@@ -269,8 +269,19 @@ export function PortalPage() {
       sortable: true,
       render: (r) => {
         const isEditing = isSystemsTeam && editingCell?.id === r.id && editingCell?.field === 'titulo';
+        const canTriaje =
+          isSystemsTeam &&
+          r.nivel_jerarquia === 'solicitud' &&
+          !r.estado_es_final &&
+          ['NUEVA', 'PEND_APROBACION'].includes(r.estado_codigo);
+        const canAreaApprove = r.estado_aprobacion === 'pendiente' && !canTriaje && (isLeader || isGerencia);
+        const canRejectPending = r.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam || isGerencia);
+        const showInlineApproval =
+          showAprobacionCol &&
+          ((r.estado_aprobacion && r.estado_aprobacion !== 'no_requerida') || canTriaje || canAreaApprove || canRejectPending);
+
         return (
-          <div>
+          <div style={{ minWidth: 165 }}>
             {isEditing ? (
               <input
                 type="text"
@@ -301,7 +312,7 @@ export function PortalPage() {
               <button
                 type="button"
                 className="inline-editable-trigger"
-                style={{ fontWeight: 600 }}
+                style={{ fontWeight: 600, textAlign: 'left' }}
                 title="Clic para editar título"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -314,9 +325,62 @@ export function PortalPage() {
             ) : (
               <div style={{ fontWeight: 600 }}>{r.titulo}</div>
             )}
-            <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+            <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
               {r.tipo_nombre} · {r.area_nombre || 'General'}
             </div>
+            {showInlineApproval && (
+              <div className="portal-approval-inline">
+                <AprobacionBadge estado={r.estado_aprobacion} />
+                {canTriaje && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-success btn-sm"
+                      style={{ padding: '2px 7px', minHeight: 22, fontSize: '0.71rem' }}
+                      data-testid={`btn-triaje-${r.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setTriageSolicitud(r);
+                      }}
+                      title="Aprobar e incorporar al Backlog o Sprint"
+                    >
+                      <CheckCircle2 size={12} /> Incorporar
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      style={{ padding: '2px 6px', minHeight: 22, fontSize: '0.71rem' }}
+                      onClick={(e) => handleAprobar(e, r, false)}
+                      title="Rechazar solicitud"
+                    >
+                      <X size={12} />
+                    </button>
+                  </>
+                )}
+                {canAreaApprove && (
+                  <button
+                    type="button"
+                    className="btn btn-success btn-sm"
+                    style={{ padding: '2px 6px', minHeight: 22, fontSize: '0.71rem' }}
+                    onClick={(e) => handleAprobar(e, r, true)}
+                    title="Aprobar"
+                  >
+                    <Check size={12} />
+                  </button>
+                )}
+                {canRejectPending && !canTriaje && (
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    style={{ padding: '2px 6px', minHeight: 22, fontSize: '0.71rem' }}
+                    onClick={(e) => handleAprobar(e, r, false)}
+                    title="Rechazar"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         );
       }
@@ -393,12 +457,14 @@ export function PortalPage() {
       key: 'prioridad_usuario',
       label: 'Prioridad Solicitante',
       sortable: true,
+      thStyle: { maxWidth: 92, whiteSpace: 'normal' },
       render: (r) => <PriorityBadge value={r.prioridad_usuario} />
     },
     {
       key: 'prioridad_sistemas',
       label: 'Prioridad Sistemas',
       sortable: true,
+      thStyle: { maxWidth: 92, whiteSpace: 'normal' },
       render: (r) => {
         const isEditing = isSystemsTeam && editingCell?.id === r.id && editingCell?.field === 'prioridad';
         if (isEditing) {
@@ -435,23 +501,30 @@ export function PortalPage() {
       }
     },
     ...(canViewManagement || isLeader
-      ? [{ key: 'solicitante_nombre', label: 'Solicitante', hideMobile: true, sortable: true }]
+      ? [{
+          key: 'solicitante_nombre',
+          label: 'Solicitante',
+          hideMobile: true,
+          sortable: true,
+          tdStyle: { maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+        }]
       : []),
     {
       key: 'creado_en',
-      label: 'Fecha ingreso',
+      label: 'Fechas',
       hideMobile: true,
       sortable: true,
       sortValue: (r) => r.creado_en || '',
-      render: (r) => <span style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>{formatHumanDateTime(r.creado_en)}</span>
-    },
-    {
-      key: 'actualizado_en',
-      label: 'Última mod.',
-      hideMobile: true,
-      sortable: true,
-      sortValue: (r) => r.actualizado_en || '',
-      render: (r) => <span style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>{formatHumanDateTime(r.actualizado_en)}</span>
+      render: (r) => (
+        <div className="portal-dates-cell">
+          <span title={`Ingreso: ${formatHumanDateTime(r.creado_en)}`}>
+            <strong className="portal-date-label">Ing:</strong> {formatCompactDateTime(r.creado_en)}
+          </span>
+          <span title={`Última modificación: ${formatHumanDateTime(r.actualizado_en)}`}>
+            <strong className="portal-date-label">Mod:</strong> {formatCompactDateTime(r.actualizado_en)}
+          </span>
+        </div>
+      )
     },
     {
       key: 'asignado_nombre',
@@ -462,7 +535,7 @@ export function PortalPage() {
           return (
             <select
               className="form-control"
-              style={{ minHeight: 30, padding: '2px 8px', fontSize: '0.8rem', minWidth: 150 }}
+              style={{ minHeight: 30, padding: '2px 8px', fontSize: '0.8rem', minWidth: 140 }}
               value={r.asignado_a_id || ''}
               autoFocus
               onClick={(e) => e.stopPropagation()}
@@ -495,74 +568,7 @@ export function PortalPage() {
         }
         return <UserAvatar name={r.asignado_nombre} size={22} />;
       }
-    },
-    ...(showAprobacionCol
-      ? [
-          {
-            key: 'estado_aprobacion',
-            label: 'Aprobación',
-            render: (r) => {
-              const canTriaje =
-                isSystemsTeam &&
-                r.nivel_jerarquia === 'solicitud' &&
-                !r.estado_es_final &&
-                ['NUEVA', 'PEND_APROBACION'].includes(r.estado_codigo);
-              const canAreaApprove = r.estado_aprobacion === 'pendiente' && !canTriaje && (isLeader || isGerencia);
-              const canRejectPending = r.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam || isGerencia);
-
-              return (
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                  <AprobacionBadge estado={r.estado_aprobacion} />
-                  {canTriaje && (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn-success btn-sm"
-                        data-testid={`btn-triaje-${r.id}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setTriageSolicitud(r);
-                        }}
-                        title="Aprobar e incorporar al Backlog o Sprint"
-                      >
-                        <CheckCircle2 size={14} /> Incorporar
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-danger btn-sm"
-                        onClick={(e) => handleAprobar(e, r, false)}
-                        title="Rechazar solicitud"
-                      >
-                        <X size={14} />
-                      </button>
-                    </>
-                  )}
-                  {canAreaApprove && (
-                    <button
-                      type="button"
-                      className="btn btn-success btn-sm"
-                      onClick={(e) => handleAprobar(e, r, true)}
-                      title="Aprobar"
-                    >
-                      <Check size={14} />
-                    </button>
-                  )}
-                  {canRejectPending && !canTriaje && (
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-sm"
-                      onClick={(e) => handleAprobar(e, r, false)}
-                      title="Rechazar"
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
-              );
-            }
-          }
-        ]
-      : [])
+    }
   ];
 
   return (
@@ -638,6 +644,7 @@ export function PortalPage() {
         <ResponsiveTable
           data={filteredItems}
           columns={columns}
+          tableClassName="portal-table"
           alwaysRenderSubRow
           indentSubRowByFirstCol
           renderExpandedRow={renderCommentsSubRow}
