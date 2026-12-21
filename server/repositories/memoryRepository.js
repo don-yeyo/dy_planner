@@ -257,7 +257,7 @@ class MemoryRepository {
         workflow_id: 1,
         sla_horas_objetivo: 24,
         requiere_aprobacion_default: false,
-        activo: true,
+        activo: false,
         esquema_campos_json: []
       }
     ];
@@ -709,6 +709,12 @@ class MemoryRepository {
       padre_codigo: padre?.codigo || null,
       esta_bloqueada: bloqueadaPor,
       cantidad_subtareas: this.solicitudes.filter((sub) => sub.padre_id === s.id).length,
+      subtareas_total: this.solicitudes.filter((sub) => sub.padre_id === s.id && sub.nivel_jerarquia === 'subtarea').length,
+      subtareas_completadas: this.solicitudes.filter((sub) => {
+        if (sub.padre_id !== s.id || sub.nivel_jerarquia !== 'subtarea') return false;
+        const st = this.workflow_estados.find((e) => e.id === sub.estado_id);
+        return Boolean(st?.es_final);
+      }).length,
       cantidad_adjuntos: this.adjuntos.filter((a) => a.solicitud_id === s.id).length,
       cantidad_novedades: this.novedades.filter((n) => n.solicitud_id === s.id).length
     };
@@ -734,15 +740,25 @@ class MemoryRepository {
   }
 
   async createUser(data, actorEmail) {
+    const cleanEmail = String(data.email || '').trim().toLowerCase();
+    const existing = this.usuarios.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (existing) {
+      const err = new Error(`Ya existe un usuario registrado con el email ${cleanEmail}.`);
+      err.statusCode = 409;
+      throw err;
+    }
+    const roles = Array.isArray(data.roles) && data.roles.length > 0
+      ? normalizeAndValidateUserRoles(data.roles)
+      : ['solicitante'];
     const nuevo = {
       id: ++this.seq.usuarios,
-      email: String(data.email).trim().toLowerCase(),
-      nombre: data.nombre,
+      email: cleanEmail,
+      nombre: String(data.nombre || '').trim(),
       area_id: data.area_id || null,
       cargo: data.cargo || null,
       teams_user_id: data.teams_user_id || null,
       activo: data.activo !== false,
-      roles: Array.isArray(data.roles) && data.roles.length > 0 ? [...new Set(data.roles)] : ['solicitante']
+      roles
     };
     this.usuarios.push(nuevo);
     this._audit('usuarios', nuevo.id, 'INSERT', actorEmail, null, nuevo);
@@ -754,6 +770,18 @@ class MemoryRepository {
     if (idx === -1) return null;
     const before = clone(this.usuarios[idx]);
     const current = this.usuarios[idx];
+    const prevBaseRole = resolveBaseRole(current.roles);
+
+    if (patch.email !== undefined) {
+      const cleanEmail = String(patch.email).trim().toLowerCase();
+      const dup = this.usuarios.find((u) => u.id !== current.id && u.email.toLowerCase() === cleanEmail);
+      if (dup) {
+        const err = new Error(`Ya existe otro usuario con el email ${cleanEmail}.`);
+        err.statusCode = 409;
+        throw err;
+      }
+      current.email = cleanEmail;
+    }
     if (patch.nombre !== undefined) current.nombre = patch.nombre;
     if (patch.area_id !== undefined) current.area_id = patch.area_id;
     if (patch.cargo !== undefined) current.cargo = patch.cargo;
@@ -762,7 +790,80 @@ class MemoryRepository {
       current.roles = normalizeAndValidateUserRoles(patch.roles);
     }
     this._audit('usuarios', id, 'UPDATE', actorEmail, before, current);
+
+    // Si se promovió de solicitante a responsable / gerencia / Sistemas,
+    // sus solicitudes pendientes de aprobación de área pasan a Nueva (pendientes de aprobación de Sistemas).
+    const nextBaseRole = resolveBaseRole(current.roles);
+    if (prevBaseRole === 'solicitante' && nextBaseRole !== 'solicitante') {
+      const actor = this.usuarios.find((u) => u.email.toLowerCase() === String(actorEmail || '').toLowerCase()) || current;
+      const pendingSols = this.solicitudes.filter(
+        (s) => s.solicitante_id === current.id && s.nivel_jerarquia === 'solicitud' && s.estado_aprobacion === 'pendiente'
+      );
+      for (const sol of pendingSols) {
+        const solBefore = clone(sol);
+        const nuevaEst = this.workflow_estados.find((e) => e.workflow_id === sol.workflow_id && e.codigo === 'NUEVA');
+        sol.requiere_aprobacion = false;
+        sol.estado_aprobacion = 'no_requerida';
+        if (nuevaEst) sol.estado_id = nuevaEst.id;
+        sol.actualizado_en = nowIso();
+        this._audit('solicitudes', sol.id, 'UPDATE', actorEmail, solBefore, sol);
+        this.novedades.push({
+          id: ++this.seq.novedades,
+          solicitud_id: sol.id,
+          tipo_novedad: 'sistema',
+          visibilidad: 'publica',
+          autor_id: actor.id,
+          contenido: `Rol de ${current.nombre} actualizado a **${nextBaseRole}**. La solicitud pasó automáticamente a estado **Nueva**, pendiente de aprobación por Sistemas.`,
+          horas_hombre: 0,
+          url_referencia: null,
+          notificar_email: false,
+          email_enviado_en: null,
+          teams_enviado_en: null,
+          creado_en: nowIso()
+        });
+      }
+    }
+
     return this._hydrateUser(current);
+  }
+
+  async deleteUser(id, actorEmail) {
+    const uid = Number(id);
+    const idx = this.usuarios.findIndex((u) => u.id === uid);
+    if (idx === -1) return false;
+    const refs = [];
+    const solCount = this.solicitudes.filter(
+      (s) => s.solicitante_id === uid || s.asignado_a_id === uid || s.creado_por_id === uid || s.aprobado_por_id === uid
+    ).length;
+    if (solCount > 0) refs.push(`${solCount} solicitud(es)`);
+    const novCount = this.novedades.filter((n) => n.autor_id === uid).length;
+    if (novCount > 0) refs.push(`${novCount} novedad(es)`);
+    const objCount = this.objetivos.filter((o) => o.usuario_id === uid).length +
+      this.objetivo_propietarios.filter((op) => op.usuario_id === uid).length;
+    if (objCount > 0) refs.push(`${objCount} objetivo(s)`);
+    const objNovCount = this.objetivo_novedades.filter((n) => n.autor_id === uid).length;
+    if (objNovCount > 0) refs.push(`${objNovCount} novedad(es) de objetivo`);
+    const spCount = this.sprints.filter((sp) => sp.creado_por_id === uid).length;
+    if (spCount > 0) refs.push(`${spCount} sprint(s)`);
+    const notCount = this.usuario_notificadores.filter((n) => n.usuario_id === uid || n.notificado_usuario_id === uid).length;
+    if (notCount > 0) refs.push(`${notCount} asociación(es) de notificación`);
+    const regCount = this.reglas_aprobacion.filter((r) => r.usuario_id === uid || r.aprobador_usuario_id === uid).length;
+    if (regCount > 0) refs.push(`${regCount} regla(s) de aprobación`);
+    const adjCount = this.adjuntos.filter((a) => a.subido_por_id === uid).length;
+    if (adjCount > 0) refs.push(`${adjCount} adjunto(s)`);
+    const segCount = this.solicitud_seguidores.filter((seg) => seg.usuario_id === uid).length;
+    if (segCount > 0) refs.push(`${segCount} seguimiento(s)`);
+
+    if (refs.length > 0) {
+      const err = new Error(`No se puede eliminar el usuario porque tiene registros asociados: ${refs.join(', ')}. Podés desactivarlo en su lugar.`);
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const removed = clone(this.usuarios[idx]);
+    this.usuarios.splice(idx, 1);
+    this._audit('usuarios', uid, 'DELETE', actorEmail, removed, null);
+    return true;
   }
 
   async getNotificadoresForUser(usuarioId) {
@@ -969,7 +1070,7 @@ class MemoryRepository {
       roles: clone(this.roles),
       equipos_sistemas: Object.values(TEAMS_META),
       categorias: clone(this.categorias_solicitud.filter((c) => c.activo)),
-      tipos_solicitud: clone(this.tipos_solicitud.filter((t) => t.activo)),
+      tipos_solicitud: clone(this.tipos_solicitud.filter((t) => t.activo && t.codigo !== 'SUBTAREA')),
       workflows: clone(this.workflows.filter((w) => w.activo)),
       workflow_estados: clone(this.workflow_estados).sort((a, b) => a.orden - b.orden),
       workflow_transiciones: clone(this.workflow_transiciones),
@@ -1285,6 +1386,15 @@ class MemoryRepository {
       );
     }
     if (filters.nivel_jerarquia) items = items.filter((s) => s.nivel_jerarquia === filters.nivel_jerarquia);
+    if (filters.niveles) {
+      const allowedNiveles = String(filters.niveles).split(',').map((v) => v.trim()).filter(Boolean);
+      if (allowedNiveles.length > 0) {
+        items = items.filter((s) => allowedNiveles.includes(s.nivel_jerarquia));
+      }
+    }
+    if (String(filters.solo_planificables) === '1' || filters.solo_planificables === true) {
+      items = items.filter((s) => s.nivel_jerarquia === 'epica' || s.nivel_jerarquia === 'tarea');
+    }
     if (filters.estado_id) items = items.filter((s) => s.estado_id === Number(filters.estado_id));
     if (filters.tipo_solicitud_id) items = items.filter((s) => s.tipo_solicitud_id === Number(filters.tipo_solicitud_id));
     if (filters.area_id) items = items.filter((s) => s.area_id === Number(filters.area_id));
@@ -1369,6 +1479,11 @@ class MemoryRepository {
         err.statusCode = 400;
         throw err;
       }
+      if (padre.estado_es_final) {
+        const err = new Error('No se puede crear una subtarea bajo una tarea que ya está cerrada.');
+        err.statusCode = 400;
+        throw err;
+      }
       if (!resolvedEpicaId && padre.epica_id) {
         resolvedEpicaId = padre.epica_id;
       }
@@ -1411,13 +1526,20 @@ class MemoryRepository {
       }
     }
     const baseRole = currentUser.rol_base || resolveBaseRole(currentUser.roles);
-    const evalAprob = baseRole === 'solicitante'
-      ? await this.evaluateApprovalRequirement({
-          usuarioId: currentUser.id,
-          areaId,
-          tipoSolicitudId: tipo.id
-        })
-      : { requiere_aprobacion: false, aprobadores_ids: [] };
+    let evalAprob = { requiere_aprobacion: false, aprobadores_ids: [] };
+    if (baseRole === 'solicitante') {
+      const ruleEval = await this.evaluateApprovalRequirement({
+        usuarioId: currentUser.id,
+        areaId,
+        tipoSolicitudId: tipo.id
+      });
+      // Opción A: toda solicitud creada por un rol 'solicitante' (incluso nuevo sin área/responsable)
+      // requiere aprobación antes de pasar a Nueva para Sistemas.
+      evalAprob = {
+        requiere_aprobacion: true,
+        aprobadores_ids: ruleEval.aprobadores_ids || []
+      };
+    }
 
     const equipoSistemas = inferEquipoSistemas(tipo, data, currentUser);
 
@@ -1637,7 +1759,7 @@ class MemoryRepository {
     }
 
     const editableFields = [
-      'titulo', 'descripcion', 'tipo_solicitud_id', 'categoria_id', 'area_id',
+      'titulo', 'descripcion', 'nivel_jerarquia', 'tipo_solicitud_id', 'categoria_id', 'area_id',
       'padre_id', 'epica_id', 'sprint_id', 'objetivo_id', 'asignado_a_id',
       'prioridad_usuario', 'fecha_necesidad', 'estimacion_horas',
       'solucion_propuesta', 'resumen_estado', 'datos_dinamicos_json', 'orden_kanban', 'orden_backlog'
@@ -1688,7 +1810,52 @@ class MemoryRepository {
 
     s.actualizado_en = nowIso();
     this._audit('solicitudes', s.id, 'UPDATE', currentUser.email, before, s);
+
+    if (s.nivel_jerarquia === 'tarea') {
+      if (s.epica_id) await this._checkAutoCloseEpic(s.epica_id, currentUser);
+      if (before.epica_id && before.epica_id !== s.epica_id) {
+        await this._checkAutoCloseEpic(before.epica_id, currentUser);
+      }
+    }
+
     return this._hydrateSolicitud(s);
+  }
+
+  async _checkAutoCloseEpic(epicaId, currentUser) {
+    if (!epicaId) return;
+    const epica = this.solicitudes.find((x) => x.id === Number(epicaId) && x.nivel_jerarquia === 'epica');
+    if (!epica) return;
+    const tareas = this.solicitudes.filter((t) => t.nivel_jerarquia === 'tarea' && t.epica_id === epica.id);
+    if (tareas.length === 0) return;
+    const allClosed = tareas.every((t) => {
+      const est = this.workflow_estados.find((e) => e.id === t.estado_id);
+      return Boolean(est?.es_final);
+    });
+    const epicaEst = this.workflow_estados.find((e) => e.id === epica.estado_id);
+    if (allClosed && !epicaEst?.es_final) {
+      const resolvedEst = this.workflow_estados.find((e) => e.workflow_id === epica.workflow_id && e.codigo === 'RESUELTA');
+      if (resolvedEst) {
+        const beforeEp = clone(epica);
+        epica.estado_id = resolvedEst.id;
+        epica.cerrado_en = nowIso();
+        epica.actualizado_en = nowIso();
+        this._audit('solicitudes', epica.id, 'UPDATE', currentUser?.email || 'sistema', beforeEp, epica);
+        this.novedades.push({
+          id: ++this.seq.novedades,
+          solicitud_id: epica.id,
+          tipo_novedad: 'sistema',
+          visibilidad: 'publica',
+          autor_id: currentUser?.id || epica.creado_por_id,
+          contenido: 'Épica cerrada automáticamente al completarse todas sus tareas asociadas.',
+          horas_hombre: 0,
+          url_referencia: null,
+          notificar_email: false,
+          email_enviado_en: null,
+          teams_enviado_en: null,
+          creado_en: nowIso()
+        });
+      }
+    }
   }
 
   async approveSolicitud(id, approved, comentario, currentUser) {
@@ -1713,7 +1880,9 @@ class MemoryRepository {
     s.fecha_aprobacion = nowIso();
     s.comentario_aprobacion = comentario || null;
 
-    const targetCode = approved ? 'ANALISIS' : 'RECHAZADA';
+    const targetCode = approved
+      ? (s.nivel_jerarquia === 'solicitud' ? 'NUEVA' : 'ANALISIS')
+      : 'RECHAZADA';
     const nextEstado = this.workflow_estados.find((e) => e.workflow_id === s.workflow_id && e.codigo === targetCode);
     if (nextEstado) {
       s.estado_id = nextEstado.id;
@@ -1727,12 +1896,215 @@ class MemoryRepository {
       tipo_novedad: 'aprobacion',
       visibilidad: 'publica',
       contenido: approved
-        ? `Solicitud aprobada por ${currentUser.nombre}.${comentario ? ` Comentario: ${comentario}` : ''}`
+        ? (s.nivel_jerarquia === 'solicitud'
+            ? `Solicitud aprobada por ${currentUser.nombre}. Queda en estado **Nueva**, pendiente de aprobación e incorporación por Sistemas.${comentario ? ` Comentario: ${comentario}` : ''}`
+            : `Solicitud aprobada por ${currentUser.nombre}.${comentario ? ` Comentario: ${comentario}` : ''}`)
         : `Solicitud rechazada por ${currentUser.nombre}.${comentario ? ` Motivo: ${comentario}` : ''}`,
       horas_hombre: 0
     }, currentUser);
 
     return this._hydrateSolicitud(s);
+  }
+
+  async approveSolicitudBySystems(id, payload, currentUser) {
+    const s = this.solicitudes.find((item) => item.id === Number(id));
+    if (!s) return null;
+
+    if (!currentUser.es_equipo_sistemas) {
+      const err = new Error('Solo el equipo de Sistemas puede aprobar e incorporar solicitudes al Backlog o Sprint.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
+    if (!isSysadmin && s.equipo_sistemas && s.equipo_sistemas !== currentUser.equipo_sistemas) {
+      const err = new Error('Solo podés incorporar solicitudes asignadas a tu equipo de Sistemas.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const nivel = payload.nivel_jerarquia || 'tarea';
+    let padreId = null;
+    let epicaId = payload.epica_id ? Number(payload.epica_id) : null;
+    let sprintId = payload.sprint_id ? Number(payload.sprint_id) : null;
+
+    if (nivel === 'subtarea') {
+      if (!payload.padre_id) {
+        const err = new Error('Para convertir en subtarea debés seleccionar una tarea padre abierta.');
+        err.statusCode = 400;
+        throw err;
+      }
+      const padre = this.solicitudes.find((item) => item.id === Number(payload.padre_id));
+      if (!padre || padre.nivel_jerarquia !== 'tarea') {
+        const err = new Error('La tarea padre seleccionada no existe o no es una Tarea.');
+        err.statusCode = 400;
+        throw err;
+      }
+      const padreEst = this.workflow_estados.find((e) => e.id === padre.estado_id);
+      if (padreEst?.es_final) {
+        const err = new Error('No se puede asociar la subtarea a una tarea cerrada.');
+        err.statusCode = 400;
+        throw err;
+      }
+      padreId = padre.id;
+      if (!epicaId && padre.epica_id) epicaId = padre.epica_id;
+      if (!sprintId && padre.sprint_id) sprintId = padre.sprint_id;
+    } else if (nivel === 'epica') {
+      epicaId = null;
+    }
+
+    const before = clone(s);
+    s.nivel_jerarquia = nivel;
+    s.padre_id = padreId;
+    s.epica_id = epicaId;
+    s.sprint_id = sprintId;
+    if (payload.prioridad_sistemas !== undefined) s.prioridad_sistemas = payload.prioridad_sistemas;
+    if (payload.asignado_a_id !== undefined) s.asignado_a_id = payload.asignado_a_id;
+    if (s.estado_aprobacion === 'pendiente' || s.estado_aprobacion === 'no_requerida') {
+      s.estado_aprobacion = 'aprobada';
+    }
+    s.aprobado_por_id = currentUser.id;
+    s.fecha_aprobacion = nowIso();
+    if (payload.comentario) s.comentario_aprobacion = payload.comentario;
+
+    const currentEst = this.workflow_estados.find((e) => e.id === s.estado_id);
+    if (!currentEst || ['NUEVA', 'PEND_APROBACION'].includes(currentEst.codigo)) {
+      const analisisEst = this.workflow_estados.find((e) => e.workflow_id === s.workflow_id && e.codigo === 'ANALISIS');
+      if (analisisEst) s.estado_id = analisisEst.id;
+    }
+    s.actualizado_en = nowIso();
+    this._audit('solicitudes', s.id, 'UPDATE', currentUser.email, before, s);
+
+    const nivelLabel = nivel === 'epica' ? 'Épica' : nivel === 'subtarea' ? 'Subtarea' : 'Tarea';
+    const destLabel = sprintId
+      ? (this.sprints.find((sp) => sp.id === sprintId)?.nombre || `Sprint #${sprintId}`)
+      : 'Backlog';
+
+    await this.addNovedad(s.id, {
+      tipo_novedad: 'aprobacion',
+      visibilidad: 'publica',
+      contenido: `Aprobada e incorporada por **${currentUser.nombre}** (Sistemas) como **${nivelLabel}** en **${destLabel}**.${payload.comentario ? ` Comentario: ${payload.comentario}` : ''}`,
+      horas_hombre: 0
+    }, currentUser);
+
+    return this._hydrateSolicitud(s);
+  }
+
+  async getSolicitudDeleteInfo(id, currentUser = null) {
+    const s = await this.getSolicitudById(id, currentUser);
+    if (!s) return null;
+    const subtareasCount = this.solicitudes.filter((x) => x.padre_id === s.id && x.nivel_jerarquia === 'subtarea').length;
+    const tareasCount = s.nivel_jerarquia === 'epica'
+      ? this.solicitudes.filter((x) => x.nivel_jerarquia === 'tarea' && (x.epica_id === s.id || x.padre_id === s.id)).length
+      : 0;
+    const objIds = new Set(
+      this.objetivo_solicitudes.filter((os) => os.solicitud_id === s.id).map((os) => os.objetivo_id)
+    );
+    if (s.objetivo_id) objIds.add(s.objetivo_id);
+    const objetivos = Array.from(objIds)
+      .map((oid) => this.objetivos.find((o) => o.id === oid))
+      .filter(Boolean)
+      .map((o) => ({ id: o.id, titulo: o.titulo }));
+
+    return {
+      id: s.id,
+      codigo: s.codigo,
+      titulo: s.titulo,
+      nivel_jerarquia: s.nivel_jerarquia,
+      subtareas_count: subtareasCount,
+      tareas_count: tareasCount,
+      objetivos
+    };
+  }
+
+  async deleteSolicitud(id, { confirm_subtareas = false } = {}, currentUser) {
+    const s = this.solicitudes.find((item) => item.id === Number(id));
+    if (!s) return null;
+    if (!currentUser.es_equipo_sistemas) {
+      const err = new Error('Solo el equipo de Sistemas puede eliminar ítems.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
+    if (!isSysadmin && s.equipo_sistemas && s.equipo_sistemas !== currentUser.equipo_sistemas) {
+      const err = new Error('No podés eliminar ítems pertenecientes a otro equipo de Sistemas.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    if (s.nivel_jerarquia === 'epica') {
+      const tareasCount = this.solicitudes.filter(
+        (x) => x.nivel_jerarquia === 'tarea' && (x.epica_id === s.id || x.padre_id === s.id)
+      ).length;
+      if (tareasCount > 0) {
+        const err = new Error(`No se puede eliminar la épica ${s.codigo} porque tiene ${tareasCount} tarea(s) asociada(s).`);
+        err.statusCode = 409;
+        throw err;
+      }
+    }
+
+    const subtareas = this.solicitudes.filter((x) => x.padre_id === s.id && x.nivel_jerarquia === 'subtarea');
+    if (subtareas.length > 0 && !confirm_subtareas) {
+      const err = new Error(`Esta tarea tiene ${subtareas.length} subtarea(s) asociada(s). Debés confirmar explícitamente su eliminación en cascada.`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const parentEpicaId = s.nivel_jerarquia === 'tarea' ? s.epica_id : null;
+    const idsToDelete = [...subtareas.map((sub) => sub.id), s.id];
+
+    // Desvincular de objetivos y registrar en auditoría
+    for (const targetId of idsToDelete) {
+      const target = this.solicitudes.find((item) => item.id === targetId);
+      const linkedObjIds = new Set(
+        this.objetivo_solicitudes.filter((os) => os.solicitud_id === targetId).map((os) => os.objetivo_id)
+      );
+      if (target?.objetivo_id) linkedObjIds.add(target.objetivo_id);
+      for (const oid of linkedObjIds) {
+        const obj = this.objetivos.find((o) => o.id === oid);
+        this._audit('objetivo_solicitudes', `${oid}:${targetId}`, 'DELETE', currentUser.email, {
+          objetivo_id: oid,
+          objetivo_titulo: obj?.titulo || null,
+          solicitud_id: targetId,
+          solicitud_codigo: target?.codigo || null,
+          motivo: 'eliminacion_cascada'
+        }, null);
+      }
+      this.objetivo_solicitudes = this.objetivo_solicitudes.filter((os) => os.solicitud_id !== targetId);
+    }
+
+    // Borrar dependientes y registros hijos en cascada auditando cada baja
+    for (const targetId of idsToDelete) {
+      const target = this.solicitudes.find((item) => item.id === targetId);
+      const adjCount = this.adjuntos.filter((a) => a.solicitud_id === targetId).length;
+      const novCount = this.novedades.filter((n) => n.solicitud_id === targetId).length;
+      this.adjuntos = this.adjuntos.filter((a) => a.solicitud_id !== targetId);
+      this.novedades = this.novedades.filter((n) => n.solicitud_id !== targetId);
+      this.solicitud_relaciones = this.solicitud_relaciones.filter(
+        (r) => r.solicitud_origen_id !== targetId && r.solicitud_destino_id !== targetId
+      );
+      this.solicitud_seguidores = this.solicitud_seguidores.filter((seg) => seg.solicitud_id !== targetId);
+      this.solicitudes = this.solicitudes.filter((item) => item.id !== targetId);
+
+      if (target) {
+        this._audit('solicitudes', targetId, 'DELETE', currentUser.email, {
+          codigo: target.codigo,
+          nivel_jerarquia: target.nivel_jerarquia,
+          titulo: target.titulo,
+          padre_id: target.padre_id,
+          epica_id: target.epica_id,
+          equipo_sistemas: target.equipo_sistemas,
+          eliminadas_en_cascada: { novedades: novCount, adjuntos: adjCount }
+        }, null);
+      }
+    }
+
+    if (parentEpicaId) {
+      await this._checkAutoCloseEpic(parentEpicaId, currentUser);
+    }
+
+    return { ok: true, deleted_id: s.id, deleted_subtareas: subtareas.length };
   }
 
   async cloneSolicitud(id, options, currentUser) {
@@ -2000,6 +2372,7 @@ class MemoryRepository {
     const team = resolveEffectiveTeam(currentUser, equipo_sistemas);
     const columnas = clone(this.workflow_estados.filter((e) => e.visible_en_kanban)).sort((a, b) => a.orden - b.orden);
     let cards = this.solicitudes.filter((s) => {
+      if (s.nivel_jerarquia !== 'tarea') return false;
       const est = this.workflow_estados.find((e) => e.id === s.estado_id);
       return est?.visible_en_kanban;
     });

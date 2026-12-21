@@ -4,6 +4,7 @@ const express = require('express');
 const { requireAuth, requireSysadmin, requireSystemsTeam, requireManagementViewer } = require('../middleware/auth');
 const { validateBody } = require('../middleware/validate');
 const {
+  createUserAdminSchema,
   updateUserAdminSchema,
   notificadorSchema,
   reglaAprobacionSchema,
@@ -95,11 +96,47 @@ router.get('/usuarios', requireAuth, requireManagementViewer, async (_req, res, 
   }
 });
 
+router.post('/usuarios', requireAuth, requireSysadmin, validateBody(createUserAdminSchema), async (req, res, next) => {
+  try {
+    const allowedDomain = String(process.env.ALLOWED_EMAIL_DOMAIN || '').trim().toLowerCase();
+    const emailClean = String(req.body.email || '').trim().toLowerCase();
+    if (allowedDomain && !emailClean.endsWith(`@${allowedDomain}`)) {
+      return res.status(400).json({ error: `El email debe pertenecer al dominio corporativo @${allowedDomain}.` });
+    }
+    const usuario = await getRepository().createUser({ ...req.body, email: emailClean }, req.currentUser.email);
+    res.status(201).json({ usuario });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.patch('/usuarios/:id', requireAuth, requireSysadmin, validateBody(updateUserAdminSchema), async (req, res, next) => {
   try {
-    const user = await getRepository().updateUser(req.params.id, req.body, req.currentUser.email);
+    const payload = { ...req.body };
+    if (payload.email !== undefined) {
+      const allowedDomain = String(process.env.ALLOWED_EMAIL_DOMAIN || '').trim().toLowerCase();
+      const emailClean = String(payload.email).trim().toLowerCase();
+      if (allowedDomain && !emailClean.endsWith(`@${allowedDomain}`)) {
+        return res.status(400).json({ error: `El email debe pertenecer al dominio corporativo @${allowedDomain}.` });
+      }
+      payload.email = emailClean;
+    }
+    const user = await getRepository().updateUser(req.params.id, payload, req.currentUser.email);
     if (!user) return res.status(404).json({ error: 'Usuario no encontrado.' });
     res.json({ usuario: user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/usuarios/:id', requireAuth, requireSysadmin, async (req, res, next) => {
+  try {
+    if (Number(req.params.id) === Number(req.currentUser.id)) {
+      return res.status(400).json({ error: 'No podés eliminar tu propio usuario en sesión.' });
+    }
+    const ok = await getRepository().deleteUser(req.params.id, req.currentUser.email);
+    if (!ok) return res.status(404).json({ error: 'Usuario no encontrado.' });
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }

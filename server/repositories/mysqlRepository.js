@@ -124,13 +124,24 @@ class MysqlRepository {
   }
 
   async createUser(data, actorEmail) {
+    const cleanEmail = String(data.email || '').trim().toLowerCase();
+    const [existing] = await getPool().query(`SELECT id FROM ${tbl('usuarios')} WHERE LOWER(email) = ? LIMIT 1`, [cleanEmail]);
+    if (existing.length > 0) {
+      const err = new Error(`Ya existe un usuario registrado con el email ${cleanEmail}.`);
+      err.statusCode = 409;
+      throw err;
+    }
+    const roles = Array.isArray(data.roles) && data.roles.length > 0
+      ? normalizeAndValidateUserRoles(data.roles)
+      : ['solicitante'];
+
     const createdId = await withActorConnection(actorEmail, async (conn) => {
       const [res] = await conn.query(
         `INSERT INTO ${tbl('usuarios')} (email, nombre, area_id, cargo, teams_user_id, activo)
          VALUES (?, ?, ?, ?, ?, ?)`,
         [
-          String(data.email).trim().toLowerCase(),
-          data.nombre,
+          cleanEmail,
+          String(data.nombre || '').trim(),
           data.area_id || null,
           data.cargo || null,
           data.teams_user_id || null,
@@ -138,12 +149,16 @@ class MysqlRepository {
         ]
       );
       const userId = res.insertId;
-      const roles = Array.isArray(data.roles) && data.roles.length > 0 ? [...new Set(data.roles)] : ['solicitante'];
       const placeholders = roles.map(() => '?').join(',');
       const [roleRows] = await conn.query(`SELECT id FROM ${tbl('roles')} WHERE codigo IN (${placeholders})`, roles);
       for (const r of roleRows) {
         await conn.query(`INSERT IGNORE INTO ${tbl('usuario_roles')} (usuario_id, rol_id) VALUES (?, ?)`, [userId, r.id]);
       }
+      await conn.query(
+        `INSERT INTO ${tbl('auditoria')} (tabla_nombre, registro_id, operacion, usuario_actor, datos_nuevos_json)
+         VALUES (?, ?, 'INSERT', ?, ?)`,
+        [tbl('usuarios'), String(userId), actorEmail, JSON.stringify({ email: cleanEmail, nombre: data.nombre, area_id: data.area_id || null, roles })]
+      );
       return userId;
     }, { transactional: true });
 
@@ -151,31 +166,131 @@ class MysqlRepository {
   }
 
   async updateUser(id, patch, actorEmail) {
+    const uid = Number(id);
+    const prevUser = await this.findUserById(uid);
+    if (!prevUser) return null;
+    const prevBaseRole = resolveBaseRole(prevUser.roles);
+
+    if (patch.email !== undefined) {
+      const cleanEmail = String(patch.email).trim().toLowerCase();
+      const [dup] = await getPool().query(
+        `SELECT id FROM ${tbl('usuarios')} WHERE LOWER(email) = ? AND id <> ? LIMIT 1`,
+        [cleanEmail, uid]
+      );
+      if (dup.length > 0) {
+        const err = new Error(`Ya existe otro usuario con el email ${cleanEmail}.`);
+        err.statusCode = 409;
+        throw err;
+      }
+    }
+
     await withActorConnection(actorEmail, async (conn) => {
       const fields = [];
       const values = [];
+      if (patch.email !== undefined) { fields.push('email = ?'); values.push(String(patch.email).trim().toLowerCase()); }
       if (patch.nombre !== undefined) { fields.push('nombre = ?'); values.push(patch.nombre); }
       if (patch.area_id !== undefined) { fields.push('area_id = ?'); values.push(patch.area_id); }
       if (patch.cargo !== undefined) { fields.push('cargo = ?'); values.push(patch.cargo); }
       if (patch.activo !== undefined) { fields.push('activo = ?'); values.push(patch.activo ? 1 : 0); }
 
       if (fields.length > 0) {
-        values.push(Number(id));
+        values.push(uid);
         await conn.query(`UPDATE ${tbl('usuarios')} SET ${fields.join(', ')} WHERE id = ?`, values);
       }
 
+      let nextBaseRole = prevBaseRole;
       if (Array.isArray(patch.roles) && patch.roles.length > 0) {
         const uniqueRoles = normalizeAndValidateUserRoles(patch.roles);
-        await conn.query(`DELETE FROM ${tbl('usuario_roles')} WHERE usuario_id = ?`, [Number(id)]);
+        nextBaseRole = resolveBaseRole(uniqueRoles);
+        await conn.query(`DELETE FROM ${tbl('usuario_roles')} WHERE usuario_id = ?`, [uid]);
         const placeholders = uniqueRoles.map(() => '?').join(',');
         const [roleRows] = await conn.query(`SELECT id FROM ${tbl('roles')} WHERE codigo IN (${placeholders})`, uniqueRoles);
         for (const r of roleRows) {
-          await conn.query(`INSERT INTO ${tbl('usuario_roles')} (usuario_id, rol_id) VALUES (?, ?)`, [Number(id), r.id]);
+          await conn.query(`INSERT INTO ${tbl('usuario_roles')} (usuario_id, rol_id) VALUES (?, ?)`, [uid, r.id]);
+        }
+      }
+
+      // Promoción desde solicitante -> sus solicitudes pendientes pasan a Nueva (pendiente de aprobación de Sistemas)
+      if (prevBaseRole === 'solicitante' && nextBaseRole !== 'solicitante') {
+        const [[actorRow]] = await conn.query(
+          `SELECT id FROM ${tbl('usuarios')} WHERE LOWER(email) = LOWER(?) LIMIT 1`,
+          [actorEmail || '']
+        );
+        const actorId = actorRow?.id || uid;
+        const [pendingSols] = await conn.query(
+          `SELECT id, workflow_id FROM ${tbl('solicitudes')}
+           WHERE solicitante_id = ? AND nivel_jerarquia = 'solicitud' AND estado_aprobacion = 'pendiente'`,
+          [uid]
+        );
+        for (const sol of pendingSols) {
+          const [[nuevaEst]] = await conn.query(
+            `SELECT id FROM ${tbl('workflow_estados')} WHERE workflow_id = ? AND codigo = 'NUEVA' LIMIT 1`,
+            [sol.workflow_id]
+          );
+          await conn.query(
+            `UPDATE ${tbl('solicitudes')}
+             SET requiere_aprobacion = 0, estado_aprobacion = 'no_requerida', estado_id = COALESCE(?, estado_id)
+             WHERE id = ?`,
+            [nuevaEst?.id || null, sol.id]
+          );
+          await conn.query(
+            `INSERT INTO ${tbl('novedades')} (solicitud_id, tipo_novedad, visibilidad, autor_id, contenido, horas_hombre)
+             VALUES (?, 'sistema', 'publica', ?, ?, 0)`,
+            [
+              sol.id,
+              actorId,
+              `Rol de ${patch.nombre || prevUser.nombre} actualizado a **${nextBaseRole}**. La solicitud pasó automáticamente a estado **Nueva**, pendiente de aprobación por Sistemas.`
+            ]
+          );
         }
       }
     }, { transactional: true });
 
-    return this.findUserById(id);
+    return this.findUserById(uid);
+  }
+
+  async deleteUser(id, actorEmail) {
+    const uid = Number(id);
+    const prev = await this.findUserById(uid);
+    if (!prev) return false;
+    const pool = getPool();
+
+    const checks = [
+      { label: 'solicitud(es)', sql: `SELECT COUNT(*) AS cnt FROM ${tbl('solicitudes')} WHERE solicitante_id = ? OR asignado_a_id = ? OR creado_por_id = ? OR aprobado_por_id = ?`, params: [uid, uid, uid, uid] },
+      { label: 'novedad(es)', sql: `SELECT COUNT(*) AS cnt FROM ${tbl('novedades')} WHERE autor_id = ?`, params: [uid] },
+      { label: 'objetivo(s)', sql: `SELECT COUNT(*) AS cnt FROM ${tbl('objetivos')} WHERE usuario_id = ?`, params: [uid] },
+      { label: 'propiedad(es) de objetivo', sql: `SELECT COUNT(*) AS cnt FROM ${tbl('objetivo_propietarios')} WHERE usuario_id = ?`, params: [uid] },
+      { label: 'novedad(es) de objetivo', sql: `SELECT COUNT(*) AS cnt FROM ${tbl('objetivo_novedades')} WHERE autor_id = ?`, params: [uid] },
+      { label: 'sprint(s)', sql: `SELECT COUNT(*) AS cnt FROM ${tbl('sprints')} WHERE creado_por_id = ?`, params: [uid] },
+      { label: 'asociación(es) de notificación', sql: `SELECT COUNT(*) AS cnt FROM ${tbl('usuario_notificadores')} WHERE usuario_id = ? OR notificado_usuario_id = ?`, params: [uid, uid] },
+      { label: 'regla(s) de aprobación', sql: `SELECT COUNT(*) AS cnt FROM ${tbl('reglas_aprobacion')} WHERE usuario_id = ? OR aprobador_usuario_id = ?`, params: [uid, uid] },
+      { label: 'adjunto(s)', sql: `SELECT COUNT(*) AS cnt FROM ${tbl('adjuntos')} WHERE subido_por_id = ?`, params: [uid] },
+      { label: 'seguimiento(s)', sql: `SELECT COUNT(*) AS cnt FROM ${tbl('solicitud_seguidores')} WHERE usuario_id = ?`, params: [uid] }
+    ];
+
+    const refs = [];
+    for (const c of checks) {
+      const [[row]] = await pool.query(c.sql, c.params);
+      if (Number(row?.cnt || 0) > 0) refs.push(`${row.cnt} ${c.label}`);
+    }
+
+    if (refs.length > 0) {
+      const err = new Error(`No se puede eliminar el usuario porque tiene registros asociados: ${refs.join(', ')}. Podés desactivarlo en su lugar.`);
+      err.statusCode = 409;
+      throw err;
+    }
+
+    await withActorConnection(actorEmail, async (conn) => {
+      await conn.query(`DELETE FROM ${tbl('usuario_roles')} WHERE usuario_id = ?`, [uid]);
+      await conn.query(`DELETE FROM ${tbl('usuarios')} WHERE id = ?`, [uid]);
+      await conn.query(
+        `INSERT INTO ${tbl('auditoria')} (tabla_nombre, registro_id, operacion, usuario_actor, datos_anteriores_json)
+         VALUES (?, ?, 'DELETE', ?, ?)`,
+        [tbl('usuarios'), String(uid), actorEmail, JSON.stringify({ email: prev.email, nombre: prev.nombre, roles: prev.roles })]
+      );
+    }, { transactional: true });
+
+    return true;
   }
 
   async getNotificadoresForUser(usuarioId) {
@@ -419,7 +534,7 @@ class MysqlRepository {
     const [areas] = await pool.query(`SELECT * FROM ${tbl('areas')} WHERE activo = 1 ORDER BY nombre ASC`);
     const [roles] = await pool.query(`SELECT * FROM ${tbl('roles')} ORDER BY id ASC`);
     const [categorias] = await pool.query(`SELECT * FROM ${tbl('categorias_solicitud')} WHERE activo = 1 ORDER BY nombre ASC`);
-    const [tipos] = await pool.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE activo = 1 ORDER BY id ASC`);
+    const [tipos] = await pool.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE activo = 1 AND codigo <> 'SUBTAREA' ORDER BY id ASC`);
     const [workflows] = await pool.query(`SELECT * FROM ${tbl('workflows')} WHERE activo = 1 ORDER BY id ASC`);
     const [estados] = await pool.query(`SELECT * FROM ${tbl('workflow_estados')} ORDER BY orden ASC`);
     const [transiciones] = await pool.query(`SELECT * FROM ${tbl('workflow_transiciones')}`);
@@ -769,6 +884,8 @@ class MysqlRepository {
               ep.codigo AS epica_codigo, ep.titulo AS epica_titulo,
               pa.codigo AS padre_codigo,
               (SELECT COUNT(*) FROM ${tbl('solicitudes')} sub WHERE sub.padre_id = s.id) AS cantidad_subtareas,
+              (SELECT COUNT(*) FROM ${tbl('solicitudes')} sub WHERE sub.padre_id = s.id AND sub.nivel_jerarquia = 'subtarea') AS subtareas_total,
+              (SELECT COUNT(*) FROM ${tbl('solicitudes')} sub INNER JOIN ${tbl('workflow_estados')} swe ON swe.id = sub.estado_id WHERE sub.padre_id = s.id AND sub.nivel_jerarquia = 'subtarea' AND swe.es_final = 1) AS subtareas_completadas,
               (SELECT COUNT(*) FROM ${tbl('adjuntos')} adj WHERE adj.solicitud_id = s.id) AS cantidad_adjuntos,
               (SELECT COUNT(*) FROM ${tbl('novedades')} nov WHERE nov.solicitud_id = s.id) AS cantidad_novedades,
               EXISTS(SELECT 1 FROM ${tbl('solicitud_relaciones')} sr WHERE sr.solicitud_origen_id = s.id AND sr.tipo_relacion = 'es_bloqueada_por') AS esta_bloqueada
@@ -861,6 +978,16 @@ class MysqlRepository {
       params.push(like, like, like);
     }
     if (filters.nivel_jerarquia) { clauses.push('s.nivel_jerarquia = ?'); params.push(filters.nivel_jerarquia); }
+    if (filters.niveles) {
+      const allowedNiveles = String(filters.niveles).split(',').map((v) => v.trim()).filter((v) => ['solicitud', 'epica', 'tarea', 'subtarea'].includes(v));
+      if (allowedNiveles.length > 0) {
+        clauses.push(`s.nivel_jerarquia IN (${allowedNiveles.map(() => '?').join(',')})`);
+        params.push(...allowedNiveles);
+      }
+    }
+    if (String(filters.solo_planificables) === '1' || filters.solo_planificables === true) {
+      clauses.push("s.nivel_jerarquia IN ('epica', 'tarea')");
+    }
     if (filters.estado_id) { clauses.push('s.estado_id = ?'); params.push(Number(filters.estado_id)); }
     if (filters.tipo_solicitud_id) { clauses.push('s.tipo_solicitud_id = ?'); params.push(Number(filters.tipo_solicitud_id)); }
     if (filters.area_id) { clauses.push('s.area_id = ?'); params.push(Number(filters.area_id)); }
@@ -965,6 +1092,11 @@ class MysqlRepository {
         err.statusCode = 400;
         throw err;
       }
+      if (padre.estado_es_final) {
+        const err = new Error('No se puede crear una subtarea bajo una tarea que ya está cerrada.');
+        err.statusCode = 400;
+        throw err;
+      }
       if (!resolvedEpicaId && padre.epica_id) {
         resolvedEpicaId = padre.epica_id;
       }
@@ -1009,13 +1141,18 @@ class MysqlRepository {
       }
     }
     const baseRole = currentUser.rol_base || resolveBaseRole(currentUser.roles);
-    const evalAprob = baseRole === 'solicitante'
-      ? await this.evaluateApprovalRequirement({
-          usuarioId: currentUser.id,
-          areaId,
-          tipoSolicitudId: tipo.id
-        })
-      : { requiere_aprobacion: false, aprobadores_ids: [] };
+    let evalAprob = { requiere_aprobacion: false, aprobadores_ids: [] };
+    if (baseRole === 'solicitante') {
+      const ruleEval = await this.evaluateApprovalRequirement({
+        usuarioId: currentUser.id,
+        areaId,
+        tipoSolicitudId: tipo.id
+      });
+      evalAprob = {
+        requiere_aprobacion: true,
+        aprobadores_ids: ruleEval.aprobadores_ids || []
+      };
+    }
 
     const equipoSistemas = inferEquipoSistemas(tipo, data, currentUser);
 
@@ -1252,7 +1389,7 @@ class MysqlRepository {
       const fields = [];
       const values = [];
       const simpleCols = [
-        'titulo', 'descripcion', 'tipo_solicitud_id', 'categoria_id', 'area_id',
+        'titulo', 'descripcion', 'nivel_jerarquia', 'tipo_solicitud_id', 'categoria_id', 'area_id',
         'padre_id', 'epica_id', 'sprint_id', 'objetivo_id', 'asignado_a_id',
         'estado_id', 'prioridad_usuario', 'prioridad_sistemas', 'justificacion_prioridad',
         'fecha_necesidad', 'estimacion_horas', 'solucion_propuesta', 'resumen_estado', 'orden_kanban', 'orden_backlog'
@@ -1274,10 +1411,42 @@ class MysqlRepository {
       if (patch.objetivo_id) {
         await conn.query(`INSERT IGNORE INTO ${tbl('objetivo_solicitudes')} (objetivo_id, solicitud_id) VALUES (?, ?)`, [Number(patch.objetivo_id), Number(id)]);
       }
+      await this._flushPendingEpicClosures(conn, currentUser);
     }, { transactional: true });
 
     const [updated] = await this._fetchHydratedSolicitudes('s.id = ?', [Number(id)]);
     return updated;
+  }
+
+  async _flushPendingEpicClosures(conn, currentUser) {
+    const [pending] = await conn.query(`SELECT epica_id, workflow_id FROM ${tbl('epica_cierre_pendiente')}`);
+    for (const row of pending) {
+      const [[epica]] = await conn.query(
+        `SELECT s.id, s.workflow_id, we.es_final
+         FROM ${tbl('solicitudes')} s
+         INNER JOIN ${tbl('workflow_estados')} we ON we.id = s.estado_id
+         WHERE s.id = ? AND s.nivel_jerarquia = 'epica' LIMIT 1`,
+        [row.epica_id]
+      );
+      if (epica && !epica.es_final) {
+        const [[resolvedEst]] = await conn.query(
+          `SELECT id FROM ${tbl('workflow_estados')} WHERE workflow_id = ? AND codigo = 'RESUELTA' LIMIT 1`,
+          [epica.workflow_id]
+        );
+        if (resolvedEst) {
+          await conn.query(
+            `UPDATE ${tbl('solicitudes')} SET estado_id = ?, cerrado_en = NOW() WHERE id = ?`,
+            [resolvedEst.id, epica.id]
+          );
+          await conn.query(
+            `INSERT INTO ${tbl('novedades')} (solicitud_id, tipo_novedad, visibilidad, autor_id, contenido, horas_hombre)
+             VALUES (?, 'sistema', 'publica', ?, 'Épica cerrada automáticamente al completarse todas sus tareas asociadas.', 0)`,
+            [epica.id, currentUser.id]
+          );
+        }
+      }
+      await conn.query(`DELETE FROM ${tbl('epica_cierre_pendiente')} WHERE epica_id = ?`, [row.epica_id]);
+    }
   }
 
   async approveSolicitud(id, approved, comentario, currentUser) {
@@ -1296,14 +1465,17 @@ class MysqlRepository {
     await withActorConnection(currentUser.email, async (conn) => {
       const [[sol]] = await conn.query(`SELECT * FROM ${tbl('solicitudes')} WHERE id = ? LIMIT 1`, [Number(id)]);
       if (!sol) return;
-      const targetCode = approved ? 'ANALISIS' : 'RECHAZADA';
+      const targetCode = approved
+        ? (sol.nivel_jerarquia === 'solicitud' ? 'NUEVA' : 'ANALISIS')
+        : 'RECHAZADA';
       const [[nextEst]] = await conn.query(`SELECT * FROM ${tbl('workflow_estados')} WHERE workflow_id = ? AND codigo = ? LIMIT 1`, [sol.workflow_id, targetCode]);
       await conn.query(
         `UPDATE ${tbl('solicitudes')}
          SET estado_aprobacion = ?, aprobado_por_id = ?, fecha_aprobacion = NOW(),
-             comentario_aprobacion = ?, estado_id = COALESCE(?, estado_id)
+             comentario_aprobacion = ?, estado_id = COALESCE(?, estado_id),
+             cerrado_en = CASE WHEN ? = 'RECHAZADA' THEN NOW() ELSE cerrado_en END
          WHERE id = ?`,
-        [approved ? 'aprobada' : 'rechazada', currentUser.id, comentario || null, nextEst?.id || null, Number(id)]
+        [approved ? 'aprobada' : 'rechazada', currentUser.id, comentario || null, nextEst?.id || null, targetCode, Number(id)]
       );
       await conn.query(
         `INSERT INTO ${tbl('novedades')} (solicitud_id, tipo_novedad, visibilidad, autor_id, contenido, horas_hombre)
@@ -1312,7 +1484,9 @@ class MysqlRepository {
           Number(id),
           currentUser.id,
           approved
-            ? `Solicitud aprobada por ${currentUser.nombre}.${comentario ? ` Comentario: ${comentario}` : ''}`
+            ? (sol.nivel_jerarquia === 'solicitud'
+                ? `Solicitud aprobada por ${currentUser.nombre}. Queda en estado **Nueva**, pendiente de aprobación e incorporación por Sistemas.${comentario ? ` Comentario: ${comentario}` : ''}`
+                : `Solicitud aprobada por ${currentUser.nombre}.${comentario ? ` Comentario: ${comentario}` : ''}`)
             : `Solicitud rechazada por ${currentUser.nombre}.${comentario ? ` Motivo: ${comentario}` : ''}`
         ]
       );
@@ -1320,6 +1494,233 @@ class MysqlRepository {
 
     const [updated] = await this._fetchHydratedSolicitudes('s.id = ?', [Number(id)]);
     return updated;
+  }
+
+  async approveSolicitudBySystems(id, payload, currentUser) {
+    if (!currentUser.es_equipo_sistemas) {
+      const err = new Error('Solo el equipo de Sistemas puede aprobar e incorporar solicitudes al Backlog o Sprint.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const pool = getPool();
+    const [[sol]] = await pool.query(`SELECT * FROM ${tbl('solicitudes')} WHERE id = ? LIMIT 1`, [Number(id)]);
+    if (!sol) return null;
+
+    const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
+    if (!isSysadmin && sol.equipo_sistemas && sol.equipo_sistemas !== currentUser.equipo_sistemas) {
+      const err = new Error('Solo podés incorporar solicitudes asignadas a tu equipo de Sistemas.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const nivel = payload.nivel_jerarquia || 'tarea';
+    let padreId = null;
+    let epicaId = payload.epica_id ? Number(payload.epica_id) : null;
+    let sprintId = payload.sprint_id ? Number(payload.sprint_id) : null;
+
+    if (nivel === 'subtarea') {
+      if (!payload.padre_id) {
+        const err = new Error('Para convertir en subtarea debés seleccionar una tarea padre abierta.');
+        err.statusCode = 400;
+        throw err;
+      }
+      const [[padre]] = await pool.query(
+        `SELECT s.*, we.es_final FROM ${tbl('solicitudes')} s INNER JOIN ${tbl('workflow_estados')} we ON we.id = s.estado_id WHERE s.id = ? LIMIT 1`,
+        [Number(payload.padre_id)]
+      );
+      if (!padre || padre.nivel_jerarquia !== 'tarea') {
+        const err = new Error('La tarea padre seleccionada no existe o no es una Tarea.');
+        err.statusCode = 400;
+        throw err;
+      }
+      if (padre.es_final) {
+        const err = new Error('No se puede asociar la subtarea a una tarea cerrada.');
+        err.statusCode = 400;
+        throw err;
+      }
+      padreId = padre.id;
+      if (!epicaId && padre.epica_id) epicaId = padre.epica_id;
+      if (!sprintId && padre.sprint_id) sprintId = padre.sprint_id;
+    } else if (nivel === 'epica') {
+      epicaId = null;
+    }
+
+    await withActorConnection(currentUser.email, async (conn) => {
+      const [[currEst]] = await conn.query(`SELECT codigo FROM ${tbl('workflow_estados')} WHERE id = ? LIMIT 1`, [sol.estado_id]);
+      let nextEstadoId = sol.estado_id;
+      if (!currEst || ['NUEVA', 'PEND_APROBACION'].includes(currEst.codigo)) {
+        const [[analisisEst]] = await conn.query(
+          `SELECT id FROM ${tbl('workflow_estados')} WHERE workflow_id = ? AND codigo = 'ANALISIS' LIMIT 1`,
+          [sol.workflow_id]
+        );
+        if (analisisEst) nextEstadoId = analisisEst.id;
+      }
+
+      const fields = [
+        'nivel_jerarquia = ?',
+        'padre_id = ?',
+        'epica_id = ?',
+        'sprint_id = ?',
+        'estado_id = ?',
+        "estado_aprobacion = CASE WHEN estado_aprobacion IN ('pendiente','no_requerida') THEN 'aprobada' ELSE estado_aprobacion END",
+        'aprobado_por_id = ?',
+        'fecha_aprobacion = NOW()'
+      ];
+      const vals = [nivel, padreId, epicaId, sprintId, nextEstadoId, currentUser.id];
+      if (payload.prioridad_sistemas !== undefined) {
+        fields.push('prioridad_sistemas = ?');
+        vals.push(payload.prioridad_sistemas);
+      }
+      if (payload.asignado_a_id !== undefined) {
+        fields.push('asignado_a_id = ?');
+        vals.push(payload.asignado_a_id);
+      }
+      if (payload.comentario) {
+        fields.push('comentario_aprobacion = ?');
+        vals.push(payload.comentario);
+      }
+      vals.push(Number(id));
+      await conn.query(`UPDATE ${tbl('solicitudes')} SET ${fields.join(', ')} WHERE id = ?`, vals);
+
+      const nivelLabel = nivel === 'epica' ? 'Épica' : nivel === 'subtarea' ? 'Subtarea' : 'Tarea';
+      let destLabel = 'Backlog';
+      if (sprintId) {
+        const [[sp]] = await conn.query(`SELECT nombre FROM ${tbl('sprints')} WHERE id = ? LIMIT 1`, [sprintId]);
+        destLabel = sp?.nombre || `Sprint #${sprintId}`;
+      }
+      await conn.query(
+        `INSERT INTO ${tbl('novedades')} (solicitud_id, tipo_novedad, visibilidad, autor_id, contenido, horas_hombre)
+         VALUES (?, 'aprobacion', 'publica', ?, ?, 0)`,
+        [
+          Number(id),
+          currentUser.id,
+          `Aprobada e incorporada por **${currentUser.nombre}** (Sistemas) como **${nivelLabel}** en **${destLabel}**.${payload.comentario ? ` Comentario: ${payload.comentario}` : ''}`
+        ]
+      );
+    }, { transactional: true });
+
+    const [updated] = await this._fetchHydratedSolicitudes('s.id = ?', [Number(id)]);
+    return updated;
+  }
+
+  async getSolicitudDeleteInfo(id, currentUser = null) {
+    const s = await this.getSolicitudById(id, currentUser);
+    if (!s) return null;
+    const pool = getPool();
+    const [[subRow]] = await pool.query(
+      `SELECT COUNT(*) AS cnt FROM ${tbl('solicitudes')} WHERE padre_id = ? AND nivel_jerarquia = 'subtarea'`,
+      [s.id]
+    );
+    let tareasCount = 0;
+    if (s.nivel_jerarquia === 'epica') {
+      const [[tRow]] = await pool.query(
+        `SELECT COUNT(*) AS cnt FROM ${tbl('solicitudes')} WHERE nivel_jerarquia = 'tarea' AND (epica_id = ? OR padre_id = ?)`,
+        [s.id, s.id]
+      );
+      tareasCount = Number(tRow?.cnt || 0);
+    }
+    const [objRows] = await pool.query(
+      `SELECT DISTINCT o.id, o.titulo
+       FROM ${tbl('objetivos')} o
+       LEFT JOIN ${tbl('objetivo_solicitudes')} os ON os.objetivo_id = o.id
+       WHERE os.solicitud_id = ? OR o.id = ?`,
+      [s.id, s.objetivo_id || 0]
+    );
+
+    return {
+      id: s.id,
+      codigo: s.codigo,
+      titulo: s.titulo,
+      nivel_jerarquia: s.nivel_jerarquia,
+      subtareas_count: Number(subRow?.cnt || 0),
+      tareas_count: tareasCount,
+      objetivos: objRows
+    };
+  }
+
+  async deleteSolicitud(id, { confirm_subtareas = false } = {}, currentUser) {
+    if (!currentUser.es_equipo_sistemas) {
+      const err = new Error('Solo el equipo de Sistemas puede eliminar ítems.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const pool = getPool();
+    const [[s]] = await pool.query(`SELECT * FROM ${tbl('solicitudes')} WHERE id = ? LIMIT 1`, [Number(id)]);
+    if (!s) return null;
+
+    const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
+    if (!isSysadmin && s.equipo_sistemas && s.equipo_sistemas !== currentUser.equipo_sistemas) {
+      const err = new Error('No podés eliminar ítems pertenecientes a otro equipo de Sistemas.');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    if (s.nivel_jerarquia === 'epica') {
+      const [[tRow]] = await pool.query(
+        `SELECT COUNT(*) AS cnt FROM ${tbl('solicitudes')} WHERE nivel_jerarquia = 'tarea' AND (epica_id = ? OR padre_id = ?)`,
+        [s.id, s.id]
+      );
+      if (Number(tRow?.cnt || 0) > 0) {
+        const err = new Error(`No se puede eliminar la épica ${s.codigo} porque tiene ${tRow.cnt} tarea(s) asociada(s).`);
+        err.statusCode = 409;
+        throw err;
+      }
+    }
+
+    const [subRows] = await pool.query(
+      `SELECT id, codigo FROM ${tbl('solicitudes')} WHERE padre_id = ? AND nivel_jerarquia = 'subtarea'`,
+      [s.id]
+    );
+    if (subRows.length > 0 && !confirm_subtareas) {
+      const err = new Error(`Esta tarea tiene ${subRows.length} subtarea(s) asociada(s). Debés confirmar explícitamente su eliminación en cascada.`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    await withActorConnection(currentUser.email, async (conn) => {
+      const idsToDelete = [...subRows.map((sub) => sub.id), s.id];
+
+      // Auditar y eliminar vínculos con objetivos antes del borrado en cascada
+      for (const targetId of idsToDelete) {
+        const [objs] = await conn.query(
+          `SELECT o.id, o.titulo, sol.codigo
+           FROM ${tbl('objetivo_solicitudes')} os
+           INNER JOIN ${tbl('objetivos')} o ON o.id = os.objetivo_id
+           INNER JOIN ${tbl('solicitudes')} sol ON sol.id = os.solicitud_id
+           WHERE os.solicitud_id = ?`,
+          [targetId]
+        );
+        for (const obj of objs) {
+          await conn.query(
+            `INSERT INTO ${tbl('auditoria')} (tabla_nombre, registro_id, operacion, usuario_actor, datos_anteriores_json)
+             VALUES ('objetivo_solicitudes', ?, 'DELETE', ?, ?)`,
+            [`${obj.id}:${targetId}`, currentUser.email, JSON.stringify({
+              objetivo_id: obj.id,
+              objetivo_titulo: obj.titulo,
+              solicitud_id: targetId,
+              solicitud_codigo: obj.codigo,
+              motivo: 'eliminacion_cascada'
+            })]
+          );
+        }
+        await conn.query(`DELETE FROM ${tbl('objetivo_solicitudes')} WHERE solicitud_id = ?`, [targetId]);
+        await conn.query(`DELETE FROM ${tbl('adjuntos')} WHERE solicitud_id = ?`, [targetId]);
+        await conn.query(`DELETE FROM ${tbl('novedades')} WHERE solicitud_id = ?`, [targetId]);
+        await conn.query(
+          `DELETE FROM ${tbl('solicitud_relaciones')} WHERE solicitud_origen_id = ? OR solicitud_destino_id = ?`,
+          [targetId, targetId]
+        );
+        await conn.query(`DELETE FROM ${tbl('solicitud_seguidores')} WHERE solicitud_id = ?`, [targetId]);
+        await conn.query(`DELETE FROM ${tbl('solicitudes')} WHERE id = ?`, [targetId]);
+      }
+
+      // Los triggers de BD ya poblaron epica_cierre_pendiente si correspondía
+      await this._flushPendingEpicClosures(conn, currentUser);
+    }, { transactional: true });
+
+    return { ok: true, deleted_id: s.id, deleted_subtareas: subRows.length };
   }
 
   async cloneSolicitud(id, options, currentUser) {
@@ -1560,6 +1961,7 @@ class MysqlRepository {
         tipo_solicitud_id,
         asignado_a_id,
         q,
+        nivel_jerarquia: 'tarea',
         equipo_sistemas: team || undefined,
         solo_mi_equipo: Boolean(team)
       },

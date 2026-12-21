@@ -7,6 +7,8 @@ const {
   createSolicitudSchema,
   updateSolicitudSchema,
   aprobacionSchema,
+  aprobarSistemasSchema,
+  deleteSolicitudSchema,
   clonarSchema,
   createRelacionSchema,
   createNovedadSchema
@@ -109,6 +111,57 @@ router.post('/:id/rechazar', requireAuth, validateBody(aprobacionSchema), async 
     if (!existing) return res.status(404).json({ error: 'Solicitud no encontrada.' });
     const updated = await repo.approveSolicitud(req.params.id, false, req.body.comentario, req.currentUser);
     res.json({ solicitud: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/aprobar-sistemas', requireAuth, requireSystemsTeam, validateBody(aprobarSistemasSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const existing = await repo.getSolicitudById(req.params.id, req.currentUser);
+    if (!existing) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+    const updated = await repo.approveSolicitudBySystems(req.params.id, req.body, req.currentUser);
+    let notificaciones = null;
+    try {
+      notificaciones = await notifyOnSolicitudUpdated({
+        repo,
+        before: existing,
+        after: updated,
+        autor: req.currentUser
+      });
+    } catch (notifErr) {
+      console.error('[DY-Planner Notif Error]', notifErr?.message || notifErr);
+    }
+    res.json({ solicitud: updated, notificaciones });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id/delete-info', requireAuth, requireSystemsTeam, async (req, res, next) => {
+  try {
+    const info = await getRepository().getSolicitudDeleteInfo(req.params.id, req.currentUser);
+    if (!info) return res.status(404).json({ error: 'Ítem no encontrado.' });
+    res.json(info);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:id', requireAuth, requireSystemsTeam, async (req, res, next) => {
+  try {
+    const parsed = deleteSolicitudSchema.safeParse(req.body || {});
+    const confirmSubtareas = Boolean(
+      parsed.success ? parsed.data.confirm_subtareas : (req.query.confirm_subtareas === '1' || req.query.confirm_subtareas === 'true')
+    );
+    const result = await getRepository().deleteSolicitud(
+      req.params.id,
+      { confirm_subtareas: confirmSubtareas || req.query.confirm_subtareas === '1' || req.query.confirm_subtareas === 'true' },
+      req.currentUser
+    );
+    if (!result) return res.status(404).json({ error: 'Ítem no encontrado.' });
+    res.json(result);
   } catch (err) {
     next(err);
   }
