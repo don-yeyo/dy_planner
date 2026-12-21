@@ -6,8 +6,50 @@ import { loginRequest, isMsalConfigured } from './msalConfig';
 
 const AuthContext = createContext(null);
 
-const SYSTEMS_ROLES = ['sysadmin', 'hardware', 'software', 'helpdesk', 'proyectos'];
+const SYSTEMS_ROLES = ['sysadmin', 'software', 'hardware'];
 const DEV_IMPERSONATE_KEY = 'dy_dev_impersonate_token';
+const ACTIVE_TEAM_KEY = 'dy_active_team';
+
+export const TEAMS_META = {
+  software: {
+    code: 'software',
+    label: 'Software y Consultoría',
+    shortLabel: 'Desarrollo',
+    pluralShort: 'Desarrolladores'
+  },
+  hardware: {
+    code: 'hardware',
+    label: 'Hardware, Redes e Infraestructura',
+    shortLabel: 'Técnico',
+    pluralShort: 'Técnicos'
+  }
+};
+
+function mapLegacyRole(role) {
+  const clean = String(role || '').trim().toLowerCase();
+  if (clean === 'helpdesk') return 'hardware';
+  if (clean === 'proyectos') return 'software';
+  return clean;
+}
+
+function readStoredTeam() {
+  try {
+    const val = sessionStorage.getItem(ACTIVE_TEAM_KEY);
+    if (val === 'software' || val === 'hardware' || val === 'todos') return val;
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+  return 'todos';
+}
+
+function writeStoredTeam(team) {
+  try {
+    if (team) sessionStorage.setItem(ACTIVE_TEAM_KEY, team);
+    else sessionStorage.removeItem(ACTIVE_TEAM_KEY);
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+}
 
 function isLocalhostHost() {
   if (typeof window === 'undefined') return false;
@@ -40,6 +82,7 @@ export function AuthProvider({ children }) {
   const [devImpersonationEnabled, setDevImpersonationEnabled] = useState(false);
   const [devUsers, setDevUsers] = useState([]);
   const [isImpersonating, setIsImpersonating] = useState(() => Boolean(isLocalhostHost() && import.meta.env.DEV && readDevToken()));
+  const [selectedTeam, setSelectedTeam] = useState(() => readStoredTeam());
 
   const allowDevBypass = import.meta.env.DEV && import.meta.env.VITE_MOCK_AUTH === 'true';
   const canTryDevImpersonation = import.meta.env.DEV && isLocalhostHost();
@@ -163,24 +206,55 @@ export function AuthProvider({ children }) {
     }
   };
 
+  const normalizedRoles = user
+    ? Array.from(new Set((Array.isArray(user.roles) ? user.roles : [user.rol].filter(Boolean)).map(mapLegacyRole)))
+    : [];
+
   const hasRole = (role) => {
     if (!user) return false;
-    const roles = Array.isArray(user.roles) ? user.roles : [user.rol].filter(Boolean);
-    return roles.includes('sysadmin') || roles.includes(role);
+    return normalizedRoles.includes('sysadmin') || normalizedRoles.includes(mapLegacyRole(role));
   };
 
   const hasAnyRole = (...allowed) => {
     if (!user) return false;
-    const roles = Array.isArray(user.roles) ? user.roles : [user.rol].filter(Boolean);
-    if (roles.includes('sysadmin')) return true;
-    return allowed.some((r) => roles.includes(r));
+    if (normalizedRoles.includes('sysadmin')) return true;
+    return allowed.map(mapLegacyRole).some((r) => normalizedRoles.includes(r));
   };
 
+  const isSysadmin = Boolean(user && (user.es_sysadmin || normalizedRoles.includes('sysadmin')));
+  const isGerencia = Boolean(user && (user.es_gerencia || normalizedRoles.includes('gerencia')));
   const isSystemsTeam = Boolean(
-    user && (user.es_equipo_sistemas || (Array.isArray(user.roles) && user.roles.some((r) => SYSTEMS_ROLES.includes(r))))
+    user && (user.es_equipo_sistemas || normalizedRoles.some((r) => SYSTEMS_ROLES.includes(r)))
+  );
+  const canViewManagement = Boolean(isSystemsTeam || isGerencia);
+  const canSwitchTeam = Boolean(isSysadmin || isGerencia);
+  const isLeader = Boolean(user && (user.es_lider || normalizedRoles.includes('responsable')));
+
+  const rolBase = user?.rol_base || (
+    normalizedRoles.includes('software') ? 'software'
+      : normalizedRoles.includes('hardware') ? 'hardware'
+        : normalizedRoles.includes('gerencia') ? 'gerencia'
+          : normalizedRoles.includes('responsable') ? 'responsable'
+            : normalizedRoles.includes('sysadmin') ? 'software'
+              : 'solicitante'
   );
 
-  const isLeader = Boolean(user && (user.es_lider || hasRole('responsable')));
+  const userTeam = user?.equipo_sistemas || (
+    normalizedRoles.includes('hardware') ? 'hardware'
+      : (normalizedRoles.includes('software') || normalizedRoles.includes('sysadmin')) ? 'software'
+        : null
+  );
+
+  const activeTeam = canSwitchTeam
+    ? selectedTeam
+    : (isSystemsTeam ? (userTeam || 'software') : 'todos');
+
+  const setActiveTeam = useCallback((nextTeam) => {
+    if (!canSwitchTeam) return;
+    const valid = nextTeam === 'hardware' || nextTeam === 'software' ? nextTeam : 'todos';
+    setSelectedTeam(valid);
+    writeStoredTeam(valid);
+  }, [canSwitchTeam]);
 
   return (
     <AuthContext.Provider
@@ -189,8 +263,16 @@ export function AuthProvider({ children }) {
         loading,
         error,
         isAuthenticated: Boolean(user),
+        isSysadmin,
+        isGerencia,
         isSystemsTeam,
+        canViewManagement,
+        canSwitchTeam,
         isLeader,
+        rolBase,
+        userTeam,
+        activeTeam,
+        setActiveTeam,
         allowDevBypass,
         devImpersonationEnabled,
         devUsers,

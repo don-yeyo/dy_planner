@@ -11,7 +11,7 @@ export const api = axios.create({
 
 export const plannerApi = {
   getMe: () => api.get('/me').then((r) => r.data.user),
-  getDashboard: () => api.get('/dashboard').then((r) => r.data),
+  getDashboard: (params = {}) => api.get('/dashboard', { params }).then((r) => r.data),
   getCatalogos: () => api.get('/catalogos').then((r) => r.data),
   listDevUsers: () => api.get('/dev/users').then((r) => r.data.items),
   impersonateDevUser: (payload) => api.post('/dev/impersonate', payload).then((r) => r.data),
@@ -33,7 +33,7 @@ export const plannerApi = {
   downloadAdjunto: (adjuntoId) =>
     api.get(`/solicitudes/adjuntos/${adjuntoId}/download`, { responseType: 'blob' }),
 
-  listSprints: () => api.get('/sprints').then((r) => r.data.items),
+  listSprints: (params = {}) => api.get('/sprints', { params }).then((r) => r.data.items),
   createSprint: (payload) => api.post('/sprints', payload).then((r) => r.data.sprint),
   iniciarSprint: (id) => api.post(`/sprints/${id}/iniciar`).then((r) => r.data.sprint),
   cerrarSprint: (id) => api.post(`/sprints/${id}/cerrar`).then((r) => r.data.sprint),

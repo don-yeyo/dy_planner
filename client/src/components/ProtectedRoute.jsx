@@ -4,8 +4,8 @@ import { Layout } from './Layout';
 
 export const POST_LOGIN_REDIRECT_KEY = 'dy_post_login_redirect';
 
-export function ProtectedRoute({ children, requireSystems = false, requiredRoles = [] }) {
-  const { isAuthenticated, loading, isSystemsTeam, hasAnyRole } = useAuth();
+export function ProtectedRoute({ children, requireSystems = false, requireManagement = false, requiredRoles = [] }) {
+  const { isAuthenticated, loading, isSystemsTeam, canViewManagement, hasAnyRole } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -28,12 +28,23 @@ export function ProtectedRoute({ children, requireSystems = false, requiredRoles
     return <Navigate to="/login" replace />;
   }
 
+  if (requireManagement && !canViewManagement) {
+    return (
+      <Layout>
+        <div className="card">
+          <h2>Acceso restringido a Gestión y Sistemas</h2>
+          <p>Tu usuario no posee permisos para visualizar los tableros de gestión.</p>
+        </div>
+      </Layout>
+    );
+  }
+
   if (requireSystems && !isSystemsTeam) {
     return (
       <Layout>
         <div className="card">
-          <h2>Acceso restringido al equipo operativo</h2>
-          <p>Tu usuario no posee roles de gestión operativa asignados.</p>
+          <h2>Acceso restringido al equipo de Sistemas</h2>
+          <p>Tu usuario no pertenece a los equipos de Sistemas.</p>
         </div>
       </Layout>
     );

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { Menu, Sun, Moon, LogOut, ShieldCheck, Bell, CheckCircle2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useAuth } from '../config/AuthContext';
+import { useAuth, TEAMS_META } from '../config/AuthContext';
 import { useTheme } from '../config/ThemeContext';
 import { useDialog } from '../config/DialogContext';
 import { subscribeToWebPush } from '../services/pushClient';
@@ -17,6 +17,12 @@ export function Header({ onOpenDrawer, showDrawerButton = true }) {
   const {
     user,
     isSystemsTeam,
+    canViewManagement,
+    canSwitchTeam,
+    isSysadmin,
+    userTeam,
+    activeTeam,
+    setActiveTeam,
     logout,
     devImpersonationEnabled,
     devUsers,
@@ -60,7 +66,7 @@ export function Header({ onOpenDrawer, showDrawerButton = true }) {
         )}
         <Link to="/" className="header-brand">
           <img src="/logo.png" alt="Logo Don Yeyo" className="header-logo" />
-          {isSystemsTeam ? (
+          {canViewManagement ? (
             <div className="header-title-wrap">
               <span className="header-title">{appTitle}</span>
               <span className="version-badge" data-testid="header-version">v{appVersion}</span>
@@ -74,6 +80,30 @@ export function Header({ onOpenDrawer, showDrawerButton = true }) {
       </div>
 
       <div className="header-right">
+        {canSwitchTeam && (
+          <select
+            className="form-control"
+            data-testid="team-scope-selector"
+            aria-label="Seleccionar equipo de Sistemas"
+            style={{ minHeight: 32, padding: '2px 8px', fontSize: '0.78rem', maxWidth: 230 }}
+            value={activeTeam}
+            onChange={(e) => setActiveTeam(e.target.value)}
+          >
+            <option value="todos">Todos los equipos</option>
+            <option value="software">Software y Consultoría (Desarrollo)</option>
+            <option value="hardware">Hardware, Redes e Infraestructura (Técnico)</option>
+          </select>
+        )}
+
+        {isSystemsTeam && !isSysadmin && userTeam && (
+          <span
+            className="badge badge-media hide-mobile"
+            data-testid="header-team-badge"
+            title={TEAMS_META[userTeam]?.label}
+          >
+            {TEAMS_META[userTeam]?.shortLabel}
+          </span>
+        )}
         <button
           type="button"
           className="icon-btn"
@@ -133,7 +163,7 @@ export function Header({ onOpenDrawer, showDrawerButton = true }) {
 
                 {pendingCount > 0 && (
                   <Link
-                    to={isSystemsTeam ? '/portal?aprobaciones=1' : '/?aprobaciones=1'}
+                    to={canViewManagement ? '/portal?aprobaciones=1' : '/?aprobaciones=1'}
                     className="btn btn-secondary btn-sm"
                     style={{ width: '100%', marginBottom: 6, justifyContent: 'space-between' }}
                     onClick={() => setMenuOpen(false)}

@@ -24,13 +24,13 @@ import { ConfiguracionesPage } from './pages/ConfiguracionesPage';
 const msalInstance = new PublicClientApplication(msalConfig);
 
 function HomeRoute() {
-  const { isSystemsTeam } = useAuth();
-  return isSystemsTeam ? <DashboardPage /> : <PortalPage />;
+  const { canViewManagement } = useAuth();
+  return canViewManagement ? <DashboardPage /> : <PortalPage />;
 }
 
 function SolicitudRoute() {
-  const { isSystemsTeam } = useAuth();
-  return isSystemsTeam ? <SolicitudDetailPage /> : <SolicitudTrackingPage />;
+  const { canViewManagement } = useAuth();
+  return canViewManagement ? <SolicitudDetailPage /> : <SolicitudTrackingPage />;
 }
 
 export function App() {
@@ -48,11 +48,11 @@ export function App() {
                 <Route path="/nueva-solicitud" element={<ProtectedRoute><NuevaSolicitudPage /></ProtectedRoute>} />
                 <Route path="/tracking/:id" element={<ProtectedRoute><SolicitudTrackingPage /></ProtectedRoute>} />
                 <Route path="/solicitudes/:id" element={<ProtectedRoute><SolicitudRoute /></ProtectedRoute>} />
-                <Route path="/kanban" element={<ProtectedRoute requireSystems><KanbanPage /></ProtectedRoute>} />
-                <Route path="/backlog" element={<ProtectedRoute requireSystems><BacklogPage /></ProtectedRoute>} />
-                <Route path="/objetivos" element={<ProtectedRoute requireSystems><ObjetivosPage /></ProtectedRoute>} />
-                <Route path="/informes" element={<ProtectedRoute requireSystems><InformesPage /></ProtectedRoute>} />
-                <Route path="/auditoria" element={<ProtectedRoute requiredRoles={['sysadmin']}><AuditoriaPage /></ProtectedRoute>} />
+                <Route path="/kanban" element={<ProtectedRoute requireManagement><KanbanPage /></ProtectedRoute>} />
+                <Route path="/backlog" element={<ProtectedRoute requireManagement><BacklogPage /></ProtectedRoute>} />
+                <Route path="/objetivos" element={<ProtectedRoute requireManagement><ObjetivosPage /></ProtectedRoute>} />
+                <Route path="/informes" element={<ProtectedRoute requireManagement><InformesPage /></ProtectedRoute>} />
+                <Route path="/auditoria" element={<ProtectedRoute requireSystems><AuditoriaPage /></ProtectedRoute>} />
                 <Route path="/configuraciones" element={<ProtectedRoute requiredRoles={['sysadmin']}><ConfiguracionesPage /></ProtectedRoute>} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>

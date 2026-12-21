@@ -116,15 +116,34 @@ export function ConfiguracionesPage() {
     }
   };
 
-  const toggleUserRole = async (usr, roleCode) => {
-    const has = usr.roles.includes(roleCode);
-    const nextRoles = has ? usr.roles.filter((r) => r !== roleCode) : [...usr.roles, roleCode];
-    if (nextRoles.length === 0) {
-      await showAlert({ title: 'Rol requerido', message: 'El usuario debe conservar al menos un rol.', variant: 'warning' });
-      return;
+  const resolveBaseRole = (roles = []) => {
+    const mapped = roles.map((r) => (r === 'helpdesk' ? 'hardware' : r === 'proyectos' ? 'software' : r));
+    for (const code of ['software', 'hardware', 'gerencia', 'responsable', 'solicitante']) {
+      if (mapped.includes(code)) return code;
     }
-    await plannerApi.updateUsuario(usr.id, { roles: nextRoles });
-    await loadAll();
+    return mapped.includes('sysadmin') ? 'software' : 'solicitante';
+  };
+
+  const handleBaseRoleChange = async (usr, newBaseRole) => {
+    try {
+      const nextRoles = newBaseRole === 'software' && usr.roles.includes('sysadmin')
+        ? ['software', 'sysadmin']
+        : [newBaseRole];
+      await plannerApi.updateUsuario(usr.id, { roles: nextRoles });
+      await loadAll();
+    } catch (err) {
+      await showAlert({ title: 'Error al actualizar rol', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
+  };
+
+  const handleToggleSysadmin = async (usr, checked) => {
+    try {
+      const nextRoles = checked ? ['software', 'sysadmin'] : ['software'];
+      await plannerApi.updateUsuario(usr.id, { roles: nextRoles });
+      await loadAll();
+    } catch (err) {
+      await showAlert({ title: 'Error al actualizar permisos', message: err?.response?.data?.error || err.message, variant: 'error' });
+    }
   };
 
   const handleAddNotificador = async (e) => {
@@ -302,7 +321,7 @@ export function ConfiguracionesPage() {
           General, Informes, Teams y Adjuntos
         </button>
         <button type="button" className={`tab-btn ${tab === 'usuarios' ? 'active' : ''}`} onClick={() => setTab('usuarios')}>
-          Usuarios y Roles Múltiples
+          Usuarios y Rol
         </button>
         <button type="button" className={`tab-btn ${tab === 'notificadores' ? 'active' : ''}`} onClick={() => setTab('notificadores')}>
           Notificadores y Aprobaciones
@@ -397,43 +416,61 @@ export function ConfiguracionesPage() {
 
       {tab === 'usuarios' && (
         <div className="card">
-          <h3 style={{ marginTop: 0 }}>Usuarios, Áreas y Roles Múltiples</h3>
-          {usuarios.map((u) => (
-            <div key={u.id} style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border)', marginBottom: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>
-                <div>
-                  <strong>{u.nombre}</strong> ({u.email})
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                    Área actual: {u.area_nombre || 'Sin área'}
+          <h3 style={{ marginTop: 0 }}>Usuarios, Áreas y Rol Exclusivo</h3>
+          <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: 0 }}>
+            Cada usuario tiene un único rol base. Solo el rol <strong>Software y Consultoría</strong> puede activar permisos de <strong>Sysadmin</strong>.
+          </p>
+          {usuarios.map((u) => {
+            const baseRole = resolveBaseRole(u.roles || []);
+            const isSysadminFlag = (u.roles || []).includes('sysadmin');
+            return (
+              <div key={u.id} style={{ padding: 12, borderRadius: 12, border: '1px solid var(--border)', marginBottom: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                  <div style={{ minWidth: 200 }}>
+                    <strong>{u.nombre}</strong> ({u.email})
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      Área actual: {u.area_nombre || 'Sin área'}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <select
+                      className="form-control"
+                      style={{ maxWidth: 195 }}
+                      value={u.area_id || ''}
+                      aria-label={`Área de ${u.nombre}`}
+                      onChange={(e) => plannerApi.updateUsuario(u.id, { area_id: e.target.value ? Number(e.target.value) : null }).then(loadAll)}
+                    >
+                      <option value="">Sin área</option>
+                      {(catalogos?.areas || []).map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
+                    </select>
+                    <select
+                      className="form-control"
+                      style={{ maxWidth: 290 }}
+                      value={baseRole}
+                      aria-label={`Rol de ${u.nombre}`}
+                      onChange={(e) => handleBaseRoleChange(u, e.target.value)}
+                    >
+                      <option value="solicitante">Solicitante</option>
+                      <option value="responsable">Responsable</option>
+                      <option value="hardware">Hardware, Redes e Infraestructura (Técnico)</option>
+                      <option value="software">Software y Consultoría (Desarrollo)</option>
+                      <option value="gerencia">Gerencia</option>
+                    </select>
+                    {baseRole === 'software' && (
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', fontWeight: 600, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={isSysadminFlag}
+                          onChange={(e) => handleToggleSysadmin(u, e.target.checked)}
+                        />
+                        Sysadmin
+                      </label>
+                    )}
                   </div>
                 </div>
-                <select
-                  className="form-control"
-                  style={{ maxWidth: 220 }}
-                  value={u.area_id || ''}
-                  onChange={(e) => plannerApi.updateUsuario(u.id, { area_id: e.target.value ? Number(e.target.value) : null }).then(loadAll)}
-                >
-                  <option value="">Sin área</option>
-                  {(catalogos?.areas || []).map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
-                </select>
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {(catalogos?.roles || []).map((r) => {
-                  const active = u.roles.includes(r.codigo);
-                  return (
-                    <button
-                      key={r.codigo}
-                      type="button"
-                      className={`btn btn-sm ${active ? 'btn-primary' : 'btn-secondary'}`}
-                      onClick={() => toggleUserRole(u, r.codigo)}
-                    >
-                      {r.codigo}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

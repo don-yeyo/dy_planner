@@ -16,7 +16,7 @@ import { useAuth } from '../config/AuthContext';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 
 export function Drawer({ isOpen, onClose }) {
-  const { user, isSystemsTeam, hasRole } = useAuth();
+  const { user, isSystemsTeam, canViewManagement, isSysadmin } = useAuth();
   useBodyScrollLock(isOpen);
 
   useEffect(() => {
@@ -40,30 +40,30 @@ export function Drawer({ isOpen, onClose }) {
     {
       title: 'General',
       items: [
-        { to: '/', label: 'Dashboard', icon: LayoutDashboard, show: true },
-        { to: '/portal', label: 'Mis Solicitudes', icon: Inbox, show: true },
+        { to: '/', label: 'Dashboard', icon: LayoutDashboard, show: canViewManagement },
+        { to: '/portal', label: 'Solicitudes', icon: Inbox, show: true },
         { to: '/nueva-solicitud', label: 'Nueva Solicitud', icon: PlusCircle, show: true }
       ]
     },
     {
       title: 'Soporte y Proyectos',
       items: [
-        { to: '/kanban', label: 'Tablero Kanban', icon: Columns3, show: isSystemsTeam },
-        { to: '/backlog', label: 'Backlog y Sprints', icon: Layers, show: isSystemsTeam },
-        { to: '/objetivos', label: 'Objetivos', icon: Target, show: isSystemsTeam }
+        { to: '/kanban', label: 'Tablero Kanban', icon: Columns3, show: canViewManagement },
+        { to: '/backlog', label: 'Backlog y Sprints', icon: Layers, show: canViewManagement },
+        { to: '/objetivos', label: 'Objetivos', icon: Target, show: canViewManagement }
       ]
     },
     {
       title: 'Gestión y Reportes',
       items: [
-        { to: '/informes', label: 'Informes y Gerencia', icon: BarChart3, show: isSystemsTeam }
+        { to: '/informes', label: 'Informes y Gerencia', icon: BarChart3, show: canViewManagement }
       ]
     },
     {
       title: 'Administración',
       items: [
-        { to: '/configuraciones', label: 'Configuraciones', icon: Settings, show: hasRole('sysadmin') },
-        { to: '/auditoria', label: 'Auditoría', icon: FileSearch, show: hasRole('sysadmin') }
+        { to: '/configuraciones', label: 'Configuraciones', icon: Settings, show: isSysadmin },
+        { to: '/auditoria', label: 'Auditoría', icon: FileSearch, show: isSystemsTeam }
       ]
     }
   ];

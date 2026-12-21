@@ -95,8 +95,9 @@ function SolicitudSimpleWizard({ catalogos, user, navigate, showAlert }) {
         area_id: areaId ? Number(areaId) : null,
         area_nombre: !areaId && areaNombre.trim() ? areaNombre.trim() : null,
         prioridad_usuario: prioridad,
+        equipo_sistemas: equipoDestino,
         datos_dinamicos_json: {
-          equipo_destino: equipoDestino === 'software' ? 'Software y Consultoría' : 'Hardware e Infraestructura',
+          equipo_destino: equipoDestino === 'software' ? 'Software y Consultoría' : 'Hardware, Redes e Infraestructura',
           tipo_necesidad: modalidad === 'proyecto' ? 'Proyecto nuevo' : 'Soporte / Ayuda'
         }
       });
@@ -158,7 +159,7 @@ function SolicitudSimpleWizard({ catalogos, user, navigate, showAlert }) {
                 onClick={() => setEquipoDestino('hardware')}
               >
                 <span className="choice-card-icon"><Cpu size={22} /></span>
-                <span className="choice-card-label">Hardware e Infraestructura</span>
+                <span className="choice-card-label">Hardware, Redes e Infraestructura</span>
               </button>
             </div>
           </div>
@@ -221,7 +222,7 @@ function SolicitudSimpleWizard({ catalogos, user, navigate, showAlert }) {
         <div className="simple-selection-bar">
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             <span className="badge badge-media">
-              {equipoDestino === 'software' ? 'Software y Consultoría' : 'Hardware e Infraestructura'}
+              {equipoDestino === 'software' ? 'Software y Consultoría' : 'Hardware, Redes e Infraestructura'}
             </span>
             <span className="badge badge-muted">
               {modalidad === 'proyecto' ? 'Proyecto nuevo' : 'Soporte / Ayuda'}
@@ -312,7 +313,7 @@ function SolicitudSimpleWizard({ catalogos, user, navigate, showAlert }) {
 }
 
 export function NuevaSolicitudPage() {
-  const { user, isSystemsTeam } = useAuth();
+  const { user, isSystemsTeam, activeTeam, userTeam } = useAuth();
   const { showAlert } = useDialog();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -331,6 +332,11 @@ export function NuevaSolicitudPage() {
   );
   const [padreId, setPadreId] = useState('');
   const [areaId, setAreaId] = useState('');
+  const [equipoSistemas, setEquipoSistemas] = useState(
+    activeTeam === 'hardware' || activeTeam === 'software'
+      ? activeTeam
+      : (userTeam || 'software')
+  );
   const [prioridadUsuario, setPrioridadUsuario] = useState('media');
   const [fechaNecesidad, setFechaNecesidad] = useState('');
   const [titulo, setTitulo] = useState('');
@@ -445,6 +451,7 @@ export function NuevaSolicitudPage() {
         descripcion,
         nivel_jerarquia: effectiveNivel,
         tipo_solicitud_id: Number(tipoId),
+        equipo_sistemas: equipoSistemas,
         area_id: areaId ? Number(areaId) : null,
         padre_id: effectiveNivel === 'subtarea' && padreId ? Number(padreId) : null,
         objetivo_id: objetivoParam ? Number(objetivoParam) : null,
@@ -548,6 +555,19 @@ export function NuevaSolicitudPage() {
               {catalogos.areas.map((a) => (
                 <option key={a.id} value={a.id}>{a.nombre}</option>
               ))}
+            </select>
+          </div>
+
+          <div className="form-field">
+            <label className="form-label" htmlFor="equipo-sistemas-select">Equipo destino *</label>
+            <select
+              id="equipo-sistemas-select"
+              className="form-control"
+              value={equipoSistemas}
+              onChange={(e) => setEquipoSistemas(e.target.value)}
+            >
+              <option value="software">Software y Consultoría (Desarrollo)</option>
+              <option value="hardware">Hardware, Redes e Infraestructura (Técnico)</option>
             </select>
           </div>
 
