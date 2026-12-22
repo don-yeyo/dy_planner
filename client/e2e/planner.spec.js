@@ -17,7 +17,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
       await expect(page.getByTestId('header-version')).toBeHidden();
       await expect(page.locator('.header-title')).toBeHidden();
     } else {
-      await expect(page.getByTestId('header-version')).toContainText('v1.1.0');
+      await expect(page.getByTestId('header-version')).toContainText('v1.2.0');
     }
     await expect(page.locator('.avatar-name')).toHaveCount(0);
     await expect(page.getByTestId('pending-approvals-badge')).toContainText('2');
@@ -38,7 +38,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
 
     // 3. Abrir Drawer, verificar bloqueo de scroll en html+body, botón circular .mode-toggle, footer y navegación
     await page.getByTestId('drawer-toggle-btn').click();
-    await expect(page.getByTestId('drawer-footer')).toContainText('v1.1.0');
+    await expect(page.getByTestId('drawer-footer')).toContainText('v1.2.0');
     await expect(page.getByTestId('drawer-close-btn')).toHaveClass(/mode-toggle/);
     const drawerScrollLocked = await page.evaluate(
       () => document.documentElement.style.overflow === 'hidden' && document.body.style.overflow === 'hidden'
@@ -263,7 +263,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.locator('.dy-login-container')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'DY Planner' })).toBeVisible();
     await expect(page.locator('.dy-login-container .btn-microsoft')).toBeVisible();
-    await expect(page.locator('.dy-login-version')).toContainText('1.1.0');
+    await expect(page.locator('.dy-login-version')).toContainText('1.2.0');
 
     await page.locator('.dy-login-theme-toggle').click();
     await expect(page.locator('body')).toHaveClass(/dark-theme/);

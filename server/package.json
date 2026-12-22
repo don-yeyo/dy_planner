@@ -1,6 +1,6 @@
 {
   "name": "dy-planner-server",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "API REST Express / Netlify Functions para DY Planner (Don Yeyo S.A.)",
   "main": "index.js",
   "type": "commonjs",
