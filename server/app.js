@@ -10,9 +10,13 @@ const { createStrictCorsOptions } = require('@don-yeyo/security-kit');
 
 const { version } = require('./package.json');
 const {
+  entraAuth,
   requireAuth,
   isDevImpersonationAllowed,
   signDevImpersonateToken,
+  isSysadminImpersonationEnabled,
+  isActorAllowedToImpersonate,
+  signSysadminImpersonateToken,
   resolveUserByIdentity
 } = require('./middleware/auth');
 const { errorHandler } = require('./middleware/errorHandler');
@@ -104,6 +108,71 @@ app.post('/api/dev/impersonate', async (req, res, next) => {
       provider: 'dev-impersonate'
     });
     return res.json({ token, user });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Simulación autenticada temporal en producción (requiere JWT real validado por Entra ID + flag + lista blanca/sysadmin)
+function requireImpersonationFlag(_req, res, next) {
+  if (!isSysadminImpersonationEnabled()) {
+    return res.status(404).json({ error: 'Endpoint no encontrado.' });
+  }
+  return next();
+}
+
+app.get('/api/impersonate/users', requireImpersonationFlag, entraAuth, async (req, res, next) => {
+  if (!isActorAllowedToImpersonate(req.currentUser)) {
+    return res.status(403).json({ error: 'No tenés permisos para simular usuarios.' });
+  }
+  try {
+    const users = await getRepository().listUsers();
+    const items = users
+      .filter((u) => u.activo)
+      .map((u) => ({
+        id: u.id,
+        email: u.email,
+        nombre: u.nombre,
+        area_nombre: u.area_nombre || null,
+        cargo: u.cargo || null,
+        roles: u.roles || []
+      }));
+    return res.json({ items });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.post('/api/impersonate', requireImpersonationFlag, entraAuth, async (req, res, next) => {
+  if (!isActorAllowedToImpersonate(req.currentUser)) {
+    return res.status(403).json({ error: 'No tenés permisos para simular usuarios.' });
+  }
+  try {
+    const repo = getRepository();
+    const rawEmail = req.body?.email ? String(req.body.email).trim().toLowerCase() : null;
+    const rawUserId = req.body?.user_id ? Number(req.body.user_id) : null;
+    const target = rawEmail
+      ? await repo.findUserByEmail(rawEmail)
+      : rawUserId
+        ? await repo.findUserById(rawUserId)
+        : null;
+
+    if (!target || !target.activo) {
+      return res.status(404).json({ error: 'Usuario activo no encontrado para simulación.' });
+    }
+
+    const token = signSysadminImpersonateToken(target.email, req.currentUser.email);
+    const resolved = await resolveUserByIdentity({
+      email: target.email,
+      provider: 'sysadmin-impersonate'
+    });
+    return res.json({
+      token,
+      user: {
+        ...resolved,
+        impersonated_by: req.currentUser.email
+      }
+    });
   } catch (err) {
     return next(err);
   }

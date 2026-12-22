@@ -143,6 +143,8 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 | `OBJETIVOS_ESTADOS` | Estados posibles para Objetivos separados por comas | `Pendiente, En Progreso, Standby, Bloqueado, En Pruebas, Completado, Descartado` |
 | `WORKFLOW_ENFORCE_TRANSITIONS` | Si es `true`, valida `workflow_transiciones` al cambiar estados (default `false` = libre) | `false` |
 | `COMMENT_EDIT_WINDOW_HOURS` | Ventana en horas para editar comentarios propios | `6` |
+| `ALLOW_SYSADMIN_IMPERSONATION` | Habilita simulación autenticada temporal en producción (requiere JWT real M365) | `false` |
+| `IMPERSONATION_ALLOWED_EMAILS` | Lista blanca CSV de emails autorizados a simular (vacío = solo rol `sysadmin`) | *(opcional)* |
 
 ### Frontend (`client/.env` — Solo variables públicas `VITE_*`)
 
@@ -158,6 +160,7 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 | `VITE_ENABLE_VERSION_CHECK` | Habilitar chequeo periódico de versión | `true` |
 | `VITE_VERSION_CHECK_INTERVAL` | Intervalo de chequeo en ms | `300000` |
 | `VITE_MOCK_AUTH` | Modo mock exclusivo en desarrollo Vite | `false` |
+| `VITE_ENABLE_USER_IMPERSONATION` | Muestra el selector "Simular usuario" en producción para cuentas autorizadas por el backend | `false` |
 | `VITE_VAPID_PUBLIC_KEY` | Clave pública VAPID para suscripción push | *(opcional)* |
 
 ---

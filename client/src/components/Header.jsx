@@ -146,7 +146,7 @@ export function Header({ onOpenDrawer, showDrawerButton = true }) {
                   <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{user.nombre}</div>
                   {isImpersonating && (
                     <span className="badge badge-alta" style={{ fontSize: '0.62rem', padding: '2px 5px' }} data-testid="dev-sim-badge">
-                      DEV SIM
+                      {import.meta.env.DEV ? 'DEV SIM' : 'SIMULANDO'}
                     </span>
                   )}
                 </div>
@@ -196,7 +196,7 @@ export function Header({ onOpenDrawer, showDrawerButton = true }) {
                 {devImpersonationEnabled && devUsers.length > 0 && (
                   <div style={{ marginBottom: 8, padding: 8, borderRadius: 8, border: '1px dashed var(--primary)', background: 'var(--surface-hover)' }}>
                     <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--primary)', marginBottom: 4 }}>
-                      Simular usuario (dev)
+                      {import.meta.env.DEV ? 'Simular usuario (dev)' : 'Simular usuario'}
                     </div>
                     <select
                       className="form-control"
@@ -217,6 +217,11 @@ export function Header({ onOpenDrawer, showDrawerButton = true }) {
                         </option>
                       ))}
                     </select>
+                    {user.impersonated_by && (
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: 4, marginBottom: isImpersonating ? 4 : 0 }}>
+                        Sesión real: {user.impersonated_by}
+                      </div>
+                    )}
                     {isImpersonating && (
                       <button
                         type="button"

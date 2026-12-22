@@ -44,6 +44,20 @@ export const plannerApi = {
   },
   listDevUsers: () => api.get('/dev/users').then((r) => r.data.items),
   impersonateDevUser: (payload) => api.post('/dev/impersonate', payload).then((r) => r.data),
+  listImpersonateUsers: (realToken) =>
+    axios
+      .get(`${baseURL}/impersonate/users`, {
+        headers: { Authorization: `Bearer ${realToken}` },
+        timeout: 25000
+      })
+      .then((r) => r.data.items),
+  impersonateProdUser: (payload, realToken) =>
+    axios
+      .post(`${baseURL}/impersonate`, payload, {
+        headers: { Authorization: `Bearer ${realToken}` },
+        timeout: 25000
+      })
+      .then((r) => r.data),
 
   listSolicitudes: (params = {}) => api.get('/solicitudes', { params }).then((r) => r.data.items),
   getSolicitud: (id) => api.get(`/solicitudes/${id}`).then((r) => r.data.solicitud),

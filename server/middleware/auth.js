@@ -25,6 +25,8 @@ const {
 
 const DEV_SIM_PREFIX = 'dev-sim.';
 const DEV_SIM_TTL_MS = 12 * 60 * 60 * 1000;
+const IMP_SIM_PREFIX = 'imp-sim.';
+const IMP_SIM_TTL_MS = 4 * 60 * 60 * 1000;
 
 function isLoopbackHost(value = '') {
   const clean = String(value || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -53,15 +55,38 @@ function isDevImpersonationAllowed(req) {
   return hostnameOk && ipOk;
 }
 
-function computeDevSimHmac(payloadB64) {
+function computePrefixedHmac(prefix, payloadB64) {
   const secret = process.env.APP_SECRET;
   if (!secret || String(secret).length < 16) {
-    throw new Error('APP_SECRET no configurado para firmar tokens de simulación dev.');
+    throw new Error('APP_SECRET no configurado para firmar tokens de simulación.');
   }
   return crypto
     .createHmac('sha256', secret)
-    .update(`${DEV_SIM_PREFIX}${payloadB64}`)
+    .update(`${prefix}${payloadB64}`)
     .digest('hex');
+}
+
+function isSysadminImpersonationEnabled() {
+  return (
+    process.env.ALLOW_SYSADMIN_IMPERSONATION === 'true' &&
+    Boolean(process.env.APP_SECRET && String(process.env.APP_SECRET).length >= 16)
+  );
+}
+
+function getImpersonationAllowedEmails() {
+  return String(process.env.IMPERSONATION_ALLOWED_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function isActorAllowedToImpersonate(actorUser) {
+  if (!actorUser || !actorUser.activo) return false;
+  const allowList = getImpersonationAllowedEmails();
+  if (allowList.length > 0) {
+    return allowList.includes(String(actorUser.email || '').trim().toLowerCase());
+  }
+  return Boolean(actorUser.es_sysadmin || actorUser.roles?.includes('sysadmin'));
 }
 
 function signDevImpersonateToken(email) {
@@ -72,7 +97,7 @@ function signDevImpersonateToken(email) {
     exp: Date.now() + DEV_SIM_TTL_MS
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const sigHex = computeDevSimHmac(payloadB64);
+  const sigHex = computePrefixedHmac(DEV_SIM_PREFIX, payloadB64);
   return `${DEV_SIM_PREFIX}${payloadB64}.${sigHex}`;
 }
 
@@ -88,7 +113,7 @@ function verifyDevImpersonateToken(token) {
   const providedSig = body.slice(dotIdx + 1);
   if (!/^[0-9a-f]{64}$/i.test(providedSig)) return null;
 
-  const expectedSig = computeDevSimHmac(payloadB64);
+  const expectedSig = computePrefixedHmac(DEV_SIM_PREFIX, payloadB64);
   const providedBuf = Buffer.from(providedSig, 'hex');
   const expectedBuf = Buffer.from(expectedSig, 'hex');
   if (providedBuf.length !== expectedBuf.length) return null;
@@ -97,6 +122,57 @@ function verifyDevImpersonateToken(token) {
   try {
     const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
     if (!parsed || typeof parsed.email !== 'string' || typeof parsed.exp !== 'number') return null;
+    if (Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function signSysadminImpersonateToken(targetEmail, actorEmail) {
+  const cleanTarget = String(targetEmail || '').trim().toLowerCase();
+  const cleanActor = String(actorEmail || '').trim().toLowerCase();
+  if (!cleanTarget || !cleanActor) {
+    throw new Error('Email destino y actor son requeridos para simulación.');
+  }
+  const payload = {
+    email: cleanTarget,
+    actor: cleanActor,
+    exp: Date.now() + IMP_SIM_TTL_MS
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sigHex = computePrefixedHmac(IMP_SIM_PREFIX, payloadB64);
+  return `${IMP_SIM_PREFIX}${payloadB64}.${sigHex}`;
+}
+
+function verifySysadminImpersonateToken(token) {
+  if (typeof token !== 'string' || !token.startsWith(IMP_SIM_PREFIX)) return null;
+  if (!process.env.APP_SECRET || String(process.env.APP_SECRET).length < 16) return null;
+
+  const body = token.slice(IMP_SIM_PREFIX.length);
+  const dotIdx = body.indexOf('.');
+  if (dotIdx <= 0) return null;
+
+  const payloadB64 = body.slice(0, dotIdx);
+  const providedSig = body.slice(dotIdx + 1);
+  if (!/^[0-9a-f]{64}$/i.test(providedSig)) return null;
+
+  const expectedSig = computePrefixedHmac(IMP_SIM_PREFIX, payloadB64);
+  const providedBuf = Buffer.from(providedSig, 'hex');
+  const expectedBuf = Buffer.from(expectedSig, 'hex');
+  if (providedBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(providedBuf, expectedBuf)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (
+      !parsed ||
+      typeof parsed.email !== 'string' ||
+      typeof parsed.actor !== 'string' ||
+      typeof parsed.exp !== 'number'
+    ) {
+      return null;
+    }
     if (Date.now() > parsed.exp) return null;
     return parsed;
   } catch {
@@ -193,6 +269,39 @@ async function requireAuth(req, res, next) {
       return next(err);
     }
   }
+  if (authHeader.startsWith(`Bearer ${IMP_SIM_PREFIX}`)) {
+    if (!isSysadminImpersonationEnabled()) {
+      return res.status(401).json({ error: 'Simulación de usuarios deshabilitada en este entorno.' });
+    }
+    const token = authHeader.slice('Bearer '.length).trim();
+    const payload = verifySysadminImpersonateToken(token);
+    if (!payload) {
+      return res.status(401).json({ error: 'Token de simulación inválido o expirado.' });
+    }
+    try {
+      const actor = await resolveUserByIdentity({
+        email: payload.actor,
+        provider: 'sysadmin-impersonate-actor'
+      });
+      if (!actor || !isActorAllowedToImpersonate(actor)) {
+        return res.status(403).json({ error: 'Tu cuenta ya no está autorizada para simular usuarios.' });
+      }
+      const target = await resolveUserByIdentity({
+        email: payload.email,
+        provider: 'sysadmin-impersonate'
+      });
+      if (!target) {
+        return res.status(401).json({ error: 'Usuario simulado inactivo o inexistente.' });
+      }
+      req.currentUser = {
+        ...target,
+        impersonated_by: actor.email
+      };
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  }
   return entraAuth(req, res, next);
 }
 
@@ -236,7 +345,13 @@ module.exports = {
   isDevImpersonationAllowed,
   signDevImpersonateToken,
   verifyDevImpersonateToken,
+  isSysadminImpersonationEnabled,
+  getImpersonationAllowedEmails,
+  isActorAllowedToImpersonate,
+  signSysadminImpersonateToken,
+  verifySysadminImpersonateToken,
   resolveUserByIdentity,
+  entraAuth,
   requireAuth,
   requireAnyRole,
   requireSystemsTeam,

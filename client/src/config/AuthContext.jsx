@@ -1,13 +1,14 @@
-import { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
 import { useMsal } from '@azure/msal-react';
 import { createMsalTokenGetter, attachBearerInterceptor } from '@don-yeyo/security-kit/client';
-import { api, plannerApi } from '../services/api';
+import { api, plannerApi, invalidateCatalogosCache } from '../services/api';
 import { loginRequest, isMsalConfigured } from './msalConfig';
 
 const AuthContext = createContext(null);
 
 const SYSTEMS_ROLES = ['sysadmin', 'software', 'hardware'];
 const DEV_IMPERSONATE_KEY = 'dy_dev_impersonate_token';
+const PROD_IMPERSONATE_KEY = 'dy_prod_impersonate_token';
 const ACTIVE_TEAM_KEY = 'dy_active_team';
 
 export const TEAMS_META = {
@@ -74,28 +75,69 @@ function writeDevToken(token) {
   }
 }
 
+function readProdSimToken() {
+  try {
+    return sessionStorage.getItem(PROD_IMPERSONATE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeProdSimToken(token) {
+  try {
+    if (token) sessionStorage.setItem(PROD_IMPERSONATE_KEY, token);
+    else sessionStorage.removeItem(PROD_IMPERSONATE_KEY);
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+}
+
 export function AuthProvider({ children }) {
   const { instance, accounts, inProgress } = useMsal();
+  const canTryProdImpersonation = import.meta.env.VITE_ENABLE_USER_IMPERSONATION === 'true';
+  const allowDevBypass = import.meta.env.DEV && import.meta.env.VITE_MOCK_AUTH === 'true';
+  const canTryDevImpersonation = import.meta.env.DEV && isLocalhostHost();
+
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [devImpersonationEnabled, setDevImpersonationEnabled] = useState(false);
   const [devUsers, setDevUsers] = useState([]);
-  const [isImpersonating, setIsImpersonating] = useState(() => Boolean(isLocalhostHost() && import.meta.env.DEV && readDevToken()));
+  const [isImpersonating, setIsImpersonating] = useState(() =>
+    Boolean((canTryDevImpersonation && readDevToken()) || (canTryProdImpersonation && readProdSimToken()))
+  );
   const [selectedTeam, setSelectedTeam] = useState(() => readStoredTeam());
 
-  const allowDevBypass = import.meta.env.DEV && import.meta.env.VITE_MOCK_AUTH === 'true';
-  const canTryDevImpersonation = import.meta.env.DEV && isLocalhostHost();
+  const msalTokenGetter = useMemo(
+    () =>
+      createMsalTokenGetter({
+        instance,
+        accounts,
+        loginRequest,
+        allowDevBypass
+      }),
+    [instance, accounts, allowDevBypass]
+  );
 
-  const loadProfile = useCallback(async () => {
+  const loadProfile = useCallback(async ({ allowRetryAfterClearingSim = true } = {}) => {
     try {
       setError('');
       const profile = await plannerApi.getMe();
       setUser(profile);
     } catch (err) {
+      const status = err?.response?.status;
       if (canTryDevImpersonation && readDevToken()) {
         writeDevToken('');
+        invalidateCatalogosCache();
         setIsImpersonating(false);
+      } else if (canTryProdImpersonation && readProdSimToken() && (status === 401 || status === 403)) {
+        writeProdSimToken('');
+        invalidateCatalogosCache();
+        setIsImpersonating(false);
+        if (allowRetryAfterClearingSim && accounts.length > 0) {
+          await loadProfile({ allowRetryAfterClearingSim: false });
+          return;
+        }
       }
       setUser(null);
       const msg = err?.response?.data?.error || err?.message || 'No se pudo validar tu sesión.';
@@ -103,37 +145,66 @@ export function AuthProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  }, [canTryDevImpersonation]);
+  }, [canTryDevImpersonation, canTryProdImpersonation, accounts.length]);
 
   useEffect(() => {
-    if (!canTryDevImpersonation) return;
     let active = true;
-    plannerApi.listDevUsers()
-      .then((items) => {
-        if (!active) return;
-        setDevUsers(Array.isArray(items) ? items : []);
-        setDevImpersonationEnabled(true);
-      })
-      .catch(() => {
-        if (!active) return;
+    if (canTryDevImpersonation) {
+      plannerApi.listDevUsers()
+        .then((items) => {
+          if (!active) return;
+          setDevUsers(Array.isArray(items) ? items : []);
+          setDevImpersonationEnabled(true);
+        })
+        .catch(() => {
+          if (!active) return;
+          setDevUsers([]);
+          setDevImpersonationEnabled(false);
+        });
+      return () => { active = false; };
+    }
+
+    if (canTryProdImpersonation && inProgress === 'none') {
+      if (accounts.length === 0) {
+        writeProdSimToken('');
+        setIsImpersonating(false);
         setDevUsers([]);
         setDevImpersonationEnabled(false);
-      });
+        return () => { active = false; };
+      }
+
+      msalTokenGetter()
+        .then((realToken) => {
+          if (!realToken) throw new Error('Sin token real');
+          return plannerApi.listImpersonateUsers(realToken);
+        })
+        .then((items) => {
+          if (!active) return;
+          setDevUsers(Array.isArray(items) ? items : []);
+          setDevImpersonationEnabled(true);
+        })
+        .catch(() => {
+          if (!active) return;
+          writeProdSimToken('');
+          setIsImpersonating(false);
+          setDevUsers([]);
+          setDevImpersonationEnabled(false);
+        });
+      return () => { active = false; };
+    }
+
     return () => { active = false; };
-  }, [canTryDevImpersonation]);
+  }, [canTryDevImpersonation, canTryProdImpersonation, accounts.length, inProgress, msalTokenGetter]);
 
   useEffect(() => {
-    const msalTokenGetter = createMsalTokenGetter({
-      instance,
-      accounts,
-      loginRequest,
-      allowDevBypass
-    });
-
     const tokenGetter = async () => {
       if (canTryDevImpersonation) {
         const simToken = readDevToken();
         if (simToken) return simToken;
+      }
+      if (canTryProdImpersonation && accounts.length > 0) {
+        const prodSimToken = readProdSimToken();
+        if (prodSimToken) return prodSimToken;
       }
       return msalTokenGetter();
     };
@@ -142,7 +213,7 @@ export function AuthProvider({ children }) {
     return () => {
       if (typeof detach === 'function') detach();
     };
-  }, [instance, accounts, allowDevBypass, canTryDevImpersonation]);
+  }, [msalTokenGetter, accounts.length, canTryDevImpersonation, canTryProdImpersonation]);
 
   useEffect(() => {
     if (inProgress !== 'none') return;
@@ -170,17 +241,27 @@ export function AuthProvider({ children }) {
   };
 
   const impersonateUser = async (emailOrId) => {
-    if (!canTryDevImpersonation) return;
+    if (!canTryDevImpersonation && !(canTryProdImpersonation && accounts.length > 0)) return;
     setLoading(true);
     setError('');
     try {
       const payload = typeof emailOrId === 'number' ? { user_id: emailOrId } : { email: emailOrId };
-      const { token, user: simulatedUser } = await plannerApi.impersonateDevUser(payload);
-      writeDevToken(token);
-      setIsImpersonating(true);
-      setUser(simulatedUser);
+      if (canTryDevImpersonation) {
+        const { token, user: simulatedUser } = await plannerApi.impersonateDevUser(payload);
+        writeDevToken(token);
+        invalidateCatalogosCache();
+        setIsImpersonating(true);
+        setUser(simulatedUser);
+      } else {
+        const realToken = await msalTokenGetter();
+        const { token, user: simulatedUser } = await plannerApi.impersonateProdUser(payload, realToken);
+        writeProdSimToken(token);
+        invalidateCatalogosCache();
+        setIsImpersonating(true);
+        setUser(simulatedUser);
+      }
     } catch (err) {
-      setError(err?.response?.data?.error || err?.message || 'No se pudo iniciar la simulación dev.');
+      setError(err?.response?.data?.error || err?.message || 'No se pudo iniciar la simulación de usuario.');
     } finally {
       setLoading(false);
     }
@@ -188,10 +269,12 @@ export function AuthProvider({ children }) {
 
   const clearImpersonation = async () => {
     writeDevToken('');
+    writeProdSimToken('');
+    invalidateCatalogosCache();
     setIsImpersonating(false);
     if (accounts.length > 0 || allowDevBypass) {
       setLoading(true);
-      await loadProfile();
+      await loadProfile({ allowRetryAfterClearingSim: false });
     } else {
       setUser(null);
     }
@@ -199,6 +282,8 @@ export function AuthProvider({ children }) {
 
   const logout = async () => {
     writeDevToken('');
+    writeProdSimToken('');
+    invalidateCatalogosCache();
     setIsImpersonating(false);
     setUser(null);
     if (accounts.length > 0) {

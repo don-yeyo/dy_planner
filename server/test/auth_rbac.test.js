@@ -268,3 +268,105 @@ test('Bypass dev de impersonación en localhost: lista usuarios, firma HMAC vál
     server.close();
   }
 });
+
+test('Simulación autenticada (imp-sim.) controlada por ALLOW_SYSADMIN_IMPERSONATION e IMPERSONATION_ALLOWED_EMAILS', async () => {
+  const repo = new MemoryRepository();
+  setRepositoryForTests(repo);
+  const server = app.listen(0);
+
+  const prevFlag = process.env.ALLOW_SYSADMIN_IMPERSONATION;
+  const prevEmails = process.env.IMPERSONATION_ALLOWED_EMAILS;
+  const prevMockEmail = process.env.DEV_MOCK_USER_EMAIL;
+  const prevEnv = process.env.NODE_ENV;
+  try {
+    // 1. Apagada => 404
+    process.env.ALLOW_SYSADMIN_IMPERSONATION = 'false';
+    delete process.env.IMPERSONATION_ALLOWED_EMAILS;
+    const offList = await request(server, 'GET', '/api/impersonate/users');
+    assert.equal(offList.status, 404);
+    const offPost = await request(server, 'POST', '/api/impersonate', {}, { email: 'operario@donyeyo.com.ar' });
+    assert.equal(offPost.status, 404);
+
+    // 2. Encendida pero sin token => 401
+    process.env.ALLOW_SYSADMIN_IMPERSONATION = 'true';
+    const noAuth = await request(server, 'GET', '/api/impersonate/users');
+    assert.equal(noAuth.status, 401);
+
+    // 3. Usuario no sysadmin y no en lista blanca => 403
+    process.env.DEV_MOCK_USER_EMAIL = 'operario@donyeyo.com.ar';
+    process.env.IMPERSONATION_ALLOWED_EMAILS = '';
+    const opListDenied = await request(server, 'GET', '/api/impersonate/users', {
+      Authorization: 'Bearer DEV_LOCAL_TOKEN'
+    });
+    assert.equal(opListDenied.status, 403);
+
+    process.env.IMPERSONATION_ALLOWED_EMAILS = 'gabriel@donyeyo.com.ar';
+    const opListDenied2 = await request(server, 'GET', '/api/impersonate/users', {
+      Authorization: 'Bearer DEV_LOCAL_TOKEN'
+    });
+    assert.equal(opListDenied2.status, 403);
+
+    // 4. Sysadmin con lista blanca vacía => 200 y emite token imp-sim.
+    process.env.DEV_MOCK_USER_EMAIL = 'gabriel@donyeyo.com.ar';
+    process.env.IMPERSONATION_ALLOWED_EMAILS = '';
+    const adminList = await request(server, 'GET', '/api/impersonate/users', {
+      Authorization: 'Bearer DEV_LOCAL_TOKEN'
+    });
+    assert.equal(adminList.status, 200);
+    assert.ok(adminList.body.items.length >= 2);
+
+    const impRes = await request(
+      server,
+      'POST',
+      '/api/impersonate',
+      { Authorization: 'Bearer DEV_LOCAL_TOKEN' },
+      { email: 'operario@donyeyo.com.ar' }
+    );
+    assert.equal(impRes.status, 200);
+    assert.ok(impRes.body.token.startsWith('imp-sim.'));
+    assert.equal(impRes.body.user.email, 'operario@donyeyo.com.ar');
+    assert.equal(impRes.body.user.impersonated_by, 'gabriel@donyeyo.com.ar');
+
+    // 5. El token imp-sim. funciona incluso con NODE_ENV=production
+    process.env.NODE_ENV = 'production';
+    const simMe = await request(server, 'GET', '/api/me', {
+      Authorization: `Bearer ${impRes.body.token}`
+    });
+    assert.equal(simMe.status, 200);
+    assert.equal(simMe.body.user.email, 'operario@donyeyo.com.ar');
+    assert.equal(simMe.body.user.impersonated_by, 'gabriel@donyeyo.com.ar');
+
+    // 6. Si el actor sale de IMPERSONATION_ALLOWED_EMAILS, el token se revoca inmediatamente (403)
+    process.env.IMPERSONATION_ALLOWED_EMAILS = 'otro@donyeyo.com.ar';
+    const revokedByList = await request(server, 'GET', '/api/me', {
+      Authorization: `Bearer ${impRes.body.token}`
+    });
+    assert.equal(revokedByList.status, 403);
+
+    // 7. Si se apaga ALLOW_SYSADMIN_IMPERSONATION, el token se revoca inmediatamente (401)
+    process.env.ALLOW_SYSADMIN_IMPERSONATION = 'false';
+    const revokedByFlag = await request(server, 'GET', '/api/me', {
+      Authorization: `Bearer ${impRes.body.token}`
+    });
+    assert.equal(revokedByFlag.status, 401);
+
+    // 8. Lista blanca explícita habilita al email incluido
+    process.env.NODE_ENV = 'development';
+    process.env.ALLOW_SYSADMIN_IMPERSONATION = 'true';
+    process.env.DEV_MOCK_USER_EMAIL = 'operario@donyeyo.com.ar';
+    process.env.IMPERSONATION_ALLOWED_EMAILS = 'operario@donyeyo.com.ar';
+    const allowedByEmail = await request(server, 'GET', '/api/impersonate/users', {
+      Authorization: 'Bearer DEV_LOCAL_TOKEN'
+    });
+    assert.equal(allowedByEmail.status, 200);
+  } finally {
+    process.env.NODE_ENV = prevEnv;
+    if (prevFlag === undefined) delete process.env.ALLOW_SYSADMIN_IMPERSONATION;
+    else process.env.ALLOW_SYSADMIN_IMPERSONATION = prevFlag;
+    if (prevEmails === undefined) delete process.env.IMPERSONATION_ALLOWED_EMAILS;
+    else process.env.IMPERSONATION_ALLOWED_EMAILS = prevEmails;
+    if (prevMockEmail === undefined) delete process.env.DEV_MOCK_USER_EMAIL;
+    else process.env.DEV_MOCK_USER_EMAIL = prevMockEmail;
+    server.close();
+  }
+});
