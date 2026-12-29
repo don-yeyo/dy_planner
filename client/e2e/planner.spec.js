@@ -88,12 +88,16 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
       await page.getByRole('button', { name: /Gabriel Tonelli/i }).first().click();
       await expect(page.locator('td select.form-control')).toBeVisible();
       await page.locator('td select.form-control').blur();
-      // Enviar un comentario desde el chat inline y verificar edición inline (< 6hs)
-      await nested1.getByLabel('Escribir comentario').fill('Seguimiento **confirmado**');
+      // Enviar un comentario desde el editor enriquecido inline y verificar edición inline (< 6hs)
+      await nested1.getByLabel('Escribir comentario').click();
+      await page.keyboard.type('Seguimiento confirmado');
       await nested1.getByTestId('send-comment-1').click();
-      await expect(nested1).toContainText('confirmado');
+      await expect(nested1).toContainText('Seguimiento confirmado');
       await nested1.getByTestId('edit-comment-3').click();
-      await nested1.getByLabel('Editar comentario').fill('Avance inicial actualizado');
+      const editSurface = nested1.getByLabel('Editar comentario');
+      await editSurface.click();
+      await page.keyboard.press('Control+A');
+      await page.keyboard.type('Avance inicial actualizado');
       await nested1.getByTestId('save-edit-comment-3').click();
       await expect(nested1).toContainText('Avance inicial actualizado');
       await expect(nested1).toContainText('(editado)');
@@ -153,7 +157,12 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.getByRole('heading', { name: 'Tablero', exact: true })).toBeVisible();
     await expect(page.getByTestId('kanban-board')).toBeVisible();
     await expect(page.getByLabel('Filtrar por asignado')).toBeVisible();
-    await expect(page.getByTestId('kanban-card-10')).toHaveCount(0); // Épica oculta en Kanban
+    await expect(page.getByTestId('kanban-card-10')).toHaveCount(0); // Épica oculta por defecto en Tablero
+    await expect(page.getByLabel('Filtrar por sprint')).toContainText('Sin sprint (Backlog)');
+    await page.getByTestId('kanban-toggle-epicas').check();
+    await expect(page.getByTestId('kanban-card-10')).toBeVisible(); // Épica visible al activar switch
+    await page.getByTestId('kanban-toggle-epicas').uncheck();
+    await expect(page.getByTestId('kanban-card-10')).toHaveCount(0);
     await expect(page.getByTestId('kanban-epic-badge-1')).toContainText('DY-0010');
     await expect(page.getByTestId('kanban-subtask-counter-1')).toContainText('1/2');
     if (!isMobile) {
@@ -180,6 +189,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.getByTestId('solicitud-detail-modal')).toBeVisible();
     await expect(page.getByTestId('solicitud-detail-modal')).toContainText('Prioridad solicitante');
     await expect(page.getByTestId('subtareas-checklist')).toBeVisible();
+    await expect(page.getByTestId('subtareas-panel')).toBeVisible();
     // Hacer clic fuera del modal (backdrop) NO debe cerrarlo
     await page.locator('.modal-overlay').click({ position: { x: 8, y: 8 } });
     await expect(page.getByTestId('solicitud-detail-modal')).toBeVisible();
@@ -347,10 +357,11 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(activeList.getByText('Consulta permisos carpeta compartida')).toBeVisible();
     await expect(page.getByText('Implementación Portal DY Planner')).toHaveCount(0);
 
-    // Navegar a enlace directo de tracking
+    // Navegar a enlace directo de tracking y verificar relaciones visibles para solicitante
     await page.goto('/tracking/1');
     await expect(page.getByTestId('tracking-page')).toBeVisible();
     await expect(page.getByText('Implementación Portal DY Planner')).toBeVisible();
+    await expect(page.getByTestId('relaciones-list')).toContainText('DY-0002');
     await expect(page.getByTestId('comment-thread-1')).toContainText('Consulta inicial histórica');
     await expect(page.locator('body')).not.toContainText('T12:31:09.000Z');
   });

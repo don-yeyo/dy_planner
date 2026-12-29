@@ -406,3 +406,118 @@ test('Zona de Peligro (reset-operativo): solo sysadmin, exige "vaciar", dependen
   assert.equal(resetAudit.usuario_actor, gab.email);
   assert.equal(resetAudit.datos_nuevos_json?.auditoria_preservada, true);
 });
+
+test('Tablero Kanban incluye tareas/subtareas sin sprint, soporta sprint_id=none e incluir_epicas', async () => {
+  const repo = new MemoryRepository();
+  setRepositoryForTests(repo);
+  const gab = { ...(await repo.findUserByEmail('gabriel@donyeyo.com.ar')), roles: ['software', 'sysadmin'], es_sysadmin: true, es_gerencia: false, es_equipo_sistemas: true, equipo_sistemas: 'software', rol_base: 'software' };
+
+  const { solicitud: tareaSinSprint } = await repo.createSolicitud({
+    titulo: 'Tarea sin sprint visible en Kanban',
+    descripcion: '<p>Debe verse sin sprint</p>',
+    nivel_jerarquia: 'tarea',
+    equipo_sistemas: 'software',
+    sprint_id: null
+  }, gab);
+
+  const boardDefault = await repo.getKanbanData({ equipo_sistemas: 'software' }, gab);
+  const allDefaultIds = boardDefault.columnas.flatMap((c) => c.items.map((i) => i.id));
+  assert.ok(allDefaultIds.includes(tareaSinSprint.id));
+
+  const boardNoSprint = await repo.getKanbanData({ equipo_sistemas: 'software', sprint_id: 'none' }, gab);
+  const noSprintItems = boardNoSprint.columnas.flatMap((c) => c.items);
+  assert.ok(noSprintItems.some((i) => i.id === tareaSinSprint.id));
+  assert.ok(noSprintItems.every((i) => !i.sprint_id));
+
+  const { solicitud: epica } = await repo.createSolicitud({
+    titulo: 'Épica Kanban toggle',
+    descripcion: '<p>Épica visible con switch</p>',
+    nivel_jerarquia: 'epica',
+    equipo_sistemas: 'software'
+  }, gab);
+
+  const boardNoEpicas = await repo.getKanbanData({ equipo_sistemas: 'software', incluir_epicas: false }, gab);
+  assert.ok(!boardNoEpicas.columnas.flatMap((c) => c.items.map((i) => i.id)).includes(epica.id));
+
+  const boardWithEpicas = await repo.getKanbanData({ equipo_sistemas: 'software', incluir_epicas: true }, gab);
+  assert.ok(boardWithEpicas.columnas.flatMap((c) => c.items.map((i) => i.id)).includes(epica.id));
+});
+
+test('Checklist independiente (solicitud_checklist), subtarea completa y sanitización HTML en novedades', async () => {
+  const repo = new MemoryRepository();
+  setRepositoryForTests(repo);
+  const gab = { ...(await repo.findUserByEmail('gabriel@donyeyo.com.ar')), roles: ['software', 'sysadmin'], es_sysadmin: true, es_gerencia: false, es_equipo_sistemas: true, equipo_sistemas: 'software', rol_base: 'software' };
+
+  const { solicitud: tarea } = await repo.createSolicitud({
+    titulo: 'Tarea con checklist y subtarea',
+    descripcion: '<p>Principal</p>',
+    nivel_jerarquia: 'tarea',
+    equipo_sistemas: 'software'
+  }, gab);
+
+  const chk1 = await repo.addChecklistItem(tarea.id, { texto: 'Revisar esquema' }, gab);
+  assert.equal(chk1.completado, false);
+  const chk1Upd = await repo.updateChecklistItem(tarea.id, chk1.id, { completado: true }, gab);
+  assert.equal(chk1Upd.completado, true);
+
+  const detail = await repo.getSolicitudById(tarea.id, gab);
+  assert.equal(detail.checklist_total, 1);
+  assert.equal(detail.checklist_completados, 1);
+  assert.equal(detail.checklist.length, 1);
+
+  const deletedChk = await repo.deleteChecklistItem(tarea.id, chk1.id, gab);
+  assert.equal(deletedChk, true);
+
+  const { solicitud: sub } = await repo.createSolicitud({
+    titulo: 'Subtarea completa hija',
+    descripcion: '<p>Detalle completo de la subtarea</p>',
+    nivel_jerarquia: 'subtarea',
+    padre_id: tarea.id,
+    asignado_a_id: gab.id,
+    equipo_sistemas: 'software'
+  }, gab);
+  assert.equal(sub.padre_id, tarea.id);
+  assert.equal(sub.asignado_a_id, gab.id);
+
+  const nov = await repo.addNovedad(sub.id, {
+    tipo_novedad: 'avance',
+    contenido: '<p>Ok</p><img data-adjunto-id="12" src="javascript:alert(1)" onerror="alert(1)" alt="Captura" /><script>alert(1)</script>'
+  }, gab);
+  assert.ok(nov.contenido.includes('<img data-adjunto-id="12" alt="Captura" />'));
+  assert.ok(!nov.contenido.includes('<script'));
+  assert.ok(!nov.contenido.includes('onerror'));
+});
+
+test('Relaciones visibles en listSolicitudes y getSolicitudById con puede_ver_destino para usuarios externos', async () => {
+  const repo = new MemoryRepository();
+  setRepositoryForTests(repo);
+  const gab = { ...(await repo.findUserByEmail('gabriel@donyeyo.com.ar')), roles: ['software', 'sysadmin'], es_sysadmin: true, es_gerencia: false, es_equipo_sistemas: true, equipo_sistemas: 'software', rol_base: 'software' };
+  const op = { ...(await repo.findUserByEmail('operario@donyeyo.com.ar')), roles: ['solicitante'], es_sysadmin: false, es_gerencia: false, es_equipo_sistemas: false, rol_base: 'solicitante' };
+
+  const { solicitud: solOp } = await repo.createSolicitud({
+    titulo: 'Solicitud visible del operario',
+    descripcion: 'Pedido propio del operario',
+    nivel_jerarquia: 'solicitud'
+  }, op);
+  const { solicitud: solInterna } = await repo.createSolicitud({
+    titulo: 'Tarea interna de Sistemas',
+    descripcion: 'Trabajo interno sin acceso directo del operario',
+    nivel_jerarquia: 'tarea',
+    equipo_sistemas: 'software'
+  }, gab);
+
+  await repo.addRelacion(solOp.id, solInterna.id, 'es_bloqueada_por', gab);
+
+  const detailOp = await repo.getSolicitudById(solOp.id, op);
+  assert.equal(detailOp.relaciones.length, 1);
+  assert.equal(detailOp.relaciones[0].destino_codigo, solInterna.codigo);
+  assert.equal(detailOp.relaciones[0].puede_ver_destino, false);
+
+  const listOp = await repo.listSolicitudes({}, op);
+  const foundOp = listOp.find((s) => s.id === solOp.id);
+  assert.equal(foundOp.relaciones.length, 1);
+  assert.equal(foundOp.relaciones[0].puede_ver_destino, false);
+
+  const detailGab = await repo.getSolicitudById(solOp.id, gab);
+  assert.equal(detailGab.relaciones[0].puede_ver_destino, true);
+});

@@ -161,7 +161,7 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
   const kanban = await repo.getKanbanData();
   const colEnProgreso = kanban.columnas.find((c) => c.id === 4);
   assert.equal(colEnProgreso.items[0].id, solicitud.id);
-  assert.ok(kanban.columnas.every((col) => col.items.every((it) => it.nivel_jerarquia === 'tarea')));
+  assert.ok(kanban.columnas.every((col) => col.items.every((it) => ['tarea', 'subtarea'].includes(it.nivel_jerarquia))));
 
   // Reordenamiento Backlog / Sprint (mover ítem a Sprint 1 en posición inicial)
   await repo.reorderBacklogGroup({ sprint_id: 1, ordered_ids: [subOk.id, 2, 1], moved_solicitud_id: subOk.id }, actorGabriel);

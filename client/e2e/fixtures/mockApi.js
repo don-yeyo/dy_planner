@@ -243,12 +243,30 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       cantidad_novedades: 3,
       subtareas_total: 2,
       subtareas_completadas: 1,
+      checklist_total: 2,
+      checklist_completados: 1,
+      checklist: [
+        { id: 1, solicitud_id: 1, texto: 'Configurar SSO', completado: true, orden: 1 },
+        { id: 2, solicitud_id: 1, texto: 'Validar métricas', completado: false, orden: 2 }
+      ],
       datos_dinamicos_json: { sistema_afectado: 'DY Shigma' },
       subtareas: [
-        { id: 101, codigo: 'DY-0101', nivel_jerarquia: 'subtarea', padre_id: 1, titulo: 'Configurar SSO', estado_id: 7, estado_es_final: true },
-        { id: 102, codigo: 'DY-0102', nivel_jerarquia: 'subtarea', padre_id: 1, titulo: 'Validar métricas', estado_id: 4, estado_es_final: false }
+        { id: 101, codigo: 'DY-0101', nivel_jerarquia: 'subtarea', padre_id: 1, titulo: 'Configurar SSO', estado_id: 7, estado_nombre: 'Resuelta / Cerrada', estado_color: '#10b981', estado_es_final: true, prioridad_usuario: 'media', asignado_nombre: 'Gabriel Tonelli', cantidad_novedades: 1 },
+        { id: 102, codigo: 'DY-0102', nivel_jerarquia: 'subtarea', padre_id: 1, titulo: 'Validar métricas', estado_id: 4, estado_nombre: 'En Progreso', estado_color: '#2563eb', estado_es_final: false, prioridad_usuario: 'media', asignado_nombre: 'Martín Gómez', cantidad_novedades: 0 }
       ],
-      relaciones: [],
+      relaciones: [
+        {
+          id: 1,
+          solicitud_origen_id: 1,
+          solicitud_destino_id: 2,
+          tipo_relacion: 'relacionada_con',
+          destino_codigo: 'DY-0002',
+          destino_titulo: 'Consulta permisos carpeta compartida',
+          destino_estado_nombre: 'Nueva',
+          destino_estado_color: '#64748b',
+          puede_ver_destino: true
+        }
+      ],
       novedades: [
         { id: 1, autor_id: 5, tipo_novedad: 'mensaje_usuario', visibilidad: 'publica', autor_nombre: 'Ana Martínez', contenido: 'Consulta inicial histórica', horas_hombre: 0, creado_en: '2026-12-16T12:15:00.000Z', actualizado_en: '2026-12-16T12:15:00.000Z', adjuntos: [] },
         { id: 2, autor_id: 1, tipo_novedad: 'avance', visibilidad: 'publica', autor_nombre: 'Gabriel Tonelli', contenido: 'Avance con **negrita** y __subrayado__', horas_hombre: 2, creado_en: new Date().toISOString(), actualizado_en: new Date().toISOString(), adjuntos: [] },
@@ -655,12 +673,53 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       });
       return route.fulfill({ json: { ok: true } });
     }
+    const chkCreateMatch = path.match(/^\/solicitudes\/(\d+)\/checklist$/);
+    if (chkCreateMatch && method === 'POST') {
+      const body = req.postDataJSON() || {};
+      const found = solicitudes.find((s) => s.id === Number(chkCreateMatch[1]));
+      const item = { id: Date.now(), solicitud_id: Number(chkCreateMatch[1]), texto: body.texto, completado: false, orden: (found?.checklist?.length || 0) + 1 };
+      if (found) {
+        found.checklist = [...(found.checklist || []), item];
+        found.checklist_total = found.checklist.length;
+      }
+      return route.fulfill({ status: 201, json: { item } });
+    }
+    const chkItemMatch = path.match(/^\/solicitudes\/(\d+)\/checklist\/(\d+)$/);
+    if (chkItemMatch && method === 'PATCH') {
+      const body = req.postDataJSON() || {};
+      const found = solicitudes.find((s) => s.id === Number(chkItemMatch[1]));
+      const item = found?.checklist?.find((c) => c.id === Number(chkItemMatch[2]));
+      if (item) {
+        if (body.texto !== undefined) item.texto = body.texto;
+        if (body.completado !== undefined) item.completado = Boolean(body.completado);
+        found.checklist_completados = found.checklist.filter((c) => c.completado).length;
+      }
+      return route.fulfill({ json: { item } });
+    }
+    if (chkItemMatch && method === 'DELETE') {
+      const found = solicitudes.find((s) => s.id === Number(chkItemMatch[1]));
+      if (found?.checklist) {
+        found.checklist = found.checklist.filter((c) => c.id !== Number(chkItemMatch[2]));
+        found.checklist_total = found.checklist.length;
+        found.checklist_completados = found.checklist.filter((c) => c.completado).length;
+      }
+      return route.fulfill({ json: { ok: true } });
+    }
+
     if (path === '/kanban') {
-      let cards = solicitudes.filter((s) => s.nivel_jerarquia === 'tarea');
+      const incEpicas = url.searchParams.get('incluir_epicas') === '1' || url.searchParams.get('incluir_epicas') === 'true';
+      const allowed = incEpicas ? new Set(['tarea', 'subtarea', 'epica']) : new Set(['tarea', 'subtarea']);
+      let cards = solicitudes.filter((s) => allowed.has(s.nivel_jerarquia));
+      const sprintParam = url.searchParams.get('sprint_id');
       const asigParam = url.searchParams.get('asignado_a_id');
       const eqParam = url.searchParams.get('equipo_sistemas');
       if (eqParam && (eqParam === 'software' || eqParam === 'hardware')) {
         cards = cards.filter((s) => (s.equipo_sistemas || 'software') === eqParam);
+      }
+      if (sprintParam === 'none' || sprintParam === 'sin_sprint') {
+        cards = cards.filter((s) => !s.sprint_id);
+      } else if (sprintParam) {
+        cards = cards.filter((s) => String(s.sprint_id) === String(sprintParam));
       }
       if (asigParam === 'none') cards = cards.filter((s) => !s.asignado_a_id);
       else if (asigParam) cards = cards.filter((s) => String(s.asignado_a_id) === String(asigParam));
