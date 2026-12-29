@@ -929,7 +929,7 @@ class MysqlRepository {
               sp.nombre AS sprint_nombre,
               obj.titulo AS objetivo_titulo,
               ep.codigo AS epica_codigo, ep.titulo AS epica_titulo,
-              pa.codigo AS padre_codigo,
+              pa.codigo AS padre_codigo, pa.titulo AS padre_titulo,
               (SELECT COUNT(*) FROM ${tbl('solicitudes')} sub WHERE sub.padre_id = s.id) AS cantidad_subtareas,
               (SELECT COUNT(*) FROM ${tbl('solicitudes')} sub WHERE sub.padre_id = s.id AND sub.nivel_jerarquia = 'subtarea') AS subtareas_total,
               (SELECT COUNT(*) FROM ${tbl('solicitudes')} sub INNER JOIN ${tbl('workflow_estados')} swe ON swe.id = sub.estado_id WHERE sub.padre_id = s.id AND sub.nivel_jerarquia = 'subtarea' AND swe.es_final = 1) AS subtareas_completadas,
@@ -1044,7 +1044,7 @@ class MysqlRepository {
       clauses.push('s.asignado_a_id = ?');
       params.push(Number(filters.asignado_a_id));
     }
-    if (filters.sprint_id === 'none') { clauses.push('s.sprint_id IS NULL'); }
+    if (filters.sprint_id === 'none' || filters.sprint_id === 'sin_sprint') { clauses.push('s.sprint_id IS NULL'); }
     else if (filters.sprint_id) { clauses.push('s.sprint_id = ?'); params.push(Number(filters.sprint_id)); }
     if (filters.epica_id) { clauses.push('s.epica_id = ?'); params.push(Number(filters.epica_id)); }
     if (filters.prioridad_usuario) { clauses.push('s.prioridad_usuario = ?'); params.push(filters.prioridad_usuario); }
@@ -2497,16 +2497,17 @@ class MysqlRepository {
     }, { transactional: true });
   }
 
-  async getKanbanData({ sprint_id = null, tipo_solicitud_id = null, asignado_a_id = null, equipo_sistemas = null, q = '' } = {}, currentUser = null) {
+  async getKanbanData({ sprint_id = null, tipo_solicitud_id = null, asignado_a_id = null, equipo_sistemas = null, incluir_epicas = false, q = '' } = {}, currentUser = null) {
     const team = resolveEffectiveTeam(currentUser, equipo_sistemas);
     const [cols] = await getPool().query(`SELECT * FROM ${tbl('workflow_estados')} WHERE visible_en_kanban = 1 ORDER BY orden ASC`);
+    const niveles = incluir_epicas ? 'tarea,subtarea,epica' : 'tarea,subtarea';
     const items = await this.listSolicitudes(
       {
         sprint_id,
         tipo_solicitud_id,
         asignado_a_id,
         q,
-        nivel_jerarquia: 'tarea',
+        niveles,
         equipo_sistemas: team || undefined,
         solo_mi_equipo: Boolean(team),
         incluir_novedades: false

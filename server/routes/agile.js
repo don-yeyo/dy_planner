@@ -77,6 +77,7 @@ router.get('/kanban', requireAuth, requireManagementViewer, async (req, res, nex
       tipo_solicitud_id: req.query.tipo_solicitud_id || null,
       asignado_a_id: req.query.asignado_a_id || null,
       equipo_sistemas: req.query.equipo_sistemas || null,
+      incluir_epicas: req.query.incluir_epicas === '1' || req.query.incluir_epicas === 'true',
       q: req.query.q || ''
     }, req.currentUser);
     res.json(board);

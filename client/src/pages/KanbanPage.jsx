@@ -3,7 +3,7 @@ import { ArrowRight, ChevronLeft, ChevronRight, Lock, CheckSquare } from 'lucide
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
-import { PriorityBadge } from '../components/Badges';
+import { PriorityBadge, NivelBadge } from '../components/Badges';
 import { PrioritySelect } from '../components/PrioritySelect';
 import { UserAvatar } from '../components/UserAvatar';
 import { SolicitudDetailModal } from '../components/SolicitudDetailModal';
@@ -16,6 +16,7 @@ export function KanbanPage() {
   const [catalogos, setCatalogos] = useState(null);
   const [sprintId, setSprintId] = useState('');
   const [asignadoId, setAsignadoId] = useState('');
+  const [incluirEpicas, setIncluirEpicas] = useState(false);
   const [q, setQ] = useState('');
 
   const [draggedCard, setDraggedCard] = useState(null); // { id, estadoId, index }
@@ -64,12 +65,18 @@ export function KanbanPage() {
   const loadBoard = useCallback(async () => {
     const teamParam = activeTeam && activeTeam !== 'todos' ? activeTeam : undefined;
     const [data, cats] = await Promise.all([
-      plannerApi.getKanban({ sprint_id: sprintId, asignado_a_id: asignadoId, q, equipo_sistemas: teamParam }),
+      plannerApi.getKanban({
+        sprint_id: sprintId,
+        asignado_a_id: asignadoId,
+        q,
+        equipo_sistemas: teamParam,
+        incluir_epicas: incluirEpicas ? '1' : undefined
+      }),
       catalogos ? Promise.resolve(catalogos) : plannerApi.getCatalogos()
     ]);
     setBoard(data);
     if (!catalogos) setCatalogos(cats);
-  }, [sprintId, asignadoId, q, catalogos, activeTeam]);
+  }, [sprintId, asignadoId, q, incluirEpicas, catalogos, activeTeam]);
 
   useEffect(() => {
     loadBoard();
@@ -250,8 +257,9 @@ export function KanbanPage() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
-          <select className="form-control" style={{ maxWidth: 220 }} value={sprintId} onChange={(e) => setSprintId(e.target.value)}>
-            <option value="">Todos los Sprints</option>
+          <select className="form-control" style={{ maxWidth: 220 }} value={sprintId} onChange={(e) => setSprintId(e.target.value)} aria-label="Filtrar por sprint">
+            <option value="">Todos (con y sin sprint)</option>
+            <option value="none">Sin sprint (Backlog)</option>
             {(catalogos?.sprints || []).map((sp) => (
               <option key={sp.id} value={sp.id}>{sp.nombre} ({sp.estado})</option>
             ))}
@@ -269,6 +277,28 @@ export function KanbanPage() {
               <option key={t.id} value={t.id}>{t.nombre}</option>
             ))}
           </select>
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+              fontSize: '0.84rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              padding: '6px 10px',
+              borderRadius: 10,
+              border: '1px solid var(--border)',
+              background: incluirEpicas ? 'rgba(124, 58, 237, 0.1)' : 'var(--surface)'
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={incluirEpicas}
+              onChange={(e) => setIncluirEpicas(e.target.checked)}
+              data-testid="kanban-toggle-epicas"
+            />
+            Mostrar épicas
+          </label>
         </div>
       </div>
 
@@ -404,7 +434,7 @@ export function KanbanPage() {
                     )}
                     <div
                       data-testid={`kanban-card-${card.id}`}
-                      className={`kanban-card ${draggedCard?.id === card.id ? 'dragging' : ''}`}
+                      className={`kanban-card ${card.nivel_jerarquia === 'epica' ? 'epic-card' : ''} ${draggedCard?.id === card.id ? 'dragging' : ''}`}
                       draggable={!readOnly && !editingField}
                       onDragStart={() => {
                         if (!readOnly) setDraggedCard({ id: card.id, estadoId: col.id, index: cardIdx });
@@ -426,21 +456,40 @@ export function KanbanPage() {
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--primary)' }}>
-                          {card.codigo}
-                        </span>
-                        {Number(card.subtareas_total) > 0 && (
-                          <span
-                            className={`subtask-counter-badge ${card.subtareas_completadas === card.subtareas_total ? 'done' : ''}`}
-                            data-testid={`kanban-subtask-counter-${card.id}`}
-                            title="Subtareas completadas"
-                          >
-                            <CheckSquare size={11} /> {card.subtareas_completadas}/{card.subtareas_total}
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 800, fontSize: '0.84rem', color: 'var(--primary)' }}>
+                            {card.codigo}
                           </span>
-                        )}
+                          {(card.nivel_jerarquia === 'epica' || card.nivel_jerarquia === 'subtarea') && (
+                            <NivelBadge nivel={card.nivel_jerarquia} />
+                          )}
+                          {!card.sprint_id && (
+                            <span className="kanban-no-sprint-chip" title="Ítem sin sprint asignado">Sin sprint</span>
+                          )}
+                        </span>
+                        {(() => {
+                          const totalChk = card.checklist_total !== undefined ? Number(card.checklist_total) : Number(card.subtareas_total || 0);
+                          const doneChk = card.checklist_total !== undefined ? Number(card.checklist_completados || 0) : Number(card.subtareas_completadas || 0);
+                          if (totalChk <= 0) return null;
+                          return (
+                            <span
+                              className={`subtask-counter-badge ${doneChk === totalChk ? 'done' : ''}`}
+                              data-testid={`kanban-subtask-counter-${card.id}`}
+                              title="Checklist completado"
+                            >
+                              <CheckSquare size={11} /> {doneChk}/{totalChk}
+                            </span>
+                          );
+                        })()}
                       </div>
 
-                      {card.epica_codigo && (
+                      {card.nivel_jerarquia === 'subtarea' && card.padre_codigo && (
+                        <div className="kanban-parent-chip" title={card.padre_titulo || card.padre_codigo} data-testid={`kanban-parent-badge-${card.id}`}>
+                          Padre: {card.padre_codigo}{card.padre_titulo ? ` · ${card.padre_titulo}` : ''}
+                        </div>
+                      )}
+
+                      {card.epica_codigo && card.nivel_jerarquia !== 'epica' && (
                         <div className="epic-tag-badge" title={card.epica_titulo || card.epica_codigo} data-testid={`kanban-epic-badge-${card.id}`}>
                           {card.epica_codigo}{card.epica_titulo ? ` · ${card.epica_titulo}` : ''}
                         </div>

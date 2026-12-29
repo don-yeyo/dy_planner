@@ -2982,6 +2982,48 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   color: #fca5a5;
 }
 
+/* Kanban: cards de épicas, subtareas y sin sprint */
+.kanban-card.epic-card {
+  border-left: 4px solid #7c3aed;
+  background: linear-gradient(180deg, rgba(124, 58, 237, 0.06) 0%, var(--surface) 60%);
+}
+
+.dark-theme .kanban-card.epic-card {
+  border-left-color: #a78bfa;
+  background: linear-gradient(180deg, rgba(139, 92, 246, 0.14) 0%, var(--surface) 60%);
+}
+
+.kanban-no-sprint-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  background: rgba(100, 116, 139, 0.14);
+  color: var(--text-muted);
+  border: 1px dashed rgba(100, 116, 139, 0.35);
+}
+
+.kanban-parent-chip {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #0369a1;
+  background: rgba(14, 165, 233, 0.1);
+  border: 1px solid rgba(14, 165, 233, 0.25);
+  border-radius: 6px;
+  padding: 2px 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dark-theme .kanban-parent-chip {
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.3);
+}
+
 /* Grilla alineada de Usuarios en Configuraciones */
 .user-row-card {
   display: grid;

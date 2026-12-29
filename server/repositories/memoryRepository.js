@@ -725,6 +725,7 @@ class MemoryRepository {
       epica_codigo: epica?.codigo || null,
       epica_titulo: epica?.titulo || null,
       padre_codigo: padre?.codigo || null,
+      padre_titulo: padre?.titulo || null,
       esta_bloqueada: bloqueadaPor,
       cantidad_subtareas: this.solicitudes.filter((sub) => sub.padre_id === s.id).length,
       subtareas_total: this.solicitudes.filter((sub) => sub.padre_id === s.id && sub.nivel_jerarquia === 'subtarea').length,
@@ -1424,7 +1425,7 @@ class MemoryRepository {
     } else if (filters.asignado_a_id) {
       items = items.filter((s) => s.asignado_a_id === Number(filters.asignado_a_id));
     }
-    if (filters.sprint_id === 'none') items = items.filter((s) => !s.sprint_id);
+    if (filters.sprint_id === 'none' || filters.sprint_id === 'sin_sprint') items = items.filter((s) => !s.sprint_id);
     else if (filters.sprint_id) items = items.filter((s) => s.sprint_id === Number(filters.sprint_id));
     if (filters.epica_id) items = items.filter((s) => s.epica_id === Number(filters.epica_id));
     if (filters.objetivo_id) {
@@ -2793,17 +2794,22 @@ class MemoryRepository {
     return clone(sp);
   }
 
-  async getKanbanData({ sprint_id = null, tipo_solicitud_id = null, asignado_a_id = null, equipo_sistemas = null, q = '' } = {}, currentUser = null) {
+  async getKanbanData({ sprint_id = null, tipo_solicitud_id = null, asignado_a_id = null, equipo_sistemas = null, incluir_epicas = false, q = '' } = {}, currentUser = null) {
     const team = resolveEffectiveTeam(currentUser, equipo_sistemas);
     const columnas = clone(this.workflow_estados.filter((e) => e.visible_en_kanban)).sort((a, b) => a.orden - b.orden);
+    const allowedNiveles = incluir_epicas ? new Set(['tarea', 'subtarea', 'epica']) : new Set(['tarea', 'subtarea']);
     let cards = this.solicitudes.filter((s) => {
-      if (s.nivel_jerarquia !== 'tarea') return false;
+      if (!allowedNiveles.has(s.nivel_jerarquia)) return false;
       const est = this.workflow_estados.find((e) => e.id === s.estado_id);
       return est?.visible_en_kanban;
     });
 
     if (team) cards = cards.filter((s) => (s.equipo_sistemas || 'software') === team);
-    if (sprint_id) cards = cards.filter((s) => s.sprint_id === Number(sprint_id));
+    if (sprint_id === 'none' || sprint_id === 'sin_sprint') {
+      cards = cards.filter((s) => !s.sprint_id);
+    } else if (sprint_id) {
+      cards = cards.filter((s) => s.sprint_id === Number(sprint_id));
+    }
     if (tipo_solicitud_id) cards = cards.filter((s) => s.tipo_solicitud_id === Number(tipo_solicitud_id));
     if (asignado_a_id === 'none' || asignado_a_id === 'unassigned') {
       cards = cards.filter((s) => !s.asignado_a_id);
