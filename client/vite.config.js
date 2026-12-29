@@ -15,6 +15,9 @@ export default defineConfig({
       filename: 'sw.js',
       registerType: 'prompt',
       includeAssets: ['favicon.ico', 'favicon.svg', 'logo.png', 'icons/*.png'],
+      injectManifest: {
+        globIgnores: ['manuales/**']
+      },
       manifest: {
         name: 'DY Planner · Don Yeyo S.A.',
         short_name: 'DY Planner',

@@ -1,10 +1,29 @@
-import { useState, useRef, useEffect } from 'react';
-import { Menu, Sun, Moon, LogOut, ShieldCheck, Bell, CheckCircle2 } from 'lucide-react';
+import { useState, useRef, useEffect, useCallback } from 'react';
+import {
+  Menu,
+  Sun,
+  Moon,
+  LogOut,
+  ShieldCheck,
+  Bell,
+  BellOff,
+  CheckCircle2,
+  LifeBuoy,
+  FileText,
+  Download,
+  ExternalLink
+} from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth, TEAMS_META } from '../config/AuthContext';
 import { useTheme } from '../config/ThemeContext';
 import { useDialog } from '../config/DialogContext';
-import { subscribeToWebPush } from '../services/pushClient';
+import {
+  subscribeToWebPush,
+  unsubscribeFromWebPush,
+  isWebPushSubscribed,
+  PUSH_STATUS_EVENT
+} from '../services/pushClient';
+import { getManualsForUser } from '../utils/roleManuals';
 
 function getInitials(name = '') {
   const parts = String(name).trim().split(/\s+/).filter(Boolean);
@@ -20,6 +39,7 @@ export function Header({ onOpenDrawer, showDrawerButton = true }) {
     canViewManagement,
     canSwitchTeam,
     isSysadmin,
+    rolBase,
     userTeam,
     activeTeam,
     setActiveTeam,
@@ -33,21 +53,61 @@ export function Header({ onOpenDrawer, showDrawerButton = true }) {
   const { isDark, toggleTheme } = useTheme();
   const { showAlert } = useDialog();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
   const wrapRef = useRef(null);
+  const helpRef = useRef(null);
 
   const appTitle = import.meta.env.VITE_APP_TITLE || 'DY Planner';
   const portalHeaderTitle = import.meta.env.VITE_PORTAL_HEADER_TITLE || 'Solicitudes Sistemas';
   const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.0';
   const pendingCount = Number(user?.pendientes_aprobacion_count || 0);
+  const roleManuals = getManualsForUser({ rolBase, isSysadmin });
+
+  const syncPushStatus = useCallback(async () => {
+    const subscribed = await isWebPushSubscribed();
+    setPushSubscribed(subscribed);
+  }, []);
+
+  useEffect(() => {
+    syncPushStatus();
+    const onPushStatus = (e) => {
+      if (typeof e?.detail?.subscribed === 'boolean') {
+        setPushSubscribed(e.detail.subscribed);
+      } else {
+        syncPushStatus();
+      }
+    };
+    window.addEventListener(PUSH_STATUS_EVENT, onPushStatus);
+    return () => window.removeEventListener(PUSH_STATUS_EVENT, onPushStatus);
+  }, [syncPushStatus]);
+
+  useEffect(() => {
+    if (menuOpen) syncPushStatus();
+  }, [menuOpen, syncPushStatus]);
 
   useEffect(() => {
     const onClickOut = (e) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target)) {
         setMenuOpen(false);
       }
+      if (helpRef.current && !helpRef.current.contains(e.target)) {
+        setHelpOpen(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setHelpOpen(false);
+      }
     };
     document.addEventListener('mousedown', onClickOut);
-    return () => document.removeEventListener('mousedown', onClickOut);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onClickOut);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   return (
@@ -116,11 +176,73 @@ export function Header({ onOpenDrawer, showDrawerButton = true }) {
         </button>
 
         {user && (
+          <div className="help-menu-wrap" ref={helpRef}>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                setHelpOpen((o) => !o);
+                setMenuOpen(false);
+              }}
+              aria-label="Ayuda y manuales de usuario"
+              aria-expanded={helpOpen}
+              data-testid="help-menu-btn"
+              title="Ayuda y manuales"
+            >
+              <LifeBuoy size={18} />
+            </button>
+
+            {helpOpen && (
+              <div className="help-dropdown" data-testid="help-dropdown" role="menu" aria-label="Manuales de usuario">
+                <div className="help-dropdown-header">
+                  <span>Ayuda y Manuales</span>
+                  <span className="version-badge">v{appVersion}</span>
+                </div>
+                <div className="help-dropdown-list">
+                  {roleManuals.map((manual) => (
+                    <div key={manual.key} className="help-manual-row">
+                      <a
+                        href={manual.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="help-manual-link"
+                        data-testid={`help-manual-${manual.key}`}
+                        onClick={() => setHelpOpen(false)}
+                      >
+                        <FileText size={16} className="help-manual-icon" />
+                        <div className="help-manual-meta">
+                          <span className="help-manual-title">{manual.title}</span>
+                          <span className="help-manual-desc">{manual.description}</span>
+                        </div>
+                        <ExternalLink size={13} className="help-manual-ext" />
+                      </a>
+                      <a
+                        href={manual.url}
+                        download={manual.file}
+                        className="help-manual-download"
+                        title={`Descargar ${manual.title}`}
+                        aria-label={`Descargar ${manual.title}`}
+                        onClick={() => setHelpOpen(false)}
+                      >
+                        <Download size={14} />
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {user && (
           <div className="user-menu-wrap" ref={wrapRef}>
             <button
               type="button"
               className="avatar-btn avatar-btn-icon-only"
-              onClick={() => setMenuOpen((o) => !o)}
+              onClick={() => {
+                setMenuOpen((o) => !o);
+                setHelpOpen(false);
+              }}
               aria-label={
                 pendingCount > 0
                   ? `Menú de usuario (${pendingCount} pendientes de aprobación)`
@@ -180,18 +302,51 @@ export function Header({ onOpenDrawer, showDrawerButton = true }) {
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
+                  data-testid="push-toggle-btn"
+                  disabled={pushBusy}
                   style={{ width: '100%', marginBottom: 6 }}
                   onClick={async () => {
+                    setPushBusy(true);
                     try {
-                      await subscribeToWebPush();
-                      setMenuOpen(false);
-                      await showAlert({ title: 'Notificaciones Push', message: 'Notificaciones push activadas en este dispositivo.', variant: 'success' });
+                      if (pushSubscribed) {
+                        await unsubscribeFromWebPush();
+                        setPushSubscribed(false);
+                        setMenuOpen(false);
+                        await showAlert({
+                          title: 'Notificaciones Push',
+                          message: 'Notificaciones push desactivadas en este dispositivo.',
+                          variant: 'info'
+                        });
+                      } else {
+                        await subscribeToWebPush();
+                        setPushSubscribed(true);
+                        setMenuOpen(false);
+                        await showAlert({
+                          title: 'Notificaciones Push',
+                          message: 'Notificaciones push activadas en este dispositivo.',
+                          variant: 'success'
+                        });
+                      }
                     } catch (err) {
-                      await showAlert({ title: 'Web Push', message: err?.message || 'No se pudo activar Web Push.', variant: 'warning' });
+                      await showAlert({
+                        title: 'Web Push',
+                        message: err?.message || (pushSubscribed ? 'No se pudo desactivar Web Push.' : 'No se pudo activar Web Push.'),
+                        variant: 'warning'
+                      });
+                    } finally {
+                      setPushBusy(false);
                     }
                   }}
                 >
-                  <Bell size={14} /> Activar Notificaciones Push
+                  {pushSubscribed ? (
+                    <>
+                      <BellOff size={14} /> Desactivar Notificaciones Push
+                    </>
+                  ) : (
+                    <>
+                      <Bell size={14} /> Activar Notificaciones Push
+                    </>
+                  )}
                 </button>
                 {devImpersonationEnabled && devUsers.length > 0 && (
                   <div style={{ marginBottom: 8, padding: 8, borderRadius: 8, border: '1px dashed var(--primary)', background: 'var(--surface-hover)' }}>

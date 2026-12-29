@@ -3176,3 +3176,117 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     flex-wrap: wrap;
   }
 }
+
+/* Menú desplegable de Ayuda y Manuales PDF */
+.help-menu-wrap {
+  position: relative;
+}
+
+.help-dropdown {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  width: 290px;
+  max-width: calc(100vw - 24px);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  box-shadow: var(--shadow-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  z-index: 1000;
+}
+
+.help-dropdown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 8px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 700;
+  font-size: 0.84rem;
+  color: var(--text-strong);
+}
+
+.help-dropdown-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.help-manual-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.help-manual-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-hover);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.help-manual-link:hover {
+  border-color: var(--primary);
+  background: var(--surface);
+}
+
+.help-manual-icon {
+  flex-shrink: 0;
+  color: var(--primary);
+}
+
+.help-manual-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.help-manual-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-strong);
+  line-height: 1.25;
+}
+
+.help-manual-desc {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  line-height: 1.25;
+}
+
+.help-manual-ext {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.help-manual-download {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-hover);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.help-manual-download:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--surface);
+}

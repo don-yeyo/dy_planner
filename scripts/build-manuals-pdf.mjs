@@ -9,6 +9,7 @@ const { chromium } = require('../client/node_modules/@playwright/test');
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const manualsDir = path.join(rootDir, 'manuales');
+const publicManualsDir = path.join(rootDir, 'client', 'public', 'manuales');
 const clientPkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'client', 'package.json'), 'utf8'));
 const APP_VERSION = clientPkg.version;
 const LOGO_PATH = path.join(rootDir, 'client', 'public', 'logo.png');
@@ -574,6 +575,8 @@ async function main() {
       });
 
       await page.close();
+      fs.mkdirSync(publicManualsDir, { recursive: true });
+      fs.copyFileSync(pdfPath, path.join(publicManualsDir, meta.pdf));
       const sizeKb = Math.round(fs.statSync(pdfPath).size / 1024);
       console.log(`[manual:pdf] OK ${meta.pdf} (${sizeKb} KB, ${mermaidCount} diagramas Mermaid)`);
     }
