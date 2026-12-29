@@ -1,7 +1,7 @@
 # Manual de Usuario — Hardware, Redes e Infraestructura (Técnico)
 
 **Sistema:** DY Planner · Don Yeyo S.A.  
-**Versión:** `v1.3.0`  
+**Versión:** `v1.4.0`  
 **Rol destinatario:** **Hardware, Redes e Infraestructura** (nombre corto: **Técnico**)  
 **Última actualización:** Diciembre 2026
 
@@ -71,25 +71,37 @@ En `/solicitudes/:id` tenés el control completo del caso:
 
 - **Descripción enriquecida y capturas inline:** podés ver y ampliar (`lightbox`) las capturas pegadas por el usuario desde `Ctrl+V`.
 - **Autorizadores múltiples:** agregá uno o más responsables/autorizadores (incluso **alta rápida de usuarios externos**) y elegí modo *Al menos uno debe aprobar* o *Todos deben aprobar*. Se envían correos con enlaces firmados de un solo uso.
-- **Línea de tiempo de novedades:** diferenciada por **color en el borde izquierdo** según participante (ámbar para **Nota privada IT**, gris para avisos automáticos).
+- **Línea de tiempo de novedades con editor enriquecido y capturas (`Ctrl+V`):** tanto en la ficha completa (`/solicitudes/:id`), en el modal del Tablero como en el compositor inline de listados, podés dar formato enriquecido y **pegar capturas de pantalla directamente desde el portapapeles** (al crear o al editar una novedad). Los bordes izquierdos se colorean por participante (ámbar para **Nota privada IT**, gris para avisos automáticos).
+- **Relaciones y bloqueos:** los vínculos creados aquí (*Bloquea a*, *Bloqueada por*, *Relacionada con*, etc.) también se muestran a **Solicitantes**, **Responsables** y **Gerencia** (como enlace si tienen acceso al destino o como referencia informativa si no).
 - **Destinatarios externos en novedades:** al enviar una novedad podés incluir correos externos; estos pueden responder directamente al correo conservando `[DY-XXXX]` en el asunto y su respuesta queda encadenada automáticamente en el historial vía webhook de Power Automate.
-- **Edición de comentarios:** solo tus propios comentarios no automáticos, hasta **6 horas** después de enviados.
+- **Edición de comentarios:** solo tus propios comentarios no automáticos, hasta **6 horas** después de enviados (con soporte de editor enriquecido y pegado de capturas).
 
 ![Ficha detallada de una solicitud con gestión, autorizadores y novedades](./assets/11-sistemas-ficha-detalle.png)
 
 ---
 
-## 6. Tablero (Kanban de Tareas)
+## 6. Tablero (Kanban de Tareas y Subtareas)
 
-El **Tablero** muestra exclusivamente **Tareas** (sin épicas ni subtareas sueltas) para mantener la vista limpia:
+El **Tablero** muestra **Tareas y Subtareas** por defecto **estén o no asignadas a un Sprint** (no hace falta crear un sprint para trabajar en el Tablero):
 
+- **Filtro de Sprint ampliado:** el selector incluye **`Todos (con y sin sprint)`** y **`Sin sprint (Backlog)`** para enfocar rápidamente tareas sueltas o de un sprint puntual.
+- **Switch `Mostrar épicas`:** desactivado por defecto para mantener limpia la vista; al activarlo, las Épicas aparecen en el Tablero identificadas con **borde izquierdo violeta**.
+- **Chips y badges claros:** cada tarjeta muestra su **badge de Épica**, el badge **`Padre: DY-XXXX`** si es una Subtarea, el chip **`Sin sprint`** cuando no pertenece a ningún sprint y el contador de **Checklist rápido (`☑ X/Y`)**.
 - **Drag & Drop con scroll automático:** al arrastrar cerca de los bordes la pantalla se desplaza sola, y muestra una zona punteada donde caerá la tarjeta.
 - **Flechas laterales sticky:** botones flotantes izquierda/derecha para navegar columnas sin bajar hasta la barra horizontal.
-- **Badge de Épica y contador de subtareas (`☑ X/Y`):** cada tarjeta muestra su épica asociada y avance de checklist.
-- **Modal de detalle:** al hacer clic en una tarjeta podés editar su **checklist de subtareas** (tildar, agregar, editar texto o eliminar) y registrar novedades sin abandonar el Tablero.
+- **Modal de detalle completo:** al hacer clic en una tarjeta podés gestionar su **Checklist rápido**, ver o crear **Subtareas completas (`+ Nueva Subtarea`)** y registrar novedades enriquecidas con capturas (`Ctrl+V`) sin abandonar el Tablero.
 - **Reordenamiento persistente:** arrastrá tarjetas arriba/abajo dentro de una columna para priorizar el orden.
 
-![Tablero Kanban interactivo con filtros, badge de épica y subtareas](./assets/12-sistemas-tablero.png)
+![Tablero Kanban interactivo con filtros, badge de épica, sin sprint y checklist](./assets/12-sistemas-tablero.png)
+
+### Diferencia entre Checklist rápido y Subtareas completas
+
+| Característica | Checklist rápido (`pl_solicitud_checklist`) | Subtarea completa (`nivel_jerarquia = 'subtarea'`) |
+| :--- | :--- | :--- |
+| **Propósito** | Lista ágil de verificación dentro de una Tarea o Subtarea | Ítem hijo con entidad propia y seguimiento independiente |
+| **Campos propios** | Texto y tilde completado/pendiente | Título, descripción enriquecida + capturas, asignado, prioridad, sprint opcional, checklist propio y novedades propias |
+| **Visible en Tablero (Kanban)** | Como contador `☑ X/Y` en la tarjeta | Como tarjeta independiente con badge `Padre: DY-XXXX` |
+| **Dónde se crea / edita** | Dentro de la ficha o modal de la Tarea/Subtarea | Botón `+ Nueva Subtarea` en la ficha/modal de la Tarea padre, Backlog o al incorporar una solicitud |
 
 ---
 

@@ -1,7 +1,7 @@
 # Manual de Usuario — Sysadmin
 
 **Sistema:** DY Planner · Don Yeyo S.A.  
-**Versión:** `v1.3.0`  
+**Versión:** `v1.4.0`  
 **Rol destinatario:** **Sysadmin** (modificador de administración exclusivo sobre *Software y Consultoría*)  
 **Última actualización:** Diciembre 2026
 
@@ -21,7 +21,7 @@ El permiso **Sysadmin** **no es un rol base aislado**: solo puede habilitarse so
 ```mermaid
 flowchart TB
     subgraph Frontend ["Frontend React + Vite + PWA (Netlify)"]
-        UI["DY Planner SPA v1.3.0\n(@azure/msal-react)"]
+        UI["DY Planner SPA v1.4.0\n(@azure/msal-react)"]
     end
     subgraph Auth ["Seguridad e Identidad"]
         AAD["Microsoft Entra ID\n(JWKS RS256)"]
@@ -35,7 +35,7 @@ flowchart TB
         NOT["SMTP Outlook · Teams Workflows\nWeb Push VAPID"]
     end
     subgraph Data ["Persistencia"]
-        DB["MySQL 8 (pl_*)\n26 tablas + Triggers Auditoría"]
+        DB["MySQL 8 (pl_*)\n27 tablas + Triggers Auditoría"]
     end
 
     UI <--> AAD
@@ -105,8 +105,8 @@ Exclusiva de **Sysadmin**, accesible en **Configuraciones → Zona de Peligro**.
 
 - **Siempre preservados:** usuarios, roles, áreas, tipos de solicitud, listas desplegables, reglas de aprobación, notificadores, configuraciones y **Auditoría**.
 - **Bloques seleccionables:**
-  1. **Solicitudes** (ingresos, sus comentarios, autorizadores y adjuntos).
-  2. **Tareas, Épicas y Subtareas** (Backlog, Tablero, sus comentarios, relaciones y adjuntos).
+  1. **Solicitudes** (ingresos, sus comentarios, autorizadores, checklist y adjuntos).
+  2. **Tareas, Épicas y Subtareas** (Backlog, Tablero, sus comentarios, checklist `pl_solicitud_checklist`, relaciones y adjuntos).
   3. **Sprints** (si no se borran las tareas, las desvincula del sprint automáticamente).
   4. **Objetivos** *(habilitado solo cuando también se selecciona Tareas, Épicas y Subtareas para respetar restricciones de integridad)*.
   5. **Historial de informes y notificaciones** (`notificaciones_log`) *(habilitado solo cuando también se selecciona Tareas, Épicas y Subtareas)*.
@@ -154,7 +154,10 @@ flowchart TD
 | Crear solicitud | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Aprobar / rechazar pendientes | ❌ | ✅ Área/asig. | ✅ Equipo | ✅ Equipo | ✅ Todas | ✅ Todas |
 | Reabrir solicitud rechazada | ❌ | ❌ | ✅ | ✅ | ❌ | ✅ |
-| Gestionar Tablero / Backlog / Objetivos | ❌ | ❌ | ✅ | ✅ | 👁️ | ✅ |
+| Gestionar Tablero (con/sin sprint + Épicas) / Checklist / Subtareas | ❌ | ❌ | ✅ | ✅ | 👁️ | ✅ |
+| Gestionar Backlog / Sprints / Objetivos | ❌ | ❌ | ✅ | ✅ | 👁️ | ✅ |
+| Relaciones y bloqueos visibles | 👁️ | 👁️ | ✅ | ✅ | 👁️ | ✅ |
+| Editor enriquecido y capturas (`Ctrl+V`) en novedades | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Informes y exportación CSV | ❌ | ❌ | ✅ | ✅ | ✅ | ✅ |
 | Auditoría operativa (su equipo) | ❌ | ❌ | ✅ | ✅ | ❌ | ✅ |
 | Auditoría global completa | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |

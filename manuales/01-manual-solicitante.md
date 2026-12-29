@@ -1,7 +1,7 @@
 # Manual de Usuario — Solicitante
 
 **Sistema:** DY Planner · Don Yeyo S.A.  
-**Versión:** `v1.3.0`  
+**Versión:** `v1.4.0`  
 **Rol destinatario:** **Solicitante** (colaboradores externos a Sistemas y usuarios externos autorizados)  
 **Última actualización:** Diciembre 2026
 
@@ -56,6 +56,7 @@ Al iniciar sesión, como **Solicitante** ingresás directamente a tu lista de so
 - **Header superior:** muestra el título configurable (por defecto **Solicitudes Sistemas**), el botón de **modo claro / oscuro** y tu **avatar circular** (al tocarlo ves tu nombre y la opción **Cerrar sesión**).
 - **Buscador instantáneo:** filtra tus solicitudes mientras vas escribiendo (por código, título, descripción, estado o asignado).
 - **Prioridad dual en columnas separadas:** ves tanto la **Prioridad Solicitante** (la que indicaste al crearla) como la **Prioridad Sistemas** (la asignada por el equipo operativo).
+- **Relaciones y bloqueos visibles:** si tu solicitud está relacionada con otra tarea, épica o pedido (*Bloquea a*, *Bloqueada por*, *Relacionada con*, etc.), ves chips informativos compactos en la fila.
 - **Últimas 2 novedades visibles:** cada fila despliega automáticamente sus últimos 2 comentarios indentados debajo del título, con botón **Ver novedades anteriores** si hay más historial.
 - **Botón Nueva Solicitud:** acceso directo para cargar un nuevo pedido.
 
@@ -98,17 +99,21 @@ El formulario y el botón **Adjuntar archivos** están adaptados a pantallas peq
 
 ---
 
-## 7. Seguimiento Directo (`/tracking/:id`) y Comentarios tipo Chat
+## 7. Seguimiento Directo (`/tracking/:id`), Relaciones y Comentarios tipo Chat
 
 Cada solicitud tiene un enlace único para compartir o guardar en favoritos: `https://dy-planner.netlify.app/tracking/<ID>`.
 
+- **Relaciones y bloqueos visibles:** tanto en `/tracking/:id` (lista detallada) como en el portal (chips compactos), podés ver con qué otros ítems se relaciona tu solicitud (*Bloquea a*, *Bloqueada por*, *Relacionada con*, etc.).
+  - Si tenés permiso para ver el ítem destino, aparece como **enlace clicable** hacia `/tracking/<ID>`.
+  - Si pertenece a otro usuario o equipo sin acceso directo, se muestra como **referencia solo informativa** (código, título y estado), sin generar errores de acceso.
 - **Borde de color por participante:** cada persona en la conversación tiene un color distinto en el borde izquierdo de sus comentarios para seguir fácilmente quién dijo qué (los avisos automáticos del sistema aparecen en gris neutro).
-- **Compositor tipo chat:** escribí tu mensaje y usá:
-  - **Negrita:** `Ctrl + B` (o `**texto**`).
-  - **Subrayado:** `Ctrl + U` (o `__texto__`).
-  - **Adjuntar archivos o pegar captura (`Ctrl + V`):** directamente dentro del cuadro de texto.
+- **Compositor enriquecido tipo chat (compacto):** disponible tanto en el portal inline como en `/tracking/:id`. Escribí tu mensaje con formato enriquecido:
+  - **Negrita:** `Ctrl + B` (o botón de barra).
+  - **Subrayado:** `Ctrl + U` (o botón de barra).
+  - **Listas y estilos seguros:** soporte de formato enriquecido sanitizado en el servidor.
+  - **Adjuntar archivos o pegar captura (`Ctrl + V`):** directamente dentro del cuadro de texto (se comprime y sube a SharePoint al enviar o guardar).
   - **Enviar rápido:** `Ctrl + Enter`.
-- **Editar un comentario propio:** podés corregirlo hasta **6 horas** después de enviarlo (quedará marcado como `(editado)`). No es posible eliminar comentarios.
+- **Editar un comentario propio:** podés corregirlo con el mismo **editor enriquecido y pegado de capturas (`Ctrl + V`)** hasta **6 horas** después de enviarlo (quedará marcado como `(editado)`). No es posible eliminar comentarios.
 - **Ampliar capturas:** hacé clic sobre cualquier captura embebida en la descripción o en un comentario para abrirla en pantalla completa (**lightbox**) o descargarla.
 
 ![Vista de seguimiento directo /tracking/:id](./assets/04-solicitante-tracking.png)

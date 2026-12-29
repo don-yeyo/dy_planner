@@ -1,7 +1,7 @@
 # Manual de Usuario — Software y Consultoría (Desarrollo)
 
 **Sistema:** DY Planner · Don Yeyo S.A.  
-**Versión:** `v1.3.0`  
+**Versión:** `v1.4.0`  
 **Rol destinatario:** **Software y Consultoría** (nombre corto: **Desarrollo**)  
 **Última actualización:** Diciembre 2026
 
@@ -40,15 +40,18 @@ DY Planner organiza el trabajo de Desarrollo en una jerarquía clara con cierre 
 erDiagram
     OBJETIVO ||--o{ SOLICITUD : "vincula (N:M)"
     EPICA ||--o{ TAREA : "agrupa"
-    TAREA ||--o{ SUBTAREA : "checklist interno"
-    SPRINT ||--o{ TAREA : "planifica"
-    SOLICITUD ||--o{ NOVEDAD : "historial"
+    TAREA ||--o{ SUBTAREA : "hija completa (padre_id)"
+    SOLICITUD ||--o{ CHECKLIST : "pl_solicitud_checklist"
+    SPRINT ||--o{ TAREA : "opcional"
+    SOLICITUD ||--o{ NOVEDAD : "historial enriquecido"
     SOLICITUD ||--o{ ADJUNTO : "SharePoint / inline"
     SOLICITUD ||--o{ AUTORIZADOR : "firma email/portal"
 ```
 
 - **Auto-cierre de Épicas:** cuando todas las tareas vinculadas a una épica pasan a un estado final (o se elimina la última tarea abierta), los triggers SQL cierran automáticamente la épica en **`RESUELTA`** dejando constancia en novedades y auditoría.
-- **Subtareas:** no aparecen sueltas en el Tablero; se muestran como **checklist editable** dentro de su tarea padre y con el contador `☑ X/Y` en la tarjeta.
+- **Checklist rápido vs. Subtareas completas:**
+  - El **Checklist rápido** (`pl_solicitud_checklist`) almacena ítems breves de verificación dentro de cualquier Tarea o Subtarea y se resume como contador `☑ X/Y` en el Tablero.
+  - Las **Subtareas** (`nivel_jerarquia = 'subtarea'` con `padre_id`) son **tareas completas hijas** con título, descripción enriquecida + capturas (`Ctrl+V`), persona asignada, prioridad, sprint opcional, checklist propio y novedades propias (se crean desde `+ Nueva Subtarea` en el panel de subtareas de la tarea padre, desde Backlog o al incorporar una solicitud).
 
 ---
 
@@ -90,9 +93,10 @@ sequenceDiagram
 
 - **Capturas pegadas en línea (`Ctrl+V`)** con vista ampliada (`lightbox`).
 - **Asociar / Desasociar Épica** desde la ficha de una tarea o de una épica.
-- **Novedades con borde de color por participante** (ámbar para nota privada interna; gris neutro para avisos automáticos).
+- **Novedades con editor enriquecido, capturas (`Ctrl+V`) y bordes por autor:** disponible tanto en la ficha (`/solicitudes/:id`), en el modal del Tablero como en los listados (ámbar para nota privada interna; gris neutro para avisos automáticos).
+- **Relaciones y bloqueos visibles para externos:** las relaciones establecidas se muestran también a **Solicitantes**, **Responsables** y **Gerencia** (enlace clicable cuando tienen acceso al destino o referencia informativa de código + título + estado cuando no).
 - **Destinatarios externos en novedades:** enviá actualizaciones a proveedores o terceros y recibí sus respuestas directamente en el hilo cuando responden al correo conservando `[DY-XXXX]`.
-- **Edición de comentarios propios:** disponible durante **6 horas** (auditada y etiquetada como `(editado)`).
+- **Edición de comentarios propios:** disponible durante **6 horas** con el mismo editor enriquecido y pegado de capturas (auditada y etiquetada como `(editado)`).
 
 ![Ficha detallada de tarea o solicitud en Desarrollo](./assets/11-sistemas-ficha-detalle.png)
 
@@ -100,7 +104,9 @@ sequenceDiagram
 
 ## 6. Tablero (Kanban)
 
-- Muestra únicamente **Tareas** con badge de **Épica**, avatar de asignado, prioridad unificada y contador de subtareas (`☑ X/Y`).
+- Muestra **Tareas y Subtareas** por defecto **estén o no en un Sprint** (el selector permite elegir **`Todos (con y sin sprint)`**, **`Sin sprint (Backlog)`** o un sprint específico).
+- **Switch `Mostrar épicas`:** desactivado por defecto; al activarlo muestra las Épicas en el Tablero con **borde izquierdo violeta**.
+- Cada tarjeta incluye badge de **Épica**, badge **`Padre: DY-XXXX`** (en subtareas), chip **`Sin sprint`** (cuando no pertenece a ningún sprint), avatar de asignado, prioridad unificada y contador de **Checklist rápido (`☑ X/Y`)**.
 - Drag & Drop vertical (reordenamiento `orden_kanban`) y horizontal entre estados, con zona punteada de destino, auto-scroll y **flechas laterales sticky**.
 - El botón de avance rápido de estado vive al pie de la tarjeta para evitar desbordes.
 - Si un desarrollador necesita probar cambios sin restricción de flujo de estados, el entorno permite parametrizar `WORKFLOW_ENFORCE_TRANSITIONS=false` (valor por defecto).
@@ -145,6 +151,7 @@ sequenceDiagram
 | Nivel Ágil | Visible en Solicitudes | Visible en Backlog / Sprints | Visible en Tablero (Kanban) | Permite crear desde Nueva Solicitud |
 | :--- | :---: | :---: | :---: | :---: |
 | **Solicitud** | ✅ | ❌ *(hasta incorporar)* | ❌ *(hasta incorporar)* | ✅ |
-| **Épica** | ✅ | Con switch *Mostrar épicas* | Solo como badge en la Tarea | Al incorporar |
-| **Tarea** | ✅ | ✅ | ✅ | Al incorporar / Backlog |
-| **Subtarea** | ✅ | ✅ *(bajo tarea abierta)* | Checklist dentro de la Tarea | Solo desde Tarea / Backlog |
+| **Épica** | ✅ | Con switch *Mostrar épicas* | Con switch *Mostrar épicas* (y como badge en Tareas) | Al incorporar |
+| **Tarea** | ✅ | ✅ | ✅ *(con o sin sprint)* | Al incorporar / Backlog |
+| **Subtarea** | ✅ | ✅ *(bajo tarea abierta)* | ✅ *(tarjeta con badge `Padre: DY-XXXX`)* | Desde Tarea padre / Backlog |
+| **Checklist rápido** | ❌ | ❌ | Contador `☑ X/Y` (editable en modal) | Dentro de Tarea / Subtarea |

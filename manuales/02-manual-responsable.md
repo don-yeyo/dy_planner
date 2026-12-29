@@ -1,7 +1,7 @@
 # Manual de Usuario — Responsable
 
 **Sistema:** DY Planner · Don Yeyo S.A.  
-**Versión:** `v1.3.0`  
+**Versión:** `v1.4.0`  
 **Rol destinatario:** **Responsable** (líder de área / autorizador interno o externo designado)  
 **Última actualización:** Diciembre 2026
 
@@ -111,8 +111,10 @@ Por integridad del flujo y trazabilidad, una vez que un Responsable o Autorizado
 
 ---
 
-## 8. Seguimiento y Carga de Solicitudes Propias
+## 8. Seguimiento, Relaciones y Carga de Solicitudes Propias
 
 - Para seguir cualquier caso de tu área, ingresá desde el portal o por el enlace directo `/tracking/<ID>`.
+- **Relaciones y bloqueos visibles:** en el portal (chips compactos) y en `/tracking/:id` (lista detallada) ves los vínculos registrados por Sistemas (*Bloquea a*, *Bloqueada por*, *Relacionada con*, etc.). Si tenés acceso al ítem destino, podés abrirlo con un clic; de lo contrario, se muestra como referencia informativa (código, título y estado).
+- **Comentarios enriquecidos con capturas (`Ctrl+V`):** tanto al responder en el portal inline como en `/tracking/:id` (y al editar un comentario propio dentro de las **6 horas**), disponés de editor enriquecido, `Ctrl+Enter` para enviar y pegado directo de capturas desde el portapapeles.
 - Los comentarios muestran un **borde izquierdo de color distinto por autor** para distinguir fácilmente tus mensajes, los del solicitante y las respuestas de Sistemas.
 - Al cargar tus propias solicitudes desde `/nueva-solicitud`, podés **pegar capturas (`Ctrl+V`)** y adjuntar archivos normalmente; al ser Responsable, no requieren tu propia aprobación.

@@ -1,6 +1,6 @@
-# Manuales de Usuario — DY Planner (`v1.3.0`)
+# Manuales de Usuario — DY Planner (`v1.4.0`)
 
-Documentación oficial de **DY Planner** (**Don Yeyo S.A.**), versión **`v1.3.0`**, organizada por rol de usuario. Cada manual está disponible en formato **Markdown (`.md`)** editable y **PDF (`.pdf`)** listo para distribución e impresión, con capturas de pantalla reales, diagramas de flujo/secuencia/relación y tablas de doble entrada.
+Documentación oficial de **DY Planner** (**Don Yeyo S.A.**), versión **`v1.4.0`**, organizada por rol de usuario. Cada manual está disponible en formato **Markdown (`.md`)** editable y **PDF (`.pdf`)** listo para distribución e impresión, con capturas de pantalla reales, diagramas de flujo/secuencia/relación y tablas de doble entrada.
 
 | N.º | Rol | Nombre corto / alcance | Markdown | PDF |
 | :---: | :--- | :--- | :--- | :--- |
@@ -17,13 +17,15 @@ Documentación oficial de **DY Planner** (**Don Yeyo S.A.**), versión **`v1.3.0
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Crear nueva solicitud | ✅ Simple | ✅ Simple | ✅ Completa | ✅ Completa | ✅ Simple | ✅ Completa |
 | Seguimiento y comentarios tipo chat (`/tracking/:id`) | ✅ Propias | ✅ Propias y área | ✅ Equipo + sin clasificar | ✅ Equipo + sin clasificar | ✅ Todas | ✅ Todas |
-| Pegar capturas (`Ctrl+V`) y adjuntar archivos | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Editor enriquecido y capturas (`Ctrl+V`) en novedades y comentarios | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Relaciones y bloqueos visibles (`Bloquea a` / `Relacionada con`) | 👁️ Lectura | 👁️ Lectura | ✅ Gestionar | ✅ Gestionar | 👁️ Lectura | ✅ Gestionar |
 | Aprobar / rechazar solicitudes pendientes | ❌ | ✅ Área / asignadas | ✅ Equipo | ✅ Equipo | ✅ Todas | ✅ Todas |
 | Aprobar desde enlace firmado por email | ❌ | ✅ Si es autorizador | ✅ Si es autorizador | ✅ Si es autorizador | ✅ Si es autorizador | ✅ Si es autorizador |
 | Reabrir solicitudes rechazadas | ❌ | ❌ | ✅ | ✅ | ❌ | ✅ |
 | Clasificar, derivar e incorporar al Backlog/Sprint | ❌ | ❌ | ✅ | ✅ | ❌ | ✅ |
 | Dashboard ejecutivo | ❌ | ❌ | ✅ Su equipo | ✅ Su equipo | ✅ Todos (selector) | ✅ Todos (selector) |
-| Tablero (Kanban de Tareas) | ❌ | ❌ | ✅ Editable | ✅ Editable | 👁️ Solo lectura | ✅ Editable |
+| Tablero (Kanban: Tareas/Subtareas sin sprint + switch Épicas) | ❌ | ❌ | ✅ Editable | ✅ Editable | 👁️ Solo lectura | ✅ Editable |
+| Checklist rápido y Subtareas completas (tareas hijas) | ❌ | ❌ | ✅ Editable | ✅ Editable | 👁️ Solo lectura | ✅ Editable |
 | Backlog, Sprints y Épicas | ❌ | ❌ | ✅ Editable | ✅ Editable | 👁️ Solo lectura | ✅ Editable |
 | Objetivos continuos | ❌ | ❌ | ✅ Editable | ✅ Editable | 👁️ Solo lectura | ✅ Editable |
 | Informes y exportación CSV / envío | ❌ | ❌ | ✅ Su equipo | ✅ Su equipo | ✅ Gerencial / CSV | ✅ Todos |
