@@ -1,0 +1,16 @@
+- que las tareas, epicas etc, no haga falta que esté en un sprint para estar disponible en el tablero kamban
+
+- las subtareas pasan a ser checklist y como subtareas usaremos un tipo especial de tarea, es decir, necesita ser parte de una tarea, pero internamente debe contener lo mismo que una tarea, es decir, tener titulo, descripcion, responsable asiganado, y por supuesto, escribir novedades 
+
+- le falta el componente de texto enriquecido y posibilidad de pegar capturas al campo para escribir una novedad estando dentro de la ficha de una solicitud o tarea o desde los propios listados 
+
+- cuando se establecen relaciones, dichas relaciones deberian visualizarse tambien en la vistas de usuarios que no son del equipo de sistemas (solicitantes, responsables, gerentes)
+
+
+--------------------------
+
+- si y solo si, la novedad que está escribiendo alguien del equipo de sistema, es de un tipo visible para el usuario, al presionar el boton de envío de la novedad, mostrar un modal para que el usuario de sistemas confirme, en el que se exprese que esa novedad va a ser vista por el usuario (es para evitar envios de comentarios internos por axidente). Además estaria bueno que recuerde la ultima seleccion de tipo, en el dispositivo
+
+- el boton de activar notificaciones push, tras ser presionado y activadas las notificaciones, deberia pasar a "desactivar nosificaciones push"
+
+- agregar una seccion con el tipico iconito de salvavidas, al lado del avatar, desde donde acceder a un menu desplegable y desde alli poder acceder al manual en pdf que le corresponda según su rol
