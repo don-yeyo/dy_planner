@@ -9,6 +9,7 @@ import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge, Mod
 import { PrioritySelect } from '../components/PrioritySelect';
 import { AprobarSistemasModal } from '../components/AprobarSistemasModal';
 import { ReabrirSolicitudModal } from '../components/ReabrirSolicitudModal';
+import { RelacionesList } from '../components/RelacionesList';
 import { UserAvatar } from '../components/UserAvatar';
 import { CommentThread } from '../components/CommentThread';
 import { formatHumanDateTime, formatCompactDateTime } from '../utils/dates';
@@ -339,6 +340,9 @@ export function PortalPage() {
             <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
               {r.tipo_nombre} · {r.area_nombre || 'General'}
             </div>
+            {(r.relaciones || []).length > 0 && (
+              <RelacionesList relaciones={r.relaciones} isSystemsTeam={isSystemsTeam} compact />
+            )}
             {showInlineApproval && (
               <div className="portal-approval-inline">
                 <AprobacionBadge estado={r.estado_aprobacion} />

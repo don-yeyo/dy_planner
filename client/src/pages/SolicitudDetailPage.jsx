@@ -22,6 +22,7 @@ import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge, Mod
 import { PrioritySelect } from '../components/PrioritySelect';
 import { SubtareasChecklist } from '../components/SubtareasChecklist';
 import { SubtareasListPanel } from '../components/SubtareasListPanel';
+import { RelacionesList } from '../components/RelacionesList';
 import { AutorizadoresPanel } from '../components/AutorizadoresPanel';
 import { AprobarSistemasModal } from '../components/AprobarSistemasModal';
 import { ReabrirSolicitudModal } from '../components/ReabrirSolicitudModal';
@@ -671,27 +672,12 @@ export function SolicitudDetailPage() {
               {sol.relaciones?.length > 0 && (
                 <div style={{ marginBottom: 14 }}>
                   <h4 style={{ marginTop: 0, marginBottom: 8 }}>Relaciones y Bloqueos</h4>
-                  {sol.relaciones.map((r) => (
-                    <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', borderRadius: 10, background: 'var(--surface-hover)', marginBottom: 6 }}>
-                      <div>
-                        <span className="badge badge-muted" style={{ marginRight: 8 }}>{r.tipo_relacion.replace(/_/g, ' ')}</span>
-                        <Link to={`/solicitudes/${r.solicitud_destino_id}`} style={{ fontWeight: 600 }}>
-                          {r.destino_codigo} · {r.destino_titulo}
-                        </Link>
-                      </div>
-                      {isSystemsTeam && (
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          style={{ width: 30, height: 30 }}
-                          onClick={() => plannerApi.deleteRelacion(sol.id, r.id).then(loadDetail)}
-                          aria-label="Eliminar relación"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                  <RelacionesList
+                    relaciones={sol.relaciones}
+                    isSystemsTeam={isSystemsTeam}
+                    canEdit={isSystemsTeam}
+                    onDelete={(rel) => plannerApi.deleteRelacion(sol.id, rel.id).then(loadDetail)}
+                  />
                 </div>
               )}
 

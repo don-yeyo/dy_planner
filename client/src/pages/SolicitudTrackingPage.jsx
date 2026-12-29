@@ -10,6 +10,7 @@ import { CommentThread } from '../components/CommentThread';
 import { formatHumanDateTime } from '../utils/dates';
 import { RichTextContent } from '../components/RichTextContent';
 import { AutorizadoresPanel } from '../components/AutorizadoresPanel';
+import { RelacionesList } from '../components/RelacionesList';
 
 export function SolicitudTrackingPage() {
   const { id } = useParams();
@@ -198,6 +199,13 @@ export function SolicitudTrackingPage() {
             <span>{formatHumanDateTime(sol.actualizado_en)}</span>
           </div>
         </div>
+
+        {(sol.relaciones || []).length > 0 && (
+          <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed var(--border)' }}>
+            <div className="tracking-meta-label" style={{ marginBottom: 6 }}>Relaciones y Bloqueos</div>
+            <RelacionesList relaciones={sol.relaciones} isSystemsTeam={isSystemsTeam} canEdit={false} />
+          </div>
+        )}
 
         {(sol.autorizadores || []).length > 0 && (
           <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed var(--border)' }}>

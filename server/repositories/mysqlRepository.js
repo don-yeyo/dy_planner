@@ -1112,10 +1112,67 @@ class MysqlRepository {
       }
     }
 
+    const [relRows] = await pool.query(
+      `SELECT sr.*, d.codigo AS destino_codigo, d.titulo AS destino_titulo,
+              d.solicitante_id AS dest_solicitante_id, d.creado_por_id AS dest_creado_por_id, d.area_id AS dest_area_id,
+              we.nombre AS destino_estado_nombre, we.color_hex AS destino_estado_color
+       FROM ${tbl('solicitud_relaciones')} sr
+       INNER JOIN ${tbl('solicitudes')} d ON d.id = sr.solicitud_destino_id
+       INNER JOIN ${tbl('workflow_estados')} we ON we.id = d.estado_id
+       WHERE sr.solicitud_origen_id IN (${solPlaceholders})
+       ORDER BY sr.id ASC`,
+      solIds
+    );
+    const isRelFullViewer = !currentUser || Boolean(
+      currentUser.es_equipo_sistemas ||
+      currentUser.es_gerencia ||
+      currentUser.es_sysadmin ||
+      currentUser.roles?.includes('sysadmin') ||
+      currentUser.roles?.includes('gerencia')
+    );
+    const subIdsForRelList = !isRelFullViewer && currentUser?.es_lider
+      ? new Set(await this.getSubordinateIdsForLeader(currentUser.id))
+      : new Set();
+    let followedDestSet = new Set();
+    if (!isRelFullViewer && relRows.length > 0) {
+      const destIds = Array.from(new Set(relRows.map((r) => r.solicitud_destino_id)));
+      const [segDestRows] = await pool.query(
+        `SELECT solicitud_id FROM ${tbl('solicitud_seguidores')}
+         WHERE usuario_id = ? AND solicitud_id IN (${destIds.map(() => '?').join(',')})`,
+        [currentUser.id, ...destIds]
+      );
+      followedDestSet = new Set(segDestRows.map((r) => Number(r.solicitud_id)));
+    }
+    const relsBySol = new Map();
+    for (const r of relRows) {
+      const puedeVer = Boolean(
+        isRelFullViewer ||
+        r.dest_solicitante_id === currentUser.id ||
+        r.dest_creado_por_id === currentUser.id ||
+        (currentUser.es_lider && currentUser.area_id && r.dest_area_id === currentUser.area_id) ||
+        subIdsForRelList.has(r.dest_solicitante_id) ||
+        followedDestSet.has(Number(r.solicitud_destino_id))
+      );
+      const cleanRel = {
+        id: r.id,
+        solicitud_origen_id: r.solicitud_origen_id,
+        solicitud_destino_id: r.solicitud_destino_id,
+        tipo_relacion: r.tipo_relacion,
+        destino_codigo: r.destino_codigo,
+        destino_titulo: r.destino_titulo,
+        destino_estado_nombre: r.destino_estado_nombre,
+        destino_estado_color: r.destino_estado_color,
+        puede_ver_destino: puedeVer
+      };
+      if (!relsBySol.has(r.solicitud_origen_id)) relsBySol.set(r.solicitud_origen_id, []);
+      relsBySol.get(r.solicitud_origen_id).push(cleanRel);
+    }
+
     return items.map((s) => {
       const list = novsBySol.get(s.id) || [];
       return {
         ...s,
+        relaciones: relsBySol.get(s.id) || [],
         cantidad_novedades: list.length,
         ultimas_novedades: list.slice(-2).map((n) => ({
           ...n,
@@ -1357,8 +1414,9 @@ class MysqlRepository {
     }
 
     const subtareas = await this._fetchHydratedSolicitudes("s.padre_id = ? OR (? = 'epica' AND s.epica_id = ?)", [hydrated.id, hydrated.nivel_jerarquia, hydrated.id]);
-    const [relaciones] = await pool.query(
+    const [relacionesRaw] = await pool.query(
       `SELECT sr.*, d.codigo AS destino_codigo, d.titulo AS destino_titulo,
+              d.solicitante_id AS dest_solicitante_id, d.creado_por_id AS dest_creado_por_id, d.area_id AS dest_area_id,
               we.nombre AS destino_estado_nombre, we.color_hex AS destino_estado_color
        FROM ${tbl('solicitud_relaciones')} sr
        INNER JOIN ${tbl('solicitudes')} d ON d.id = sr.solicitud_destino_id
@@ -1366,6 +1424,46 @@ class MysqlRepository {
        WHERE sr.solicitud_origen_id = ?`,
       [hydrated.id]
     );
+    const isRelFullViewer = !currentUser || Boolean(
+      currentUser.es_equipo_sistemas ||
+      currentUser.es_gerencia ||
+      currentUser.es_sysadmin ||
+      currentUser.roles?.includes('sysadmin') ||
+      currentUser.roles?.includes('gerencia')
+    );
+    const subIdsForRel = !isRelFullViewer && currentUser?.es_lider
+      ? new Set(await this.getSubordinateIdsForLeader(currentUser.id))
+      : new Set();
+    let followedDestSet = new Set();
+    if (!isRelFullViewer && relacionesRaw.length > 0) {
+      const destIds = Array.from(new Set(relacionesRaw.map((r) => r.solicitud_destino_id)));
+      const [segDest] = await pool.query(
+        `SELECT solicitud_id FROM ${tbl('solicitud_seguidores')}
+         WHERE usuario_id = ? AND solicitud_id IN (${destIds.map(() => '?').join(',')})`,
+        [currentUser.id, ...destIds]
+      );
+      followedDestSet = new Set(segDest.map((r) => Number(r.solicitud_id)));
+    }
+    const relaciones = relacionesRaw.map((r) => ({
+      id: r.id,
+      solicitud_origen_id: r.solicitud_origen_id,
+      solicitud_destino_id: r.solicitud_destino_id,
+      tipo_relacion: r.tipo_relacion,
+      creado_por_id: r.creado_por_id,
+      creado_en: r.creado_en,
+      destino_codigo: r.destino_codigo,
+      destino_titulo: r.destino_titulo,
+      destino_estado_nombre: r.destino_estado_nombre,
+      destino_estado_color: r.destino_estado_color,
+      puede_ver_destino: Boolean(
+        isRelFullViewer ||
+        r.dest_solicitante_id === currentUser.id ||
+        r.dest_creado_por_id === currentUser.id ||
+        (currentUser.es_lider && currentUser.area_id && r.dest_area_id === currentUser.area_id) ||
+        subIdsForRel.has(r.dest_solicitante_id) ||
+        followedDestSet.has(Number(r.solicitud_destino_id))
+      )
+    }));
 
     const visFilter = currentUser && !currentUser.es_equipo_sistemas ? "AND n.visibilidad = 'publica'" : '';
     const [novs] = await pool.query(

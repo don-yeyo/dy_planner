@@ -1472,6 +1472,19 @@ class MemoryRepository {
     }
 
     const canSeeInternal = Boolean(currentUser?.es_equipo_sistemas);
+    const subIdsSet = currentUser && !canSeeInternal && !currentUser.es_gerencia && !currentUser.es_sysadmin && currentUser.es_lider
+      ? new Set(this.usuario_notificadores.filter((un) => un.notificado_usuario_id === currentUser.id).map((un) => un.usuario_id))
+      : new Set();
+    const canUserViewSol = (target) => {
+      if (!target || !currentUser) return Boolean(target);
+      if (canSeeInternal || currentUser.es_gerencia || currentUser.es_sysadmin) return true;
+      if (target.solicitante_id === currentUser.id || target.creado_por_id === currentUser.id) return true;
+      if (currentUser.es_lider && currentUser.area_id && target.area_id === currentUser.area_id) return true;
+      if (subIdsSet.has(target.solicitante_id)) return true;
+      if (this.solicitud_seguidores.some((seg) => seg.solicitud_id === target.id && seg.usuario_id === currentUser.id)) return true;
+      return false;
+    };
+
     return items.map((s) => {
       const hydrated = this._hydrateSolicitud(s);
       const visibleNovs = this.novedades
@@ -1493,8 +1506,24 @@ class MemoryRepository {
         };
       });
 
+      const relaciones = this.solicitud_relaciones
+        .filter((r) => r.solicitud_origen_id === s.id)
+        .map((r) => {
+          const dest = this.solicitudes.find((item) => item.id === r.solicitud_destino_id);
+          const destEstado = dest ? this.workflow_estados.find((e) => e.id === dest.estado_id) : null;
+          return {
+            ...clone(r),
+            destino_codigo: dest?.codigo || null,
+            destino_titulo: dest?.titulo || null,
+            destino_estado_nombre: destEstado?.nombre || null,
+            destino_estado_color: destEstado?.color_hex || '#64748b',
+            puede_ver_destino: canUserViewSol(dest)
+          };
+        });
+
       return {
         ...hydrated,
+        relaciones,
         cantidad_novedades: visibleNovs.length,
         ultimas_novedades: ultimasNovedades
       };
@@ -1719,17 +1748,33 @@ class MemoryRepository {
       .filter((item) => item.padre_id === s.id || (s.nivel_jerarquia === 'epica' && item.epica_id === s.id))
       .map((item) => this._hydrateSolicitud(item));
 
+    const canSeeAllDest = !currentUser || currentUser.es_equipo_sistemas || currentUser.es_gerencia || currentUser.es_sysadmin;
+    const subIdsForRel = !canSeeAllDest && currentUser?.es_lider
+      ? new Set(this.usuario_notificadores.filter((un) => un.notificado_usuario_id === currentUser.id).map((un) => un.usuario_id))
+      : new Set();
+
     const relaciones = this.solicitud_relaciones
       .filter((r) => r.solicitud_origen_id === s.id)
       .map((r) => {
         const dest = this.solicitudes.find((item) => item.id === r.solicitud_destino_id);
         const destEstado = dest ? this.workflow_estados.find((e) => e.id === dest.estado_id) : null;
+        const puedeVer = Boolean(
+          dest && (
+            canSeeAllDest ||
+            dest.solicitante_id === currentUser.id ||
+            dest.creado_por_id === currentUser.id ||
+            (currentUser.es_lider && currentUser.area_id && dest.area_id === currentUser.area_id) ||
+            subIdsForRel.has(dest.solicitante_id) ||
+            this.solicitud_seguidores.some((seg) => seg.solicitud_id === dest.id && seg.usuario_id === currentUser.id)
+          )
+        );
         return {
           ...clone(r),
           destino_codigo: dest?.codigo || null,
           destino_titulo: dest?.titulo || null,
           destino_estado_nombre: destEstado?.nombre || null,
-          destino_estado_color: destEstado?.color_hex || '#64748b'
+          destino_estado_color: destEstado?.color_hex || '#64748b',
+          puede_ver_destino: puedeVer
         };
       });
 

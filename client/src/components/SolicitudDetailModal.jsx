@@ -9,6 +9,7 @@ import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge, Mod
 import { PrioritySelect } from './PrioritySelect';
 import { SubtareasChecklist } from './SubtareasChecklist';
 import { SubtareasListPanel } from './SubtareasListPanel';
+import { RelacionesList } from './RelacionesList';
 import { AutorizadoresPanel } from './AutorizadoresPanel';
 import { ReabrirSolicitudModal } from './ReabrirSolicitudModal';
 import { UserAvatar } from './UserAvatar';
@@ -422,6 +423,18 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
                 onUpdated?.();
               }}
             />
+          )}
+
+          {(sol.relaciones || []).length > 0 && (
+            <div style={{ marginBottom: 14 }}>
+              <strong style={{ fontSize: '0.84rem', display: 'block', marginBottom: 6 }}>Relaciones y Bloqueos</strong>
+              <RelacionesList
+                relaciones={sol.relaciones}
+                isSystemsTeam={isSystemsTeam}
+                canEdit={isSystemsTeam}
+                onDelete={(rel) => plannerApi.deleteRelacion(sol.id, rel.id).then(() => { loadDetail({ silent: true }); onUpdated?.(); })}
+              />
+            </div>
           )}
 
           {(() => {
