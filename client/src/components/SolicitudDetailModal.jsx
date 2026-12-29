@@ -94,9 +94,23 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
       } else if (prioridad) {
         payload.prioridad_usuario = prioridad;
       }
-      await plannerApi.updateSolicitud(sol.id, payload);
-      await loadDetail({ silent: true });
+      const updated = await plannerApi.updateSolicitud(sol.id, payload);
+      if (updated) {
+        setSol((prev) => (prev ? { ...prev, ...updated } : updated));
+        setTitulo(updated.titulo || '');
+        setEstadoId(String(updated.estado_id || ''));
+        setPrioridad(updated.prioridad_sistemas || updated.prioridad_usuario || '');
+        setAsignadoId(updated.asignado_a_id ? String(updated.asignado_a_id) : '');
+        setSprintId(updated.sprint_id ? String(updated.sprint_id) : '');
+        setEpicaId(updated.epica_id ? String(updated.epica_id) : '');
+        setEquipoDestino(updated.equipo_sistemas || 'sin_clasificar');
+      }
       onUpdated?.();
+      try {
+        await loadDetail({ silent: true });
+      } catch {
+        // Si un usuario no-sysadmin derivó el caso al otro equipo, conservar la vista actualizada
+      }
     } catch (err) {
       await showAlert({
         title: 'No se pudo actualizar',
@@ -193,7 +207,10 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
             </Link>
           </div>
 
-          <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: 10, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: 10, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }} data-testid="modal-summary-bar">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <strong>Equipo:</strong> <TeamBadge equipo={sol.equipo_sistemas} />
+            </span>
             <span><strong>Solicitante:</strong> {sol.solicitante_nombre}</span>
             <span><strong>Área:</strong> {sol.area_nombre || 'Sin área'}</span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

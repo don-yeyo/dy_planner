@@ -112,7 +112,7 @@ export function SolicitudDetailPage() {
 
   const handleSaveGestion = async () => {
     try {
-      await plannerApi.updateSolicitud(sol.id, {
+      const updated = await plannerApi.updateSolicitud(sol.id, {
         equipo_sistemas: equipoDestino,
         prioridad_sistemas: prioSistemas || null,
         justificacion_prioridad: justifPrio || null,
@@ -120,8 +120,19 @@ export function SolicitudDetailPage() {
         sprint_id: sprintId ? Number(sprintId) : null,
         ...(sol.nivel_jerarquia === 'tarea' ? { epica_id: epicaId ? Number(epicaId) : null } : {})
       });
+      if (updated) {
+        setSol((prev) => (prev ? { ...prev, ...updated } : updated));
+        setEquipoDestino(updated.equipo_sistemas || 'sin_clasificar');
+        setAsignadoId(updated.asignado_a_id ? String(updated.asignado_a_id) : '');
+        setSprintId(updated.sprint_id ? String(updated.sprint_id) : '');
+        setEpicaId(updated.epica_id ? String(updated.epica_id) : '');
+      }
       await showAlert({ title: 'Guardado', message: 'Gestión actualizada correctamente.', variant: 'success' });
-      await loadDetail({ silent: true });
+      try {
+        await loadDetail({ silent: true });
+      } catch {
+        // Conservar estado actualizado si ya no pertenece al equipo del usuario
+      }
     } catch (err) {
       await showAlert({ title: 'Error', message: err?.response?.data?.error || err.message, variant: 'error' });
     }

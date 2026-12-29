@@ -1427,7 +1427,7 @@ class MysqlRepository {
         throw err;
       }
 
-      if (patch.equipo_sistemas !== undefined && patch.equipo_sistemas !== (current.equipo_sistemas || 'software')) {
+      if (patch.equipo_sistemas !== undefined && patch.equipo_sistemas !== current.equipo_sistemas) {
         if (!currentUser.es_equipo_sistemas) {
           const err = new Error('Solo el equipo de Sistemas puede derivar solicitudes a otro equipo.');
           err.statusCode = 403;
@@ -1435,8 +1435,9 @@ class MysqlRepository {
         }
         const nextTeam = patch.equipo_sistemas;
         await conn.query(`UPDATE ${tbl('solicitudes')} SET equipo_sistemas = ?, sprint_id = NULL WHERE id = ?`, [nextTeam, Number(id)]);
+        patch = { ...patch, sprint_id: undefined };
         const targetAssigneeId = patch.asignado_a_id !== undefined ? patch.asignado_a_id : current.asignado_a_id;
-        if (targetAssigneeId) {
+        if (targetAssigneeId && (nextTeam === 'software' || nextTeam === 'hardware')) {
           const [roleRows] = await conn.query(
             `SELECT r.codigo FROM ${tbl('usuario_roles')} ur INNER JOIN ${tbl('roles')} r ON r.id = ur.rol_id WHERE ur.usuario_id = ?`,
             [Number(targetAssigneeId)]
@@ -1447,10 +1448,18 @@ class MysqlRepository {
             patch = { ...patch, asignado_a_id: undefined };
           }
         }
+        const currentDyn = parseJsonSafe(current.datos_dinamicos_json, {});
+        if (currentDyn && typeof currentDyn === 'object' && Object.prototype.hasOwnProperty.call(currentDyn, 'equipo_destino')) {
+          const nextDyn = {
+            ...(patch.datos_dinamicos_json || currentDyn),
+            equipo_destino: TEAMS_META[nextTeam]?.label || nextTeam
+          };
+          patch = { ...patch, datos_dinamicos_json: nextDyn };
+        }
         await conn.query(
           `INSERT INTO ${tbl('novedades')} (solicitud_id, tipo_novedad, visibilidad, autor_id, contenido, horas_hombre, notificar_email)
            VALUES (?, 'sistema', 'publica', ?, ?, 0, 0)`,
-          [Number(id), currentUser.id, `Solicitud derivada al equipo **${TEAMS_META[nextTeam]?.label || nextTeam}**.`]
+          [Number(id), currentUser.id, `Equipo destino actualizado a **${TEAMS_META[nextTeam]?.label || nextTeam}**.`]
         );
       }
 

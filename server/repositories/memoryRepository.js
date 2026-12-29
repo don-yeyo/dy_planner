@@ -1807,7 +1807,7 @@ class MemoryRepository {
       if (patch.justificacion_prioridad !== undefined) s.justificacion_prioridad = patch.justificacion_prioridad;
     }
 
-    if (patch.equipo_sistemas !== undefined && patch.equipo_sistemas !== (s.equipo_sistemas || 'software')) {
+    if (patch.equipo_sistemas !== undefined && patch.equipo_sistemas !== s.equipo_sistemas) {
       if (!currentUser.es_equipo_sistemas) {
         const err = new Error('Solo el equipo de Sistemas puede derivar solicitudes a otro equipo.');
         err.statusCode = 403;
@@ -1816,16 +1816,22 @@ class MemoryRepository {
       const nextTeam = patch.equipo_sistemas;
       s.equipo_sistemas = nextTeam;
       s.sprint_id = null;
-      if (s.asignado_a_id) {
+      if (s.asignado_a_id && (nextTeam === 'software' || nextTeam === 'hardware')) {
         const assignee = this.usuarios.find((u) => u.id === Number(s.asignado_a_id));
         if (!assignee || resolveUserTeam(assignee.roles) !== nextTeam) {
           s.asignado_a_id = null;
         }
       }
+      if (s.datos_dinamicos_json && typeof s.datos_dinamicos_json === 'object' && Object.prototype.hasOwnProperty.call(s.datos_dinamicos_json, 'equipo_destino')) {
+        s.datos_dinamicos_json = {
+          ...s.datos_dinamicos_json,
+          equipo_destino: TEAMS_META[nextTeam]?.label || nextTeam
+        };
+      }
       await this.addNovedad(s.id, {
         tipo_novedad: 'sistema',
         visibilidad: 'publica',
-        contenido: `Solicitud derivada al equipo **${TEAMS_META[nextTeam]?.label || nextTeam}**.`,
+        contenido: `Equipo destino actualizado a **${TEAMS_META[nextTeam]?.label || nextTeam}**.`,
         horas_hombre: 0
       }, currentUser);
     }
