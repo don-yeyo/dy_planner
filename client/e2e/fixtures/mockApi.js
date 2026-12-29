@@ -851,6 +851,9 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
     if (path === '/notificadores') return route.fulfill({ json: { items: [] } });
     if (path === '/reglas-aprobacion') return route.fulfill({ json: { items: [] } });
     if (path === '/auditoria') return route.fulfill({ json: { items: [] } });
+    if (path === '/notifications/vapid-public-key') return route.fulfill({ json: { publicKey: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U' } });
+    if (path === '/notifications/subscribe' && method === 'POST') return route.fulfill({ status: 201, json: { subscription: { id: 1, ...(req.postDataJSON() || {}) } } });
+    if (path === '/notifications/unsubscribe' && method === 'POST') return route.fulfill({ json: { ok: true, deleted: 1 } });
 
     const optMatch = path.match(/^\/tipos-solicitud\/(\d+)\/campos\/([^/]+)\/opciones$/);
     if (optMatch) {

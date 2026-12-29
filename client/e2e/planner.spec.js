@@ -88,10 +88,12 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
       await page.getByRole('button', { name: /Gabriel Tonelli/i }).first().click();
       await expect(page.locator('td select.form-control')).toBeVisible();
       await page.locator('td select.form-control').blur();
-      // Enviar un comentario desde el editor enriquecido inline y verificar edición inline (< 6hs)
+      // Enviar un comentario desde el editor enriquecido inline (tipo visible para Sistemas -> pide confirmación) y verificar edición inline (< 6hs)
       await nested1.getByLabel('Escribir comentario').click();
       await page.keyboard.type('Seguimiento confirmado');
       await nested1.getByTestId('send-comment-1').click();
+      await expect(page.getByRole('dialog')).toContainText('Confirmar envío visible para el usuario');
+      await page.getByRole('button', { name: 'Sí, enviar al usuario' }).click();
       await expect(nested1).toContainText('Seguimiento confirmado');
       await nested1.getByTestId('edit-comment-3').click();
       const editSurface = nested1.getByLabel('Editar comentario');
@@ -506,5 +508,128 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await page.getByTestId('danger-confirm-submit').click();
 
     await expect(page.getByRole('dialog')).toContainText('Reinicio operativo completado');
+  });
+
+  test('Novedades de Sistemas: confirma envío visible, recuerda último tipo y solicitante envía directo', async ({ page }) => {
+    await setupMockApi(page, { userRoleMode: 'systems' });
+    await page.goto('/portal');
+    const isMobile = (page.viewportSize()?.width || 1280) <= 768;
+    const thread = isMobile
+      ? page.getByTestId('responsive-mobile-cards').getByTestId('comment-thread-1')
+      : page.getByTestId('nested-comments-1');
+
+    // Por defecto arranca en respuesta_sistemas (visible): cancelar no envía
+    const select = thread.getByLabel('Tipo de comentario');
+    await expect(select).toHaveValue('respuesta_sistemas');
+    await thread.getByLabel('Escribir comentario').click();
+    await page.keyboard.type('Mensaje no enviado por cancelar');
+    await thread.getByTestId('send-comment-1').click();
+    await expect(page.getByRole('dialog')).toContainText('Confirmar envío visible para el usuario');
+    await page.getByRole('button', { name: 'Cancelar' }).click();
+    await expect(thread.locator('.comment-list')).not.toContainText('Mensaje no enviado por cancelar');
+
+    // Cambiar a nota_interna: envía sin modal y recuerda la selección al recargar
+    await select.selectOption('nota_interna');
+    await thread.getByTestId('send-comment-1').click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(thread.locator('.comment-list')).toContainText('Mensaje no enviado por cancelar');
+
+    await page.reload();
+    const threadAfterReload = isMobile
+      ? page.getByTestId('responsive-mobile-cards').getByTestId('comment-thread-1')
+      : page.getByTestId('nested-comments-1');
+    await expect(threadAfterReload.getByLabel('Tipo de comentario')).toHaveValue('nota_interna');
+
+    // Solicitante envía comentario sin modal de confirmación
+    await setupMockApi(page, { userRoleMode: 'solicitante' });
+    await page.goto('/');
+    const solThread = isMobile
+      ? page.getByTestId('responsive-mobile-cards').getByTestId('comment-thread-1')
+      : page.getByTestId('nested-comments-1');
+    await solThread.getByLabel('Escribir comentario').click();
+    await page.keyboard.type('Consulta directa solicitante');
+    await solThread.getByTestId('send-comment-1').click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(solThread).toContainText('Consulta directa solicitante');
+  });
+
+  test('Notificaciones Push: alterna entre Activar y Desactivar desde el menú de usuario', async ({ page }) => {
+    await page.addInitScript(() => {
+      let currentSub = null;
+      const createSub = () => ({
+        endpoint: 'https://fcm.googleapis.com/fcm/send/e2e-endpoint',
+        toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/e2e-endpoint', keys: { p256dh: 'p', auth: 'a' } }),
+        unsubscribe: async () => {
+          currentSub = null;
+          return true;
+        }
+      });
+      const fakeReg = {
+        pushManager: {
+          getSubscription: async () => currentSub,
+          subscribe: async () => {
+            currentSub = createSub();
+            return currentSub;
+          }
+        }
+      };
+      Object.defineProperty(window, 'PushManager', { value: function PushManager() {}, configurable: true });
+      Object.defineProperty(window, 'Notification', {
+        value: { permission: 'granted', requestPermission: async () => 'granted' },
+        configurable: true
+      });
+      Object.defineProperty(navigator, 'serviceWorker', {
+        value: {
+          ready: Promise.resolve(fakeReg),
+          getRegistration: async () => fakeReg
+        },
+        configurable: true
+      });
+    });
+
+    await setupMockApi(page, { userRoleMode: 'solicitante' });
+    await page.goto('/');
+
+    await page.getByRole('button', { name: /Menú de usuario/i }).click();
+    await expect(page.getByTestId('push-toggle-btn')).toContainText('Activar Notificaciones Push');
+    await page.getByTestId('push-toggle-btn').click();
+    await expect(page.getByRole('dialog')).toContainText('activadas');
+    await page.getByRole('dialog').getByRole('button', { name: 'Entendido' }).click();
+
+    await page.getByRole('button', { name: /Menú de usuario/i }).click();
+    await expect(page.getByTestId('push-toggle-btn')).toContainText('Desactivar Notificaciones Push');
+    await page.getByTestId('push-toggle-btn').click();
+    await expect(page.getByRole('dialog')).toContainText('desactivadas');
+    await page.getByRole('dialog').getByRole('button', { name: 'Entendido' }).click();
+
+    await page.getByRole('button', { name: /Menú de usuario/i }).click();
+    await expect(page.getByTestId('push-toggle-btn')).toContainText('Activar Notificaciones Push');
+  });
+
+  test('Menú de Ayuda (salvavidas): muestra manual PDF según el rol del usuario', async ({ page }) => {
+    // Sysadmin (software + sysadmin)
+    await setupMockApi(page, { userRoleMode: 'systems' });
+    await page.goto('/');
+    await page.getByTestId('help-menu-btn').click();
+    const sysDropdown = page.getByTestId('help-dropdown');
+    await expect(sysDropdown.getByTestId('help-manual-software')).toHaveAttribute('href', /04-manual-desarrollo\.pdf$/);
+    await expect(sysDropdown.getByTestId('help-manual-sysadmin')).toHaveAttribute('href', /06-manual-sysadmin\.pdf$/);
+    await expect(sysDropdown.getByTestId('help-manual-solicitante')).toHaveCount(0);
+
+    // Solicitante
+    await setupMockApi(page, { userRoleMode: 'solicitante' });
+    await page.goto('/');
+    await page.getByTestId('help-menu-btn').click();
+    const solDropdown = page.getByTestId('help-dropdown');
+    await expect(solDropdown.getByTestId('help-manual-solicitante')).toHaveAttribute('href', /01-manual-solicitante\.pdf$/);
+    await expect(solDropdown.getByTestId('help-manual-sysadmin')).toHaveCount(0);
+
+    // Gerencia
+    await setupMockApi(page, { userRoleMode: 'gerencia' });
+    await page.goto('/');
+    await page.getByTestId('help-menu-btn').click();
+    const gerDropdown = page.getByTestId('help-dropdown');
+    await expect(gerDropdown.getByTestId('help-manual-gerencia')).toHaveAttribute('href', /05-manual-gerencia\.pdf$/);
+    await expect(gerDropdown.getByTestId('help-manual-software')).toHaveCount(0);
   });
 });
