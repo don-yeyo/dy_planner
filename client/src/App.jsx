@@ -7,6 +7,7 @@ import { ThemeProvider } from './config/ThemeContext';
 import { DialogProvider } from './config/DialogContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { UpdatePrompt } from './components/UpdatePrompt';
+import { GlobalLoadingModal } from './components/GlobalLoadingModal';
 import { useAuth } from './config/AuthContext';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -39,6 +40,7 @@ export function App() {
     <MsalProvider instance={msalInstance}>
       <ThemeProvider>
         <DialogProvider>
+          <GlobalLoadingModal />
           <AuthProvider>
             <BrowserRouter>
               <UpdatePrompt />

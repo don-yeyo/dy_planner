@@ -407,4 +407,52 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.getByTestId('email-already-decided-notice')).toContainText(/Ya determinaste un estado/i);
     await expect(page.getByTestId('email-already-decided-notice')).toContainText(/comunicate con el equipo de Sistemas para reabrir/i);
   });
+
+  test('Modal bloqueante global con spinner se muestra durante envío lento y se cierra antes del aviso de éxito', async ({ page }) => {
+    await setupMockApi(page, { userRoleMode: 'solicitante' });
+    await page.route('**/api/solicitudes', async (route) => {
+      if (route.request().method() === 'POST') {
+        await new Promise((r) => setTimeout(r, 450));
+        await route.fulfill({
+          status: 201,
+          json: {
+            solicitud: {
+              id: 99,
+              codigo: 'DY-0099',
+              titulo: 'Solicitud con demora',
+              descripcion: 'Probando modal bloqueante.',
+              estado_nombre: 'Pend. Aprobación',
+              estado_color: '#f59e0b',
+              estado_aprobacion: 'pendiente',
+              requiere_aprobacion: true,
+              prioridad_usuario: 'media',
+              creado_en: '2026-12-29T13:00:00.000Z',
+              actualizado_en: '2026-12-29T13:00:00.000Z',
+              novedades: [],
+              adjuntos: []
+            }
+          }
+        });
+        return;
+      }
+      await route.fallback();
+    });
+
+    await page.goto('/nueva-solicitud');
+    await page.locator('#simple-titulo').fill('Solicitud con demora');
+    await page.locator('#simple-descripcion').click();
+    await page.keyboard.type('Probando modal bloqueante.');
+    await page.getByRole('button', { name: 'Enviar Solicitud' }).click();
+
+    const loader = page.getByTestId('global-loading-modal');
+    await expect(loader).toBeVisible();
+    await expect(loader).toContainText('Enviando solicitud...');
+    await expect(loader).toContainText('Por favor aguardá');
+
+    // Al finalizar la respuesta, el loader se cierra y aparece el diálogo de éxito
+    await expect(loader).toBeHidden();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('DY-0099');
+  });
 });

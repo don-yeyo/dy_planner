@@ -39,7 +39,7 @@ export async function subscribeToWebPush() {
     });
   }
 
-  await api.post('/notifications/subscribe', subscription.toJSON());
+  await api.post('/notifications/subscribe', subscription.toJSON(), { silentLoading: true });
   return subscription;
 }
 

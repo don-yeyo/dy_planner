@@ -1,4 +1,10 @@
 import axios from 'axios';
+import {
+  beginLoading,
+  endLoading,
+  withBlockingLoader,
+  inferLoadingMessage
+} from './loadingTracker';
 
 const baseURL =
   import.meta.env.VITE_API_URL ||
@@ -8,6 +14,37 @@ export const api = axios.create({
   baseURL,
   timeout: 25000
 });
+
+const MUTATION_METHODS = new Set(['post', 'put', 'patch', 'delete']);
+
+api.interceptors.request.use((config) => {
+  const method = String(config.method || 'get').toLowerCase();
+  const url = String(config.url || '');
+  if (
+    MUTATION_METHODS.has(method) &&
+    !config.silentLoading &&
+    !url.includes('/notifications/subscribe')
+  ) {
+    const msg = config.loadingMessage || inferLoadingMessage(method, url);
+    config._loadingId = beginLoading(msg, { immediate: Boolean(config.loadingImmediate) });
+  }
+  return config;
+});
+
+api.interceptors.response.use(
+  (response) => {
+    if (response?.config?._loadingId) {
+      endLoading(response.config._loadingId);
+    }
+    return response;
+  },
+  (error) => {
+    if (error?.config?._loadingId) {
+      endLoading(error.config._loadingId);
+    }
+    return Promise.reject(error);
+  }
+);
 
 const CATALOGOS_TTL_MS = 30000;
 let catalogosCache = null;
@@ -52,12 +89,14 @@ export const plannerApi = {
       })
       .then((r) => r.data.items),
   impersonateProdUser: (payload, realToken) =>
-    axios
-      .post(`${baseURL}/impersonate`, payload, {
-        headers: { Authorization: `Bearer ${realToken}` },
-        timeout: 25000
-      })
-      .then((r) => r.data),
+    withBlockingLoader('Cambiando sesión de usuario...', () =>
+      axios
+        .post(`${baseURL}/impersonate`, payload, {
+          headers: { Authorization: `Bearer ${realToken}` },
+          timeout: 25000
+        })
+        .then((r) => r.data)
+    ),
 
   listSolicitudes: (params = {}) => api.get('/solicitudes', { params }).then((r) => r.data.items),
   getSolicitud: (id) => api.get(`/solicitudes/${id}`).then((r) => r.data.solicitud),
@@ -71,7 +110,9 @@ export const plannerApi = {
   verifyEmailApproval: (token) =>
     axios.get(`${baseURL}/aprobaciones-email/verificar`, { params: { token }, timeout: 25000 }).then((r) => r.data),
   respondEmailApproval: (payload) =>
-    axios.post(`${baseURL}/aprobaciones-email/responder`, payload, { timeout: 25000 }).then((r) => r.data),
+    withBlockingLoader('Registrando decisión...', () =>
+      axios.post(`${baseURL}/aprobaciones-email/responder`, payload, { timeout: 25000 }).then((r) => r.data)
+    ),
   downloadEmailApprovalAdjunto: (adjuntoId, token) =>
     axios.get(`${baseURL}/aprobaciones-email/adjunto/${adjuntoId}`, { params: { token }, responseType: 'blob', timeout: 25000 }),
   getSolicitudDeleteInfo: (id) => api.get(`/solicitudes/${id}/delete-info`).then((r) => r.data),
@@ -100,8 +141,8 @@ export const plannerApi = {
 
   getKanban: (params = {}) => api.get('/kanban', { params }).then((r) => r.data),
   moverKanban: (payload) => api.patch('/kanban/mover', payload).then((r) => r.data.solicitud),
-  reordenarKanban: (payload) => api.patch('/kanban/reordenar', payload).then((r) => r.data),
-  reordenarBacklog: (payload) => api.patch('/backlog/reordenar', payload).then((r) => r.data),
+  reordenarKanban: (payload) => api.patch('/kanban/reordenar', payload, { silentLoading: true }).then((r) => r.data),
+  reordenarBacklog: (payload) => api.patch('/backlog/reordenar', payload, { silentLoading: true }).then((r) => r.data),
 
   listObjetivos: (params = {}) => api.get('/objetivos', { params }).then((r) => r.data.items),
   createObjetivo: (payload) => api.post('/objetivos', payload).then((r) => r.data.objetivo),

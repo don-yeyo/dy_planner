@@ -7,6 +7,7 @@ import { formatHumanDateTime } from '../utils/dates';
 import { RichTextContent } from './RichTextContent';
 import { InlineAttachmentImage } from './InlineAttachmentImage';
 import { extractClipboardImages, compressClipboardImage } from '../utils/clipboardImage';
+import { beginLoading, updateLoading, endLoading } from '../services/loadingTracker';
 
 const SYSTEM_NOV_TYPES = new Set(['sistema', 'cambio_estado', 'aprobacion']);
 const EDIT_WINDOW_MS = 6 * 60 * 60 * 1000;
@@ -140,6 +141,7 @@ export function CommentThread({
     if (!clean && files.length === 0) return;
 
     setSending(true);
+    const loaderId = beginLoading('Enviando comentario...', { immediate: true });
     try {
       const contenido = clean || `(Archivo adjunto: ${files.map((f) => f.name).join(', ')})`;
       const effectiveTipo = isSystemsTeam ? tipoNovedad : 'mensaje_usuario';
@@ -151,6 +153,7 @@ export function CommentThread({
       });
 
       if (files.length > 0) {
+        updateLoading(loaderId, { message: 'Subiendo archivos adjuntos...' });
         const fd = new FormData();
         fd.append('novedad_id', String(novedad.id));
         files.forEach((f) => fd.append('files', f));
@@ -159,14 +162,17 @@ export function CommentThread({
 
       setText('');
       setFiles([]);
+      endLoading(loaderId);
       await onCommentAdded?.();
     } catch (err) {
+      endLoading(loaderId);
       await showAlert({
         title: 'Error al enviar comentario',
         message: err?.response?.data?.error || err.message,
         variant: 'error'
       });
     } finally {
+      endLoading(loaderId);
       setSending(false);
     }
   };

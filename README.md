@@ -46,7 +46,7 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 - **Objetivos Continuos**: Seguimiento con fecha de inicio editable, finalización con fecha de fin configurable (por defecto la fecha actual), filtro por objetivos no finalizados al mes/año seleccionado, múltiples propietarios, log cronológico de novedades, estados configurables por variable de entorno (`OBJETIVOS_ESTADOS`), diferenciación visual respecto al ejecutor de cada tarea asociada y creación directa de Épicas/Tareas ya vinculadas.
 - **Informes y Gerencia**: Reporte de avances por rango de fechas basado en novedades, tablero gerencial, exportación CSV, impresión PDF y envío por email/Teams a destinatarios configurados.
 - **Auditoría por Triggers SQL**: Trazabilidad de inserciones, actualizaciones y eliminaciones en la tabla `auditoria`. `Sysadmin` visualiza el historial completo; los equipos `software` y `hardware` acceden únicamente a tablas operativas (`solicitudes`, `novedades`, `sprints`, `objetivos`) de su propio equipo; `gerencia` y roles externos no tienen acceso.
-- **UX Corporativa + Desktop 80% + Mobile Compacto + PWA**: Modo claro/oscuro persistido (`dy_theme`), escala proporcional optimizada al 80% en desktop, header compacto en mobile (sin texto ni badge de versión para liberar espacio), grillas convertibles en tarjetas en mobile (`<= 768px`) y PWA instalable.
+- **UX Corporativa + Desktop 80% + Mobile Compacto + Modal de Progreso + PWA**: Modo claro/oscuro persistido (`dy_theme`), escala proporcional optimizada al 80% en desktop, header compacto en mobile (sin texto ni badge de versión para liberar espacio), modal bloqueante global con spinner y mensaje contextual durante envíos de formularios y operaciones de escritura al servidor (sin parpadeo en flujos multi-paso y configurable mediante `VITE_LOADING_MODAL_DELAY_MS`), grillas convertibles en tarjetas en mobile (`<= 768px`) y PWA instalable.
 
 ---
 
@@ -163,6 +163,7 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 | `VITE_AZURE_REDIRECT_URI` | URI de retorno MSAL | `http://localhost:5173` |
 | `VITE_ENABLE_VERSION_CHECK` | Habilitar chequeo periódico de versión | `true` |
 | `VITE_VERSION_CHECK_INTERVAL` | Intervalo de chequeo en ms | `300000` |
+| `VITE_LOADING_MODAL_DELAY_MS` | Retardo en ms antes de mostrar el modal bloqueante global en peticiones cortas (`0` = inmediato) | `150` |
 | `VITE_MOCK_AUTH` | Modo mock exclusivo en desarrollo Vite | `false` |
 | `VITE_ENABLE_USER_IMPERSONATION` | Muestra el selector "Simular usuario" en producción para cuentas autorizadas por el backend | `false` |
 | `VITE_VAPID_PUBLIC_KEY` | Clave pública VAPID para suscripción push | *(opcional)* |

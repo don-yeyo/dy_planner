@@ -14,6 +14,7 @@ import { PrioritySelect } from '../components/PrioritySelect';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { stripHtmlToText } from '../utils/richHtml';
 import { uploadAndReplaceInlineImages } from '../utils/clipboardImage';
+import { beginLoading, updateLoading, endLoading } from '../services/loadingTracker';
 
 const NON_REQUEST_TIPO_CODES = new Set(['SUBTAREA', 'TAREA', 'EPICA']);
 
@@ -39,6 +40,7 @@ function SolicitudSimpleWizard({ catalogos, navigate, showAlert }) {
     }
     const defaultTipo = (catalogos?.tipos_solicitud || []).find((t) => !NON_REQUEST_TIPO_CODES.has(t.codigo));
     setSubmitting(true);
+    const loaderId = beginLoading('Enviando solicitud...', { immediate: true });
     try {
       const initialDesc = hasText ? descripcion.trim() : '<p>Ver capturas adjuntas.</p>';
       const { solicitud } = await plannerApi.createSolicitud({
@@ -52,6 +54,7 @@ function SolicitudSimpleWizard({ catalogos, navigate, showAlert }) {
       });
 
       if (hasImages) {
+        updateLoading(loaderId, { message: 'Subiendo capturas de pantalla...' });
         await uploadAndReplaceInlineImages({
           solicitudId: solicitud.id,
           html: descripcion,
@@ -61,11 +64,13 @@ function SolicitudSimpleWizard({ catalogos, navigate, showAlert }) {
       }
 
       if (files.length > 0) {
+        updateLoading(loaderId, { message: 'Subiendo archivos adjuntos...' });
         const fd = new FormData();
         files.forEach((f) => fd.append('files', f));
         await plannerApi.uploadAdjuntos(solicitud.id, fd);
       }
 
+      endLoading(loaderId);
       await showAlert({
         title: `Solicitud ${solicitud.codigo} registrada`,
         message: solicitud.requiere_aprobacion
@@ -75,12 +80,14 @@ function SolicitudSimpleWizard({ catalogos, navigate, showAlert }) {
       });
       navigate(`/tracking/${solicitud.id}`);
     } catch (err) {
+      endLoading(loaderId);
       await showAlert({
         title: 'No se pudo registrar la solicitud',
         message: err?.response?.data?.error || err.message,
         variant: 'error'
       });
     } finally {
+      endLoading(loaderId);
       setSubmitting(false);
     }
   };
@@ -237,6 +244,7 @@ export function NuevaSolicitudPage() {
       return;
     }
     setSubmitting(true);
+    const loaderId = beginLoading('Enviando solicitud...', { immediate: true });
     try {
       const initialDesc = hasText ? descripcion : '<p>Ver capturas adjuntas.</p>';
       const { solicitud } = await plannerApi.createSolicitud({
@@ -254,6 +262,7 @@ export function NuevaSolicitudPage() {
       });
 
       if (hasImages) {
+        updateLoading(loaderId, { message: 'Subiendo capturas de pantalla...' });
         await uploadAndReplaceInlineImages({
           solicitudId: solicitud.id,
           html: descripcion,
@@ -263,11 +272,13 @@ export function NuevaSolicitudPage() {
       }
 
       if (files.length > 0) {
+        updateLoading(loaderId, { message: 'Subiendo archivos adjuntos...' });
         const fd = new FormData();
         files.forEach((f) => fd.append('files', f));
         await plannerApi.uploadAdjuntos(solicitud.id, fd);
       }
 
+      endLoading(loaderId);
       await showAlert({
         title: `Solicitud ${solicitud.codigo} registrada`,
         message: solicitud.requiere_aprobacion
@@ -282,12 +293,14 @@ export function NuevaSolicitudPage() {
         navigate(`/solicitudes/${solicitud.id}`);
       }
     } catch (err) {
+      endLoading(loaderId);
       await showAlert({
         title: 'No se pudo registrar la solicitud',
         message: err?.response?.data?.error || err.message,
         variant: 'error'
       });
     } finally {
+      endLoading(loaderId);
       setSubmitting(false);
     }
   };

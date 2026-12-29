@@ -29,6 +29,7 @@ import { Modal } from '../components/Modal';
 import { RichTextContent } from '../components/RichTextContent';
 import { formatHumanDateTime } from '../utils/dates';
 import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
+import { beginLoading, updateLoading, endLoading } from '../services/loadingTracker';
 
 export function SolicitudDetailPage() {
   const { id } = useParams();
@@ -217,6 +218,7 @@ export function SolicitudDetailPage() {
 
   const handleAddNovedad = async (e) => {
     e.preventDefault();
+    const loaderId = beginLoading('Enviando comentario...', { immediate: true });
     try {
       const extList = isSystemsTeam
         ? extEmailsNov.split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter((s) => s.includes('@'))
@@ -231,6 +233,7 @@ export function SolicitudDetailPage() {
       });
 
       if (filesNov.length > 0) {
+        updateLoading(loaderId, { message: 'Subiendo archivos adjuntos...' });
         const fd = new FormData();
         fd.append('novedad_id', String(novedad.id));
         filesNov.forEach((f) => fd.append('files', f));
@@ -242,9 +245,13 @@ export function SolicitudDetailPage() {
       setUrlNov('');
       setExtEmailsNov('');
       setFilesNov([]);
+      endLoading(loaderId);
       await loadDetail();
     } catch (err) {
+      endLoading(loaderId);
       await showAlert({ title: 'Error al registrar novedad', message: err?.response?.data?.error || err.message, variant: 'error' });
+    } finally {
+      endLoading(loaderId);
     }
   };
 
