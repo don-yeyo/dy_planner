@@ -3532,6 +3532,64 @@ class MysqlRepository {
     const resumen_actual = await this.getOperationalResetSummary();
     return { ok: true, eliminados, resumen_actual };
   }
+
+  async ensureUploadChunksTable() {
+    if (this._uploadChunksReady) return;
+    const tableName = tbl('upload_chunks');
+    const p = tableName.slice(0, tableName.length - 'upload_chunks'.length);
+    await getPool().query(
+      `CREATE TABLE IF NOT EXISTS \`${tableName}\` (
+        \`upload_id\` VARCHAR(64) NOT NULL,
+        \`solicitud_id\` INT NOT NULL,
+        \`usuario_id\` INT NOT NULL,
+        \`chunk_index\` INT NOT NULL,
+        \`total_chunks\` INT NOT NULL,
+        \`contenido\` MEDIUMBLOB NOT NULL,
+        \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (\`upload_id\`, \`chunk_index\`),
+        KEY \`idx_${p}uc_solicitud\` (\`solicitud_id\`),
+        KEY \`idx_${p}uc_creado\` (\`creado_en\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+    );
+    this._uploadChunksReady = true;
+  }
+
+  async saveUploadChunk({ upload_id, solicitud_id, usuario_id, chunk_index, total_chunks, buffer }) {
+    await this.ensureUploadChunksTable();
+    const tableName = tbl('upload_chunks');
+    // Limpiar bloques huérfanos mayores a 1 hora de forma oportunista
+    await getPool().query(
+      `DELETE FROM ${tableName} WHERE creado_en < DATE_SUB(NOW(), INTERVAL 1 HOUR)`
+    ).catch(() => {});
+    await getPool().query(
+      `INSERT INTO ${tableName} (upload_id, solicitud_id, usuario_id, chunk_index, total_chunks, contenido)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         solicitud_id = VALUES(solicitud_id),
+         usuario_id = VALUES(usuario_id),
+         total_chunks = VALUES(total_chunks),
+         contenido = VALUES(contenido),
+         creado_en = CURRENT_TIMESTAMP`,
+      [String(upload_id), Number(solicitud_id), Number(usuario_id), Number(chunk_index), Number(total_chunks), buffer]
+    );
+  }
+
+  async getUploadChunks({ upload_id, solicitud_id, usuario_id }) {
+    await this.ensureUploadChunksTable();
+    const [rows] = await getPool().query(
+      `SELECT upload_id, solicitud_id, usuario_id, chunk_index, total_chunks, contenido
+       FROM ${tbl('upload_chunks')}
+       WHERE upload_id = ? AND solicitud_id = ? AND usuario_id = ?
+       ORDER BY chunk_index ASC`,
+      [String(upload_id), Number(solicitud_id), Number(usuario_id)]
+    );
+    return rows;
+  }
+
+  async deleteUploadChunks(upload_id) {
+    await this.ensureUploadChunksTable();
+    await getPool().query(`DELETE FROM ${tbl('upload_chunks')} WHERE upload_id = ?`, [String(upload_id)]);
+  }
 }
 
 module.exports = { MysqlRepository };

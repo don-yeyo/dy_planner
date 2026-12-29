@@ -632,4 +632,32 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(gerDropdown.getByTestId('help-manual-gerencia')).toHaveAttribute('href', /05-manual-gerencia\.pdf$/);
     await expect(gerDropdown.getByTestId('help-manual-software')).toHaveCount(0);
   });
+
+  test('Solicitante con adjunto que recibe 413: conserva solicitud creada, avisa y navega a /tracking/:id sin duplicar', async ({ page }) => {
+    await setupMockApi(page, { userRoleMode: 'solicitante' });
+    await page.route('**/api/solicitudes/*/adjuntos', (route) => {
+      if (route.request().method() === 'POST') {
+        return route.fulfill({ status: 413, contentType: 'text/plain', body: 'Payload Too Large' });
+      }
+      return route.continue();
+    });
+
+    await page.goto('/nueva-solicitud');
+    await page.getByLabel(/Título/i).fill('Prueba adjunto con limite');
+    await page.getByLabel('Descripción').click();
+    await page.keyboard.type('Detalle suficiente para probar el aviso resiliente.');
+
+    const fileInput = page.getByLabel('Adjuntar archivos');
+    await fileInput.setInputFiles({
+      name: 'documento.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4\ncontenido de prueba')
+    });
+
+    await page.getByRole('button', { name: /Enviar Solicitud/i }).click();
+    await expect(page.getByRole('dialog')).toContainText('adjuntos pendientes');
+    await expect(page.getByRole('dialog')).toContainText('creada correctamente');
+    await page.getByRole('dialog').getByRole('button', { name: 'Entendido' }).click();
+    await expect(page).toHaveURL(/\/tracking\/\d+/);
+  });
 });

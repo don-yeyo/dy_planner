@@ -134,6 +134,15 @@ export const plannerApi = {
     api.post(`/solicitudes/${id}/adjuntos`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     }).then((r) => r.data.adjuntos),
+  uploadAdjuntoChunk: (id, formData) =>
+    api.post(`/solicitudes/${id}/adjuntos/chunk`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      silentLoading: true
+    }).then((r) => r.data),
+  completeAdjuntoChunk: (id, payload) =>
+    api.post(`/solicitudes/${id}/adjuntos/complete`, payload, {
+      silentLoading: true
+    }).then((r) => r.data.adjuntos),
   downloadAdjunto: (adjuntoId) =>
     api.get(`/solicitudes/adjuntos/${adjuntoId}/download`, { responseType: 'blob' }),
 

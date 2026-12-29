@@ -8,6 +8,7 @@ import { RichTextContent } from './RichTextContent';
 import { RichTextEditor } from './RichTextEditor';
 import { InlineAttachmentImage } from './InlineAttachmentImage';
 import { uploadAndReplaceInlineImagesForNovedad } from '../utils/clipboardImage';
+import { uploadFilesSequentially, formatUploadError, getUploadMaxSizeMb } from '../utils/attachmentUpload';
 import { hasRichContent, stripHtmlToText } from '../utils/richHtml';
 import { beginLoading, updateLoading, endLoading } from '../services/loadingTracker';
 import { buildAuthorColorMap, getCommentBorderColor } from '../utils/authorColors';
@@ -131,12 +132,26 @@ export function CommentThread({
     }
   };
 
-  const handleFileChange = (e) => {
+  const handleFileChange = async (e) => {
     const incoming = Array.from(e.target.files || []);
-    if (incoming.length > 0) {
-      setFiles((prev) => [...prev, ...incoming].slice(0, 5));
-    }
     e.target.value = '';
+    if (incoming.length === 0) return;
+    const maxMb = getUploadMaxSizeMb();
+    const valid = [];
+    for (const file of incoming) {
+      if (file.size > maxMb * 1024 * 1024) {
+        await showAlert({
+          title: 'Archivo demasiado grande',
+          message: `"${file.name}" supera el límite de ${maxMb} MB.`,
+          variant: 'warning'
+        });
+        continue;
+      }
+      valid.push(file);
+    }
+    if (valid.length > 0) {
+      setFiles((prev) => [...prev, ...valid].slice(0, 5));
+    }
   };
 
   const handleRemoveFile = (idx) => {
@@ -190,11 +205,13 @@ export function CommentThread({
       }
 
       if (files.length > 0 && novedad?.id) {
-        updateLoading(loaderId, { message: 'Subiendo archivos adjuntos...' });
-        const fd = new FormData();
-        fd.append('novedad_id', String(novedad.id));
-        files.forEach((f) => fd.append('files', f));
-        await plannerApi.uploadAdjuntos(solicitudId, fd);
+        await uploadFilesSequentially({
+          solicitudId,
+          files,
+          novedadId: novedad.id,
+          api: plannerApi,
+          onStatus: (message) => updateLoading(loaderId, { message })
+        });
       }
 
       setText('');
@@ -206,7 +223,7 @@ export function CommentThread({
       endLoading(loaderId);
       await showAlert({
         title: 'Error al enviar comentario',
-        message: err?.response?.data?.error || err.message,
+        message: formatUploadError(err),
         variant: 'error'
       });
     } finally {

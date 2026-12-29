@@ -27,6 +27,7 @@ const BASE_TABLES = [
   'solicitud_checklist',
   'novedades',
   'adjuntos',
+  'upload_chunks',
   'configuraciones',
   'notificaciones_log',
   'push_subscriptions',

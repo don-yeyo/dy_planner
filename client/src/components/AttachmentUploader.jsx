@@ -1,12 +1,13 @@
 import { Paperclip, Trash2 } from 'lucide-react';
 import { useDialog } from '../config/DialogContext';
+import { getUploadMaxSizeMb } from '../utils/attachmentUpload';
 
 const FORBIDDEN_EXTS = [
   '.exe', '.bat', '.cmd', '.msi', '.ps1', '.vbs', '.vbe',
   '.js', '.mjs', '.cjs', '.sh', '.dll', '.scr', '.jar', '.hta', '.com', '.pif', '.reg'
 ];
 
-export function AttachmentUploader({ files = [], onChange, maxFiles = 5, maxMb = 10 }) {
+export function AttachmentUploader({ files = [], onChange, maxFiles = 5, maxMb = getUploadMaxSizeMb() }) {
   const { showAlert } = useDialog();
 
   const handleSelect = async (e) => {

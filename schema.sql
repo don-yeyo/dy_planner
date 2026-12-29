@@ -425,6 +425,19 @@ CREATE TABLE `pl_adjuntos` (
   CONSTRAINT `fk_pl_adj_subidor` FOREIGN KEY (`subido_por_id`) REFERENCES `pl_usuarios` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `pl_upload_chunks` (
+  `upload_id` VARCHAR(64) NOT NULL,
+  `solicitud_id` INT NOT NULL,
+  `usuario_id` INT NOT NULL,
+  `chunk_index` INT NOT NULL,
+  `total_chunks` INT NOT NULL,
+  `contenido` MEDIUMBLOB NOT NULL,
+  `creado_en` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`upload_id`, `chunk_index`),
+  KEY `idx_pl_uc_solicitud` (`solicitud_id`),
+  KEY `idx_pl_uc_creado` (`creado_en`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE `pl_configuraciones` (
   `clave` VARCHAR(80) NOT NULL,
   `categoria` ENUM('general','sla','adjuntos','notificaciones','informes','teams','seguridad') NOT NULL DEFAULT 'general',

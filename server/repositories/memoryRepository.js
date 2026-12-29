@@ -637,6 +637,7 @@ class MemoryRepository {
     ];
 
     this.adjuntos = [];
+    this.upload_chunks = [];
     this.notificaciones_log = [];
     this.push_subscriptions = [];
     this.auditoria = [
@@ -3691,6 +3692,40 @@ class MemoryRepository {
 
     const resumen_actual = await this.getOperationalResetSummary();
     return { ok: true, eliminados, resumen_actual };
+  }
+
+  async saveUploadChunk({ upload_id, solicitud_id, usuario_id, chunk_index, total_chunks, buffer }) {
+    const cutoff = Date.now() - 60 * 60 * 1000;
+    this.upload_chunks = this.upload_chunks.filter((c) => new Date(c.creado_en).getTime() >= cutoff);
+    this.upload_chunks = this.upload_chunks.filter(
+      (c) => !(c.upload_id === upload_id && c.chunk_index === Number(chunk_index))
+    );
+    this.upload_chunks.push({
+      upload_id: String(upload_id),
+      solicitud_id: Number(solicitud_id),
+      usuario_id: Number(usuario_id),
+      chunk_index: Number(chunk_index),
+      total_chunks: Number(total_chunks),
+      contenido: Buffer.from(buffer),
+      creado_en: nowIso()
+    });
+  }
+
+  async getUploadChunks({ upload_id, solicitud_id, usuario_id }) {
+    return this.upload_chunks
+      .filter(
+        (c) =>
+          c.upload_id === String(upload_id) &&
+          c.solicitud_id === Number(solicitud_id) &&
+          c.usuario_id === Number(usuario_id)
+      )
+      .sort((a, b) => a.chunk_index - b.chunk_index)
+      .map((c) => ({ ...c, contenido: Buffer.from(c.contenido) }));
+  }
+
+  async deleteUploadChunks(upload_id) {
+    const target = String(upload_id);
+    this.upload_chunks = this.upload_chunks.filter((c) => c.upload_id !== target);
   }
 }
 

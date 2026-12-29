@@ -135,24 +135,22 @@ export async function uploadAndReplaceInlineImages({ solicitudId, html, inlineIm
     return { html: rawHtml, uploaded: [] };
   }
 
+  const { uploadSingleFile } = await import('./attachmentUpload');
   const uploaded = [];
   const mapping = new Map();
-  const batchSize = 5;
 
-  for (let i = 0; i < active.length; i += batchSize) {
-    const chunk = active.slice(i, i + batchSize);
-    const fd = new FormData();
-    fd.append('es_inline', '1');
-    chunk.forEach((item) => fd.append('files', item.file));
-    const saved = await api.uploadAdjuntos(solicitudId, fd);
-    const list = Array.isArray(saved) ? saved : [];
-    chunk.forEach((item, idx) => {
-      const adj = list[idx];
-      if (adj?.id) {
-        mapping.set(item.key, { id: adj.id, alt: item.alt || item.file.name || 'Captura adjunta' });
-        uploaded.push(adj);
-      }
+  for (const item of active) {
+    const adj = await uploadSingleFile({
+      solicitudId,
+      file: item.file,
+      esInline: true,
+      api,
+      skipCompression: true
     });
+    if (adj?.id) {
+      mapping.set(item.key, { id: adj.id, alt: item.alt || item.file.name || 'Captura adjunta' });
+      uploaded.push(adj);
+    }
   }
 
   let finalHtml = rawHtml.replace(/<img\b[^>]*>/gi, (tag) => {
@@ -187,25 +185,23 @@ export async function uploadAndReplaceInlineImagesForNovedad({
     return { html: rawHtml, uploaded: [] };
   }
 
+  const { uploadSingleFile } = await import('./attachmentUpload');
   const uploaded = [];
   const mapping = new Map();
-  const batchSize = 5;
 
-  for (let i = 0; i < active.length; i += batchSize) {
-    const chunk = active.slice(i, i + batchSize);
-    const fd = new FormData();
-    fd.append('es_inline', '1');
-    fd.append('novedad_id', String(novedadId));
-    chunk.forEach((item) => fd.append('files', item.file));
-    const saved = await api.uploadAdjuntos(solicitudId, fd);
-    const list = Array.isArray(saved) ? saved : [];
-    chunk.forEach((item, idx) => {
-      const adj = list[idx];
-      if (adj?.id) {
-        mapping.set(item.key, { id: adj.id, alt: item.alt || item.file.name || 'Captura adjunta' });
-        uploaded.push(adj);
-      }
+  for (const item of active) {
+    const adj = await uploadSingleFile({
+      solicitudId,
+      file: item.file,
+      novedadId,
+      esInline: true,
+      api,
+      skipCompression: true
     });
+    if (adj?.id) {
+      mapping.set(item.key, { id: adj.id, alt: item.alt || item.file.name || 'Captura adjunta' });
+      uploaded.push(adj);
+    }
   }
 
   const finalHtml = rawHtml.replace(/<img\b[^>]*>/gi, (tag) => {

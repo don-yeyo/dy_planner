@@ -855,6 +855,42 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
     if (path === '/notifications/subscribe' && method === 'POST') return route.fulfill({ status: 201, json: { subscription: { id: 1, ...(req.postDataJSON() || {}) } } });
     if (path === '/notifications/unsubscribe' && method === 'POST') return route.fulfill({ json: { ok: true, deleted: 1 } });
 
+    const adjChunkMatch = path.match(/^\/solicitudes\/(\d+)\/adjuntos\/chunk$/);
+    if (adjChunkMatch && method === 'POST') {
+      return route.fulfill({ json: { ok: true } });
+    }
+    const adjCompleteMatch = path.match(/^\/solicitudes\/(\d+)\/adjuntos\/complete$/);
+    if (adjCompleteMatch && method === 'POST') {
+      const body = req.postDataJSON() || {};
+      const adj = {
+        id: Date.now(),
+        solicitud_id: Number(adjCompleteMatch[1]),
+        novedad_id: body.novedad_id || null,
+        es_inline: Boolean(body.es_inline),
+        nombre_original: body.filename || 'archivo.pdf',
+        mime_type: body.mime_type || 'application/pdf',
+        tamano_bytes: 1024
+      };
+      return route.fulfill({ status: 201, json: { adjuntos: [adj] } });
+    }
+    const adjUploadMatch = path.match(/^\/solicitudes\/(\d+)\/adjuntos$/);
+    if (adjUploadMatch && method === 'POST') {
+      return route.fulfill({
+        status: 201,
+        json: {
+          adjuntos: [
+            {
+              id: Date.now(),
+              solicitud_id: Number(adjUploadMatch[1]),
+              nombre_original: 'adjunto.pdf',
+              mime_type: 'application/pdf',
+              tamano_bytes: 1024
+            }
+          ]
+        }
+      });
+    }
+
     const optMatch = path.match(/^\/tipos-solicitud\/(\d+)\/campos\/([^/]+)\/opciones$/);
     if (optMatch) {
       const tipo = catalogos.tipos_solicitud.find((t) => t.id === Number(optMatch[1]));

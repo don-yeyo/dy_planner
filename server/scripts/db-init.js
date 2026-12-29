@@ -360,6 +360,19 @@ function buildCreateTablesDdl(p) {
       CONSTRAINT \`fk_${p}adj_subidor\` FOREIGN KEY (\`subido_por_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE RESTRICT ON UPDATE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+    `CREATE TABLE IF NOT EXISTS \`${p}upload_chunks\` (
+      \`upload_id\` VARCHAR(64) NOT NULL,
+      \`solicitud_id\` INT NOT NULL,
+      \`usuario_id\` INT NOT NULL,
+      \`chunk_index\` INT NOT NULL,
+      \`total_chunks\` INT NOT NULL,
+      \`contenido\` MEDIUMBLOB NOT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`upload_id\`, \`chunk_index\`),
+      KEY \`idx_${p}uc_solicitud\` (\`solicitud_id\`),
+      KEY \`idx_${p}uc_creado\` (\`creado_en\`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
     `CREATE TABLE IF NOT EXISTS \`${p}configuraciones\` (
       \`clave\` VARCHAR(80) NOT NULL,
       \`categoria\` ENUM('general','sla','adjuntos','notificaciones','informes','teams','seguridad') NOT NULL DEFAULT 'general',
@@ -1023,6 +1036,20 @@ async function runInit() {
     await migrateAutorizadoresSchema(conn, prefix);
     await ensureAdjuntosInlineColumn(conn, prefix);
     await migrateChecklistAndSubtareasSchema(conn, prefix);
+    await conn.query(
+      `CREATE TABLE IF NOT EXISTS \`${prefix}upload_chunks\` (
+        \`upload_id\` VARCHAR(64) NOT NULL,
+        \`solicitud_id\` INT NOT NULL,
+        \`usuario_id\` INT NOT NULL,
+        \`chunk_index\` INT NOT NULL,
+        \`total_chunks\` INT NOT NULL,
+        \`contenido\` MEDIUMBLOB NOT NULL,
+        \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (\`upload_id\`, \`chunk_index\`),
+        KEY \`idx_${prefix}uc_solicitud\` (\`solicitud_id\`),
+        KEY \`idx_${prefix}uc_creado\` (\`creado_en\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+    );
     await conn.query('SET FOREIGN_KEY_CHECKS = 1');
 
     for (const trg of buildTriggers(prefix)) {

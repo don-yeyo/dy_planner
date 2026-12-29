@@ -32,6 +32,7 @@ import { RichTextContent } from '../components/RichTextContent';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { hasRichContent, stripHtmlToText } from '../utils/richHtml';
 import { uploadAndReplaceInlineImagesForNovedad } from '../utils/clipboardImage';
+import { uploadFilesSequentially, formatUploadError } from '../utils/attachmentUpload';
 import { formatHumanDateTime } from '../utils/dates';
 import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
 import { beginLoading, updateLoading, endLoading } from '../services/loadingTracker';
@@ -311,11 +312,13 @@ export function SolicitudDetailPage() {
       }
 
       if (filesNov.length > 0 && novedad?.id) {
-        updateLoading(loaderId, { message: 'Subiendo archivos adjuntos...' });
-        const fd = new FormData();
-        fd.append('novedad_id', String(novedad.id));
-        filesNov.forEach((f) => fd.append('files', f));
-        await plannerApi.uploadAdjuntos(sol.id, fd);
+        await uploadFilesSequentially({
+          solicitudId: sol.id,
+          files: filesNov,
+          novedadId: novedad.id,
+          api: plannerApi,
+          onStatus: (message) => updateLoading(loaderId, { message })
+        });
       }
 
       setContenidoNov('');
@@ -328,7 +331,7 @@ export function SolicitudDetailPage() {
       await loadDetail();
     } catch (err) {
       endLoading(loaderId);
-      await showAlert({ title: 'Error al registrar novedad', message: err?.response?.data?.error || err.message, variant: 'error' });
+      await showAlert({ title: 'Error al registrar novedad', message: formatUploadError(err), variant: 'error' });
     } finally {
       endLoading(loaderId);
     }

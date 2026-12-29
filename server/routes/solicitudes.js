@@ -40,6 +40,28 @@ const upload = multer({
   }
 });
 
+const uploadChunk = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 4 * 1024 * 1024,
+    files: 1
+  }
+});
+
+const UPLOAD_ID_REGEX = /^[a-zA-Z0-9_-]{8,64}$/;
+
+async function buildAttachmentPolicy(repo, solicitud) {
+  const allowedExt = await repo.getConfigValue('adjuntos.extensiones_permitidas');
+  const forbiddenExt = await repo.getConfigValue('adjuntos.extensiones_bloqueadas');
+  const maxMbObj = await repo.getConfigValue('adjuntos.tamano_max_mb');
+  return {
+    allowedExtensions: Array.isArray(allowedExt) ? allowedExt : undefined,
+    forbiddenExtensions: Array.isArray(forbiddenExt) ? forbiddenExt : undefined,
+    maxSizeMb: maxMbObj?.valor || undefined,
+    solicitudCodigo: solicitud.codigo
+  };
+}
+
 router.get('/', requireAuth, async (req, res, next) => {
   try {
     const repo = getRepository();
@@ -348,15 +370,7 @@ router.post('/:id/adjuntos', requireAuth, upload.array('files', 10), async (req,
       return res.status(400).json({ error: 'No se recibieron archivos para adjuntar.' });
     }
 
-    const allowedExt = await repo.getConfigValue('adjuntos.extensiones_permitidas');
-    const forbiddenExt = await repo.getConfigValue('adjuntos.extensiones_bloqueadas');
-    const maxMbObj = await repo.getConfigValue('adjuntos.tamano_max_mb');
-    const policy = {
-      allowedExtensions: Array.isArray(allowedExt) ? allowedExt : undefined,
-      forbiddenExtensions: Array.isArray(forbiddenExt) ? forbiddenExt : undefined,
-      maxSizeMb: maxMbObj?.valor || undefined,
-      solicitudCodigo: solicitud.codigo
-    };
+    const policy = await buildAttachmentPolicy(repo, solicitud);
 
     const novedadId = req.body?.novedad_id ? Number(req.body.novedad_id) : null;
     const esInline = req.body?.es_inline === '1' || req.body?.es_inline === 'true' || req.body?.es_inline === true;
@@ -375,6 +389,105 @@ router.post('/:id/adjuntos', requireAuth, upload.array('files', 10), async (req,
     res.status(201).json({ adjuntos: saved });
   } catch (err) {
     next(err);
+  }
+});
+
+router.post('/:id/adjuntos/chunk', requireAuth, uploadChunk.single('chunk'), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const solicitud = await repo.getSolicitudById(req.params.id, req.currentUser);
+    if (!solicitud) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+
+    const uploadId = String(req.body?.upload_id || '').trim();
+    const chunkIndex = Number(req.body?.chunk_index);
+    const totalChunks = Number(req.body?.total_chunks);
+
+    if (!UPLOAD_ID_REGEX.test(uploadId)) {
+      return res.status(400).json({ error: 'Identificador de carga inválido.' });
+    }
+    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 20) {
+      return res.status(400).json({ error: 'Cantidad total de bloques inválida (1 a 20).' });
+    }
+    if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= totalChunks) {
+      return res.status(400).json({ error: 'Índice de bloque inválido.' });
+    }
+    if (!req.file?.buffer || req.file.buffer.length === 0) {
+      return res.status(400).json({ error: 'No se recibió contenido para el bloque.' });
+    }
+
+    await repo.saveUploadChunk({
+      upload_id: uploadId,
+      solicitud_id: solicitud.id,
+      usuario_id: req.currentUser.id,
+      chunk_index: chunkIndex,
+      total_chunks: totalChunks,
+      buffer: req.file.buffer
+    });
+
+    return res.json({ ok: true, upload_id: uploadId, chunk_index: chunkIndex, total_chunks: totalChunks });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/:id/adjuntos/complete', requireAuth, async (req, res, next) => {
+  const uploadId = String(req.body?.upload_id || '').trim();
+  const repo = getRepository();
+  let shouldCleanup = false;
+  try {
+    const solicitud = await repo.getSolicitudById(req.params.id, req.currentUser);
+    if (!solicitud) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+
+    const filename = String(req.body?.filename || '').trim();
+    const mimeType = String(req.body?.mime_type || 'application/octet-stream').trim();
+    const totalChunks = Number(req.body?.total_chunks);
+
+    if (!UPLOAD_ID_REGEX.test(uploadId)) {
+      return res.status(400).json({ error: 'Identificador de carga inválido.' });
+    }
+    shouldCleanup = true;
+    if (!filename) {
+      return res.status(400).json({ error: 'Nombre de archivo requerido.' });
+    }
+    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 20) {
+      return res.status(400).json({ error: 'Cantidad total de bloques inválida (1 a 20).' });
+    }
+
+    const chunks = await repo.getUploadChunks({
+      upload_id: uploadId,
+      solicitud_id: solicitud.id,
+      usuario_id: req.currentUser.id
+    });
+    if (chunks.length !== totalChunks || chunks.some((c, idx) => Number(c.chunk_index) !== idx)) {
+      return res.status(400).json({ error: 'La carga por bloques está incompleta. Volvé a intentar subir el archivo.' });
+    }
+
+    const fullBuffer = Buffer.concat(
+      chunks.map((c) => (Buffer.isBuffer(c.contenido) ? c.contenido : Buffer.from(c.contenido)))
+    );
+
+    const policy = await buildAttachmentPolicy(repo, solicitud);
+    const stored = await storeAttachmentBinary(
+      { originalname: filename, mimetype: mimeType, buffer: fullBuffer },
+      policy
+    );
+
+    const novedadId = req.body?.novedad_id ? Number(req.body.novedad_id) : null;
+    const esInline = req.body?.es_inline === '1' || req.body?.es_inline === 'true' || req.body?.es_inline === true;
+    const record = await repo.addAdjunto({
+      solicitud_id: solicitud.id,
+      novedad_id: novedadId,
+      es_inline: esInline,
+      ...stored
+    }, req.currentUser);
+
+    return res.status(201).json({ adjuntos: [record] });
+  } catch (err) {
+    return next(err);
+  } finally {
+    if (shouldCleanup && UPLOAD_ID_REGEX.test(uploadId)) {
+      await repo.deleteUploadChunks(uploadId).catch(() => {});
+    }
   }
 });
 
