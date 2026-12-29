@@ -36,6 +36,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
   const [novContenido, setNovContenido] = useState('');
   const [novTipo, setNovTipo] = useState(isSystemsTeam ? 'avance' : 'mensaje_usuario');
   const [novHoras, setNovHoras] = useState('0');
+  const [novExtEmails, setNovExtEmails] = useState('');
   const [sendingNov, setSendingNov] = useState(false);
 
   const [editingNovId, setEditingNovId] = useState(null);
@@ -131,14 +132,19 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
     if (!sol || !novContenido.trim()) return;
     setSendingNov(true);
     try {
+      const extList = isSystemsTeam
+        ? novExtEmails.split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter((s) => s.includes('@'))
+        : [];
       await plannerApi.addNovedad(sol.id, {
         tipo_novedad: novTipo,
         visibilidad: novTipo === 'nota_interna' ? 'interna' : 'publica',
         contenido: novContenido.trim(),
-        horas_hombre: Number(novHoras || 0)
+        horas_hombre: Number(novHoras || 0),
+        ...(extList.length > 0 ? { destinatarios_externos: extList } : {})
       });
       setNovContenido('');
       setNovHoras('0');
+      setNovExtEmails('');
       await loadDetail({ silent: true });
       onUpdated?.();
     } catch (err) {
@@ -463,6 +469,16 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
                   />
                 )}
               </div>
+              {isSystemsTeam && (
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="Emails externos opcionales separados por coma (si responden, se encadena en el hilo)"
+                  aria-label="Destinatarios externos"
+                  value={novExtEmails}
+                  onChange={(e) => setNovExtEmails(e.target.value)}
+                />
+              )}
               <div style={{ display: 'flex', gap: 8 }}>
                 <input
                   type="text"

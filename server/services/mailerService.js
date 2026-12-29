@@ -39,11 +39,12 @@ function createTransporter() {
   });
 }
 
-function renderCorporateEmail({ title, subtitle, bodyHtml, ctaUrl, ctaLabel }) {
+function renderCorporateEmail({ title, subtitle, bodyHtml, ctaUrl, ctaLabel, footerNote = null }) {
   const appUrl = escapeHtml(ctaUrl || process.env.APP_PUBLIC_URL || 'http://localhost:5173');
   const buttonHtml = ctaUrl
     ? `<p style="margin:24px 0;"><a href="${appUrl}" style="background:#0d2c5c;color:#ffffff;padding:11px 20px;border-radius:999px;text-decoration:none;font-weight:600;display:inline-block;">${escapeHtml(ctaLabel || 'Abrir en DY Planner')}</a></p>`
     : '';
+  const footerText = footerNote || 'Notificación automática de DY Planner. Por favor, continuá el seguimiento desde el portal.';
 
   return `
   <div style="font-family:Inter,Segoe UI,Arial,sans-serif;background:#f4f4f4;padding:24px;color:#0d2c5c;">
@@ -58,7 +59,7 @@ function renderCorporateEmail({ title, subtitle, bodyHtml, ctaUrl, ctaLabel }) {
         ${buttonHtml}
       </div>
       <div style="background:#f8fafc;padding:14px 24px;font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;">
-        Notificación automática de DY Planner. Por favor, continuá el seguimiento desde el portal.
+        ${escapeHtml(footerText)}
       </div>
     </div>
   </div>`;
@@ -72,7 +73,21 @@ function formatSubject(rawSubject) {
   return `${prefix} | ${clean}`;
 }
 
-async function sendEmail({ to, subject, title, subtitle, bodyHtml, ctaUrl, ctaLabel, solicitudId = null, novedadId = null, repo = null }) {
+async function sendEmail({
+  to,
+  subject,
+  title,
+  subtitle,
+  bodyHtml,
+  ctaUrl,
+  ctaLabel,
+  replyTo = null,
+  headers = null,
+  footerNote = null,
+  solicitudId = null,
+  novedadId = null,
+  repo = null
+}) {
   const recipients = Array.from(new Set((Array.isArray(to) ? to : [to]).map((e) => String(e || '').trim().toLowerCase()).filter((e) => e.includes('@'))));
   const finalSubject = formatSubject(subject);
 
@@ -100,12 +115,14 @@ async function sendEmail({ to, subject, title, subtitle, bodyHtml, ctaUrl, ctaLa
 
   try {
     const transporter = createTransporter();
-    const html = renderCorporateEmail({ title, subtitle, bodyHtml, ctaUrl, ctaLabel });
+    const html = renderCorporateEmail({ title, subtitle, bodyHtml, ctaUrl, ctaLabel, footerNote });
     await transporter.sendMail({
       from: `"${fromName}" <${fromEmail}>`,
       to: recipients.join(', '),
       subject: finalSubject,
-      html
+      html,
+      ...(replyTo ? { replyTo } : {}),
+      ...(headers && typeof headers === 'object' ? { headers } : {})
     });
 
     if (repo?.addNotificationLog) {

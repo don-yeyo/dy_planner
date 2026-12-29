@@ -1,5 +1,8 @@
+import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { setupMockApi } from './fixtures/mockApi';
+
+const APP_VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 test.describe('DY Planner E2E — Desktop y Mobile', () => {
   test('Navegación, header mobile compacto, tema claro/oscuro, acordeón, Kanban modal, Objetivos y cero "0" sueltos', async ({ page, isMobile }) => {
@@ -17,7 +20,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
       await expect(page.getByTestId('header-version')).toBeHidden();
       await expect(page.locator('.header-title')).toBeHidden();
     } else {
-      await expect(page.getByTestId('header-version')).toContainText('v1.2.0');
+      await expect(page.getByTestId('header-version')).toContainText(`v${APP_VERSION}`);
     }
     await expect(page.locator('.avatar-name')).toHaveCount(0);
     await expect(page.getByTestId('pending-approvals-badge')).toContainText('2');
@@ -38,7 +41,7 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
 
     // 3. Abrir Drawer, verificar bloqueo de scroll en html+body, botón circular .mode-toggle, footer y navegación
     await page.getByTestId('drawer-toggle-btn').click();
-    await expect(page.getByTestId('drawer-footer')).toContainText('v1.2.0');
+    await expect(page.getByTestId('drawer-footer')).toContainText(`v${APP_VERSION}`);
     await expect(page.getByTestId('drawer-close-btn')).toHaveClass(/mode-toggle/);
     const drawerScrollLocked = await page.evaluate(
       () => document.documentElement.style.overflow === 'hidden' && document.body.style.overflow === 'hidden'
@@ -126,7 +129,8 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
 
     await page.locator('#dyn-ubicacion_fisica').fill('Planta Empaque Línea 2');
     await page.locator('#titulo-solicitud').fill('Falla de balanza etiquetadora');
-    await page.locator('#desc-solicitud').fill('No imprime código de lote al pesar caja.');
+    await page.locator('#desc-solicitud').click();
+    await page.keyboard.type('No imprime código de lote al pesar caja.');
     await page.getByRole('button', { name: 'Enviar Solicitud' }).click();
 
     // 6. Modal propio (AlertModal) reemplaza alert() nativo y bloquea scroll de html y body
@@ -263,52 +267,58 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.locator('.dy-login-container')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'DY Planner' })).toBeVisible();
     await expect(page.locator('.dy-login-container .btn-microsoft')).toBeVisible();
-    await expect(page.locator('.dy-login-version')).toContainText('1.2.0');
+    await expect(page.locator('.dy-login-version')).toContainText(APP_VERSION);
 
     await page.locator('.dy-login-theme-toggle').click();
     await expect(page.locator('body')).toHaveClass(/dark-theme/);
   });
 
-  test('Formulario simplificado para usuario solicitante: botonera sin preselección y lookup predictivo con área nueva', async ({ page }) => {
+  test('Formulario simplificado en un solo paso sin área ni clasificación, título+prioridad en línea y editor enriquecido', async ({ page, isMobile }) => {
     await setupMockApi(page, { userRoleMode: 'solicitante' });
     await page.goto('/nueva-solicitud');
 
-    // Paso 1: ninguna opción preseleccionada y botón Continuar deshabilitado hasta elegir ambas
-    await expect(page.getByTestId('simple-request-step1')).toBeVisible();
-    await expect(page.getByTestId('simple-request-step1')).toContainText('Hardware, Redes e Infraestructura');
-    await expect(page.getByTestId('simple-request-step1')).not.toContainText('Hardware e Infraestructura');
-    const continueBtn = page.getByTestId('simple-step1-continue');
-    await expect(continueBtn).toBeDisabled();
-
-    await page.getByTestId('choice-equipo-software').click();
-    await expect(continueBtn).toBeDisabled();
-
-    await page.getByTestId('choice-modalidad-soporte').click();
-    await expect(continueBtn).toBeEnabled();
-    await continueBtn.click();
-
-    // Paso 2: solo Área (lookup predictivo), Prioridad, Título, Descripción y Adjuntos
-    await expect(page.getByTestId('simple-request-step2')).toBeVisible();
+    await expect(page.getByTestId('simple-request-form')).toBeVisible();
+    await expect(page.locator('#area-lookup-input')).toHaveCount(0);
     await expect(page.locator('#nivel-jerarquia')).toHaveCount(0);
     await expect(page.locator('#fecha-necesidad')).toHaveCount(0);
     await expect(page.locator('#solucion-propuesta')).toHaveCount(0);
+    await expect(page.getByTestId('choice-equipo-software')).toHaveCount(0);
 
-    const areaInput = page.locator('#area-lookup-input');
-    await areaInput.click();
-    await expect(page.getByTestId('area-lookup-dropdown')).toBeVisible();
-    await areaInput.fill('Calidad y Laboratorio');
-    await page.getByText(/Usar nueva área/i).dispatchEvent('mousedown');
+    // En desktop, Título y Prioridad están en la misma línea
+    if (!isMobile) {
+      const titleBox = await page.locator('#simple-titulo').boundingBox();
+      const prioBox = await page.locator('#simple-prioridad').boundingBox();
+      expect(titleBox && prioBox).toBeTruthy();
+      expect(Math.abs(titleBox.y - prioBox.y)).toBeLessThanOrEqual(4);
+    }
+
+    // Editor enriquecido con ~3x de altura (>= 250px)
+    const descBox = await page.locator('#simple-descripcion').boundingBox();
+    expect(descBox && descBox.height >= 250).toBeTruthy();
 
     await page.locator('#simple-prioridad').click();
     await page.getByRole('option', { name: 'Alta' }).click();
     await page.locator('#simple-titulo').fill('Error al cargar análisis de calidad');
-    await page.locator('#simple-descripcion').fill('No permite guardar el certificado del lote.');
+    await page.locator('#simple-descripcion').click();
+    await page.keyboard.type('No permite guardar el certificado del lote.');
     await page.getByRole('button', { name: 'Enviar Solicitud' }).click();
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: 'Entendido' }).click();
     await expect(page.getByText('Error al cargar análisis de calidad')).toBeVisible();
+  });
+
+  test('Página pública /aprobar-email muestra confirmación y exige motivo obligatorio al desaprobar', async ({ page }) => {
+    await setupMockApi(page, { userRoleMode: 'solicitante' });
+    await page.goto('/aprobar-email?token=test-tok-1&accion=rechazar');
+
+    await expect(page.getByTestId('email-approval-page')).toBeVisible();
+    await expect(page.getByText('DY-0001 · Implementación Portal DY Planner')).toBeVisible();
+    await expect(page.locator('#email-approval-comment')).toHaveAttribute('required', '');
+    await page.locator('#email-approval-comment').fill('Presupuesto pendiente de revisión');
+    await page.getByTestId('email-approval-submit').click();
+    await expect(page.getByTestId('email-approval-done')).toContainText('Solicitud desaprobada');
   });
 
   test('Solicitante ve directamente sus solicitudes sin Dashboard ni Drawer, header parametrizado y vista /tracking/:id', async ({ page, isMobile }) => {

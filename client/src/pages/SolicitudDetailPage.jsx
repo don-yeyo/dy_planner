@@ -43,6 +43,7 @@ export function SolicitudDetailPage() {
   const [contenidoNov, setContenidoNov] = useState('');
   const [horasNov, setHorasNov] = useState('0');
   const [urlNov, setUrlNov] = useState('');
+  const [extEmailsNov, setExtEmailsNov] = useState('');
   const [filesNov, setFilesNov] = useState([]);
 
   // Relación modal
@@ -213,12 +214,16 @@ export function SolicitudDetailPage() {
   const handleAddNovedad = async (e) => {
     e.preventDefault();
     try {
+      const extList = isSystemsTeam
+        ? extEmailsNov.split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter((s) => s.includes('@'))
+        : [];
       const { novedad } = await plannerApi.addNovedad(sol.id, {
         tipo_novedad: tipoNovedad,
         visibilidad: tipoNovedad === 'nota_interna' ? 'interna' : 'publica',
         contenido: contenidoNov,
         horas_hombre: Number(horasNov || 0),
-        url_referencia: urlNov || null
+        url_referencia: urlNov || null,
+        ...(extList.length > 0 ? { destinatarios_externos: extList } : {})
       });
 
       if (filesNov.length > 0) {
@@ -231,6 +236,7 @@ export function SolicitudDetailPage() {
       setContenidoNov('');
       setHorasNov('0');
       setUrlNov('');
+      setExtEmailsNov('');
       setFilesNov([]);
       await loadDetail();
     } catch (err) {
@@ -727,6 +733,22 @@ export function SolicitudDetailPage() {
                 placeholder="URL de referencia opcional (https://...)"
               />
             </div>
+            {isSystemsTeam && (
+              <div className="form-field" style={{ marginBottom: 10 }}>
+                <label className="form-label" htmlFor="nov-ext-emails">Notificar a emails externos (opcional, separados por coma)</label>
+                <input
+                  id="nov-ext-emails"
+                  type="text"
+                  className="form-control"
+                  value={extEmailsNov}
+                  onChange={(e) => setExtEmailsNov(e.target.value)}
+                  placeholder="proveedor@externo.com, contacto@empresa.com"
+                />
+                <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
+                  El correo sale con [{sol.codigo}] en el asunto; si responden, la respuesta se agrega automáticamente al hilo.
+                </span>
+              </div>
+            )}
             <div style={{ marginBottom: 12 }}>
               <AttachmentUploader files={filesNov} onChange={setFilesNov} />
             </div>

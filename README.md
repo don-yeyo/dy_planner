@@ -143,6 +143,9 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 | `OBJETIVOS_ESTADOS` | Estados posibles para Objetivos separados por comas | `Pendiente, En Progreso, Standby, Bloqueado, En Pruebas, Completado, Descartado` |
 | `WORKFLOW_ENFORCE_TRANSITIONS` | Si es `true`, valida `workflow_transiciones` al cambiar estados (default `false` = libre) | `false` |
 | `COMMENT_EDIT_WINDOW_HOURS` | Ventana en horas para editar comentarios propios | `6` |
+| `APPROVAL_TOKEN_TTL_DAYS` | Vigencia en días de los enlaces firmados de aprobación/rechazo por email | `7` |
+| `EMAIL_REPLY_TO_ADDRESS` | Casilla monitoreada de Sistemas para `Reply-To` en novedades con destinatarios externos | *(opcional)* |
+| `EMAIL_INBOUND_WEBHOOK_SECRET` | Secreto de la cabecera `X-Webhook-Secret` para `POST /api/webhooks/email-reply` | *(secreto)* |
 | `ALLOW_SYSADMIN_IMPERSONATION` | Habilita simulación autenticada temporal en producción (requiere JWT real M365) | `false` |
 | `IMPERSONATION_ALLOWED_EMAILS` | Lista blanca CSV de emails autorizados a simular (vacío = solo rol `sysadmin`) | *(opcional)* |
 
@@ -184,6 +187,10 @@ npm run test:ci         # Pipeline completo de validación
 - **Repositorio**: `https://github.com/don-yeyo/dy_planner` (privado, rama principal **`main`**).
 - **Netlify (`https://dy-planner.netlify.app`)**: El archivo `netlify.toml` publica `client/dist`, compila con Node 20 y enruta `/api/*` hacia `netlify/functions/api.js` (usando `serverless-http` y bundler `esbuild`). Con Continuous Deployment conectado a `don-yeyo/dy_planner` (rama `main`), cada `push` o `merge` a `main` dispara automáticamente el build y despliegue en producción.
 - Para adjuntos en entorno serverless se recomienda `STORAGE_DRIVER=sharepoint` (vía Power Automate) o `db`.
+
+### Integración de Respuestas por Email (Power Automate)
+- Las novedades enviadas por Sistemas admiten **destinatarios externos** con `[DY-XXXX]` en el asunto y `Reply-To` configurable (`EMAIL_REPLY_TO_ADDRESS`).
+- Ver guía paso a paso y esquema JSON del flujo en [docs/power_automate_email_inbound.md](docs/power_automate_email_inbound.md).
 
 ### Docker / Express Standalone
 ```bash

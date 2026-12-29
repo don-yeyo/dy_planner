@@ -1658,6 +1658,13 @@ class MemoryRepository {
     };
   }
 
+  async findSolicitudByCodigo(codigo) {
+    const clean = String(codigo || '').trim().toUpperCase();
+    if (!clean) return null;
+    const s = this.solicitudes.find((item) => String(item.codigo || '').toUpperCase() === clean);
+    return s ? this._hydrateSolicitud(s) : null;
+  }
+
   async getSolicitudById(id, currentUser = null) {
     const s = this.solicitudes.find((item) => item.id === Number(id));
     if (!s) return null;
@@ -1843,6 +1850,7 @@ class MemoryRepository {
         err.statusCode = 403;
         throw err;
       }
+      const prevTeam = s.equipo_sistemas;
       const nextTeam = patch.equipo_sistemas;
       s.equipo_sistemas = nextTeam;
       s.sprint_id = null;
@@ -1861,7 +1869,9 @@ class MemoryRepository {
       await this.addNovedad(s.id, {
         tipo_novedad: 'sistema',
         visibilidad: 'publica',
-        contenido: `Equipo destino actualizado a **${TEAMS_META[nextTeam]?.label || nextTeam}**.`,
+        contenido: prevTeam === 'sin_clasificar'
+          ? `Solicitud clasificada para el equipo **${TEAMS_META[nextTeam]?.label || nextTeam}**.`
+          : `Solicitud derivada al equipo **${TEAMS_META[nextTeam]?.label || nextTeam}**.`,
         horas_hombre: 0
       }, currentUser);
     }

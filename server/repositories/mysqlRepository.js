@@ -1298,6 +1298,13 @@ class MysqlRepository {
     return { solicitud: hydrated, notificadores };
   }
 
+  async findSolicitudByCodigo(codigo) {
+    const clean = String(codigo || '').trim().toUpperCase();
+    if (!clean) return null;
+    const [hydrated] = await this._fetchHydratedSolicitudes('UPPER(s.codigo) = ?', [clean]);
+    return hydrated || null;
+  }
+
   async getSolicitudById(id, currentUser = null) {
     const [hydrated] = await this._fetchHydratedSolicitudes('s.id = ?', [Number(id)]);
     if (!hydrated) return null;
@@ -1489,7 +1496,13 @@ class MysqlRepository {
         await conn.query(
           `INSERT INTO ${tbl('novedades')} (solicitud_id, tipo_novedad, visibilidad, autor_id, contenido, horas_hombre, notificar_email)
            VALUES (?, 'sistema', 'publica', ?, ?, 0, 0)`,
-          [Number(id), currentUser.id, `Equipo destino actualizado a **${TEAMS_META[nextTeam]?.label || nextTeam}**.`]
+          [
+            Number(id),
+            currentUser.id,
+            current.equipo_sistemas === 'sin_clasificar'
+              ? `Solicitud clasificada para el equipo **${TEAMS_META[nextTeam]?.label || nextTeam}**.`
+              : `Solicitud derivada al equipo **${TEAMS_META[nextTeam]?.label || nextTeam}**.`
+          ]
         );
       }
 

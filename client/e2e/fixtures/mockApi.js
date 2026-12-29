@@ -348,6 +348,43 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
     if (path === '/me') return route.fulfill({ json: { user } });
     if (path === '/dev/users') return route.fulfill({ status: 404, json: { error: 'Not found' } });
     if (path === '/catalogos') return route.fulfill({ json: catalogos });
+    if (path === '/aprobaciones-email/verificar' && method === 'GET') {
+      return route.fulfill({
+        json: {
+          valido: true,
+          expirado: false,
+          usado: false,
+          estado_autorizador: 'pendiente',
+          autorizador: { nombre: 'Carlos Pereyra', email: 'jefe.produccion@donyeyo.com.ar' },
+          solicitud: {
+            id: 1,
+            codigo: 'DY-0001',
+            titulo: 'Implementación Portal DY Planner',
+            descripcion: '<p>Detalle <strong>enriquecido</strong></p>',
+            solicitante_nombre: 'Ana Martínez',
+            area_nombre: 'Producción y Planta',
+            prioridad_usuario: 'alta',
+            estado_aprobacion: 'pendiente',
+            modo_aprobacion: 'cualquiera'
+          }
+        }
+      });
+    }
+    if (path === '/aprobaciones-email/responder' && method === 'POST') {
+      const body = req.postDataJSON() || {};
+      if (body.accion === 'rechazar' && String(body.comentario || '').trim().length < 3) {
+        return route.fulfill({ status: 400, json: { error: 'Debés indicar el motivo del rechazo.' } });
+      }
+      return route.fulfill({
+        json: {
+          ok: true,
+          accion: body.accion,
+          estado_autorizador: body.accion === 'aprobar' ? 'aprobada' : 'rechazada',
+          estado_aprobacion_solicitud: body.accion === 'aprobar' ? 'aprobada' : 'rechazada',
+          solicitud: { id: 1, codigo: 'DY-0001', titulo: 'Implementación Portal DY Planner', estado_aprobacion: body.accion === 'aprobar' ? 'aprobada' : 'rechazada' }
+        }
+      });
+    }
     if (path === '/dashboard') {
       return route.fulfill({
         json: {

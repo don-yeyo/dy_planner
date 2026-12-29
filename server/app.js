@@ -23,6 +23,7 @@ const { errorHandler } = require('./middleware/errorHandler');
 const { getRepository, resolveRepositoryDriver } = require('./repositories');
 const solicitudesRouter = require('./routes/solicitudes');
 const publicApprovalsRouter = require('./routes/publicApprovals');
+const webhooksRouter = require('./routes/webhooks');
 const agileRouter = require('./routes/agile');
 const informesRouter = require('./routes/informes');
 const adminRouter = require('./routes/admin');
@@ -209,6 +210,8 @@ app.get('/api/dashboard', requireAuth, async (req, res, next) => {
 
 // Endpoints públicos con token firmado (aprobación/rechazo desde botones en email)
 app.use('/api/aprobaciones-email', publicApprovalsRouter);
+// Webhook entrante de respuestas por email (protegido por X-Webhook-Secret)
+app.use('/api/webhooks', webhooksRouter);
 
 // Módulos protegidos
 app.use('/api/solicitudes', solicitudesRouter);

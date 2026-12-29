@@ -22,7 +22,9 @@ function buildPortalUrl(solicitudId) {
 function formatRichTextToSafeHtml(text = '') {
   const raw = String(text ?? '');
   if (isLikelyHtml(raw)) {
-    return sanitizeRichHtml(raw);
+    return sanitizeRichHtml(raw)
+      .replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/__([\s\S]+?)__/g, '<u>$1</u>');
   }
   const escaped = escapeHtml(raw);
   return escaped
@@ -142,22 +144,26 @@ async function notifyOnSolicitudCreated({ repo, solicitud, notificadores = [] })
   return results;
 }
 
-async function notifyOnRespuestaNovedad({ repo, solicitud, novedad, autor }) {
+async function notifyOnRespuestaNovedad({ repo, solicitud, novedad, autor, destinatariosExternos = [] }) {
   const isSystemsComment = Boolean(autor?.es_equipo_sistemas) || novedad.tipo_novedad === 'respuesta_sistemas';
-  const shouldNotify = Boolean(isSystemsComment || novedad.notificar_email) && novedad.visibilidad === 'publica';
-  const results = { email: null, teams: null, push: null, recipients: [] };
+  const extList = isSystemsComment && Array.isArray(destinatariosExternos)
+    ? Array.from(new Set(destinatariosExternos.map((e) => String(e || '').trim().toLowerCase()).filter((e) => e.includes('@'))))
+    : [];
+  const shouldNotify = Boolean(isSystemsComment || novedad.notificar_email || extList.length > 0) && (novedad.visibilidad === 'publica' || extList.length > 0);
+  const results = { email: null, externalEmail: null, teams: null, push: null, recipients: [] };
 
   if (!shouldNotify) return results;
 
   const cfgEmail = await repo.getConfigValue('notificaciones.email_al_responder');
-  if (cfgEmail && cfgEmail.habilitado === false && !novedad.notificar_email && !isSystemsComment) {
+  if (cfgEmail && cfgEmail.habilitado === false && !novedad.notificar_email && !isSystemsComment && extList.length === 0) {
     return results;
   }
 
   const recipientList = await resolveStakeholderEmails(repo, solicitud);
-  results.recipients = recipientList;
+  results.recipients = Array.from(new Set([...recipientList, ...extList]));
 
   const portalUrl = buildPortalUrl(solicitud.id);
+  const replyTo = process.env.EMAIL_REPLY_TO_ADDRESS || process.env.ALERTA_EMAIL_REMITENTE || process.env.ALERTA_SMTP_USER || null;
   const safeRichHtml = formatRichTextToSafeHtml(novedad.contenido);
   const bodyHtml = `
     <p>El equipo responsable registró un nuevo comentario en la solicitud <strong>${escapeHtml(solicitud.codigo)}</strong>:</p>
@@ -168,15 +174,18 @@ async function notifyOnRespuestaNovedad({ repo, solicitud, novedad, autor }) {
     <p><strong>Estado actual:</strong> ${escapeHtml(solicitud.estado_nombre)}</p>
   `;
 
-  if (recipientList.length > 0) {
+  if (recipientList.length > 0 && novedad.visibilidad === 'publica') {
     results.email = await sendEmail({
       to: recipientList,
-      subject: `[DY Planner] Nuevo comentario en ${solicitud.codigo}: ${solicitud.titulo}`,
+      subject: `[DY Planner] [${solicitud.codigo}] Nuevo comentario: ${solicitud.titulo}`,
       title: `Nuevo comentario en ${solicitud.codigo}`,
       subtitle: solicitud.titulo,
       bodyHtml,
       ctaUrl: portalUrl,
       ctaLabel: 'Ver Seguimiento y Responder',
+      replyTo,
+      headers: { 'X-DY-Planner-Codigo': solicitud.codigo },
+      footerNote: 'Podés responder en el portal o directamente a este correo manteniendo el código en el asunto.',
       solicitudId: solicitud.id,
       novedadId: novedad.id,
       repo
@@ -190,6 +199,22 @@ async function notifyOnRespuestaNovedad({ repo, solicitud, novedad, autor }) {
       url: `/tracking/${solicitud.id}`,
       solicitudId: solicitud.id,
       novedadId: novedad.id
+    });
+  }
+
+  if (extList.length > 0) {
+    results.externalEmail = await sendEmail({
+      to: extList,
+      subject: `[DY Planner] [${solicitud.codigo}] ${solicitud.titulo}`,
+      title: `Actualización sobre ${solicitud.codigo}`,
+      subtitle: solicitud.titulo,
+      bodyHtml,
+      replyTo,
+      headers: { 'X-DY-Planner-Codigo': solicitud.codigo },
+      footerNote: `Podés responder directamente este correo (conservando [${solicitud.codigo}] en el asunto) y tu respuesta quedará registrada automáticamente en el historial del caso.`,
+      solicitudId: solicitud.id,
+      novedadId: novedad.id,
+      repo
     });
   }
 

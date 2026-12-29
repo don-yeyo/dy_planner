@@ -160,7 +160,24 @@ const createNovedadSchema = z.object({
   horas_hombre: z.coerce.number().min(0).max(999.9).optional().default(0),
   url_referencia: z.string().trim().url('URL inválida').max(1024).nullable().optional().or(z.literal('').transform(() => null)),
   notificar_email: z.boolean().optional(),
-  notificar_teams: z.boolean().optional()
+  notificar_teams: z.boolean().optional(),
+  destinatarios_externos: z.array(z.string().trim().toLowerCase().email('Email externo inválido.')).max(20).optional().default([])
+});
+
+const inboundEmailReplySchema = z.object({
+  from_email: z.string().trim().toLowerCase().email('from_email inválido.'),
+  from_name: z.string().trim().max(160).optional().default(''),
+  subject: z.string().trim().max(500).optional().default(''),
+  codigo: z.string().trim().max(40).optional().default(''),
+  body_text: z.string().max(50000).optional().default(''),
+  body_html: z.string().max(100000).optional().default(''),
+  message_id: z.string().trim().max(255).optional().default(''),
+  in_reply_to: z.string().trim().max(255).optional().default(''),
+  attachments: z.array(z.object({
+    filename: z.string().trim().min(1).max(255),
+    content_type: z.string().trim().max(160).optional().default('application/octet-stream'),
+    content_base64: z.string().min(1)
+  })).max(5).optional().default([])
 });
 
 const updateNovedadSchema = z.object({
@@ -364,6 +381,7 @@ module.exports = {
   createRelacionSchema,
   createNovedadSchema,
   updateNovedadSchema,
+  inboundEmailReplySchema,
   createSprintSchema,
   updateSprintSchema,
   moverKanbanSchema,

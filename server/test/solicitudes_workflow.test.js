@@ -88,6 +88,8 @@ test('Flujo completo de solicitudes: aprobación, prioridad dual, clonado, bloqu
 
   // 3b. Sistemas aprueba e incorpora al Backlog como Tarea -> pasa a ANALISIS
   const incorporada = await repo.approveSolicitudBySystems(solicitud.id, {
+    equipo_sistemas: 'software',
+    modalidad: 'soporte',
     nivel_jerarquia: 'tarea',
     sprint_id: null,
     comentario: 'Incorporada al backlog de Desarrollo'
@@ -302,9 +304,9 @@ test('Últimas 2 novedades en listado, pendientes de aprobación por rol y notif
   assert.equal(listaOp[0].ultimas_novedades.length, 2);
   assert.equal(listaOp[0].ultimas_novedades.some((n) => n.visibilidad === 'interna'), false);
 
-  // Formato HTML seguro para **negrita** y __subrayado__ escapando XSS
+  // Formato HTML seguro para **negrita** y __subrayado__ eliminando etiquetas XSS (<script>)
   const safeHtml = formatRichTextToSafeHtml('**ok** __sub__ <script>alert(1)</script>');
-  assert.equal(safeHtml, '<strong>ok</strong> <u>sub</u> &lt;script&gt;alert(1)&lt;/script&gt;');
+  assert.equal(safeHtml, '<strong>ok</strong> <u>sub</u>');
 
   // Notificación por comentario público de Sistemas (incluso tipo 'avance') incluye solicitante + responsable de área y registra Teams
   const notifCom = await notifyOnRespuestaNovedad({

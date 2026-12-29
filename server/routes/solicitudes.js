@@ -23,6 +23,7 @@ const {
   notifyOnAutorizadoresAssigned
 } = require('../services/notificationOrchestrator');
 const { storeAttachmentBinary, readAttachmentBinary } = require('../services/attachmentService');
+const { runNotificationTask } = require('../utils/notificationRunner');
 const multer = require('multer');
 
 const router = express.Router();
@@ -34,25 +35,6 @@ const upload = multer({
     files: 5
   }
 });
-
-const IS_SERVERLESS = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
-
-async function runNotificationTask(fn) {
-  if (IS_SERVERLESS || process.env.NODE_ENV === 'test') {
-    try {
-      return await fn();
-    } catch (err) {
-      console.error('[DY-Planner Notif Error]', err?.message || err);
-      return null;
-    }
-  }
-  setImmediate(() => {
-    Promise.resolve()
-      .then(fn)
-      .catch((err) => console.error('[DY-Planner Notif Async Error]', err?.message || err));
-  });
-  return { queued: true };
-}
 
 router.get('/', requireAuth, async (req, res, next) => {
   try {
@@ -253,7 +235,8 @@ router.post('/:id/novedades', requireAuth, validateBody(createNovedadSchema), as
         repo,
         solicitud,
         novedad,
-        autor: req.currentUser
+        autor: req.currentUser,
+        destinatariosExternos: req.body.destinatarios_externos || []
       });
       if (resNotif?.email?.sent || resNotif?.teams?.sent) {
         await repo.markNovedadNotification(novedad.id, {
