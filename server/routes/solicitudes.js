@@ -14,7 +14,9 @@ const {
   clonarSchema,
   createRelacionSchema,
   createNovedadSchema,
-  updateNovedadSchema
+  updateNovedadSchema,
+  createChecklistItemSchema,
+  updateChecklistItemSchema
 } = require('../validations/schemas');
 const { getRepository } = require('../repositories');
 const {
@@ -248,6 +250,40 @@ router.delete('/:id/relaciones/:relId', requireAuth, requireSystemsTeam, async (
     const repo = getRepository();
     const deleted = await repo.deleteRelacion(req.params.relId);
     if (!deleted) return res.status(404).json({ error: 'Relación no encontrada.' });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Checklist rápido independiente de las subtareas completas
+router.post('/:id/checklist', requireAuth, requireSystemsTeam, validateBody(createChecklistItemSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const item = await repo.addChecklistItem(req.params.id, req.body, req.currentUser);
+    if (!item) return res.status(404).json({ error: 'Tarea o subtarea no encontrada.' });
+    res.status(201).json({ item });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/:id/checklist/:itemId', requireAuth, requireSystemsTeam, validateBody(updateChecklistItemSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const item = await repo.updateChecklistItem(req.params.id, req.params.itemId, req.body, req.currentUser);
+    if (!item) return res.status(404).json({ error: 'Ítem de checklist no encontrado.' });
+    res.json({ item });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:id/checklist/:itemId', requireAuth, requireSystemsTeam, async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const ok = await repo.deleteChecklistItem(req.params.id, req.params.itemId, req.currentUser);
+    if (!ok) return res.status(404).json({ error: 'Ítem de checklist no encontrado.' });
     res.json({ ok: true });
   } catch (err) {
     next(err);

@@ -933,6 +933,8 @@ class MysqlRepository {
               (SELECT COUNT(*) FROM ${tbl('solicitudes')} sub WHERE sub.padre_id = s.id) AS cantidad_subtareas,
               (SELECT COUNT(*) FROM ${tbl('solicitudes')} sub WHERE sub.padre_id = s.id AND sub.nivel_jerarquia = 'subtarea') AS subtareas_total,
               (SELECT COUNT(*) FROM ${tbl('solicitudes')} sub INNER JOIN ${tbl('workflow_estados')} swe ON swe.id = sub.estado_id WHERE sub.padre_id = s.id AND sub.nivel_jerarquia = 'subtarea' AND swe.es_final = 1) AS subtareas_completadas,
+              (SELECT COUNT(*) FROM ${tbl('solicitud_checklist')} chk WHERE chk.solicitud_id = s.id) AS checklist_total,
+              (SELECT COUNT(*) FROM ${tbl('solicitud_checklist')} chk WHERE chk.solicitud_id = s.id AND chk.completado = 1) AS checklist_completados,
               (SELECT COUNT(*) FROM ${tbl('adjuntos')} adj WHERE adj.solicitud_id = s.id) AS cantidad_adjuntos,
               (SELECT COUNT(*) FROM ${tbl('novedades')} nov WHERE nov.solicitud_id = s.id) AS cantidad_novedades,
               EXISTS(SELECT 1 FROM ${tbl('solicitud_relaciones')} sr WHERE sr.solicitud_origen_id = s.id AND sr.tipo_relacion = 'es_bloqueada_por') AS esta_bloqueada
@@ -1415,9 +1417,18 @@ class MysqlRepository {
       [hydrated.id]
     );
 
+    const [checklistRows] = await pool.query(
+      `SELECT id, solicitud_id, texto, completado, orden, creado_por_id, creado_en, actualizado_en
+       FROM ${tbl('solicitud_checklist')}
+       WHERE solicitud_id = ?
+       ORDER BY orden ASC, id ASC`,
+      [hydrated.id]
+    );
+
     return {
       ...hydrated,
       subtareas,
+      checklist: checklistRows.map((c) => ({ ...c, completado: Boolean(c.completado) })),
       relaciones,
       novedades: novs.map((n) => ({ ...n, adjuntos: adjuntos.filter((a) => a.novedad_id === n.id) })),
       adjuntos,
@@ -2291,6 +2302,77 @@ class MysqlRepository {
       );
     }
     return true;
+  }
+
+  async addChecklistItem(solicitudId, { texto }, currentUser) {
+    const sid = Number(solicitudId);
+    const [[sol]] = await getPool().query(`SELECT id FROM ${tbl('solicitudes')} WHERE id = ? LIMIT 1`, [sid]);
+    if (!sol) return null;
+    const [[ordRow]] = await getPool().query(
+      `SELECT COALESCE(MAX(orden), 0) AS max_ord FROM ${tbl('solicitud_checklist')} WHERE solicitud_id = ?`,
+      [sid]
+    );
+    const nextOrden = Number(ordRow?.max_ord || 0) + 1;
+    const insertedId = await withActorConnection(currentUser.email, async (conn) => {
+      const [res] = await conn.query(
+        `INSERT INTO ${tbl('solicitud_checklist')} (solicitud_id, texto, completado, orden, creado_por_id)
+         VALUES (?, ?, 0, ?, ?)`,
+        [sid, String(texto || '').trim(), nextOrden, currentUser.id]
+      );
+      await conn.query(`UPDATE ${tbl('solicitudes')} SET actualizado_en = NOW() WHERE id = ?`, [sid]);
+      return res.insertId;
+    }, { transactional: true });
+    const [[row]] = await getPool().query(
+      `SELECT * FROM ${tbl('solicitud_checklist')} WHERE id = ? LIMIT 1`,
+      [insertedId]
+    );
+    return row ? { ...row, completado: Boolean(row.completado) } : null;
+  }
+
+  async updateChecklistItem(solicitudId, itemId, patch = {}, currentUser) {
+    const sid = Number(solicitudId);
+    const cid = Number(itemId);
+    const [[existing]] = await getPool().query(
+      `SELECT * FROM ${tbl('solicitud_checklist')} WHERE id = ? AND solicitud_id = ? LIMIT 1`,
+      [cid, sid]
+    );
+    if (!existing) return null;
+
+    const sets = [];
+    const params = [];
+    if (patch.texto !== undefined) { sets.push('texto = ?'); params.push(String(patch.texto).trim()); }
+    if (patch.completado !== undefined) { sets.push('completado = ?'); params.push(patch.completado ? 1 : 0); }
+    if (patch.orden !== undefined) { sets.push('orden = ?'); params.push(Number(patch.orden)); }
+
+    if (sets.length > 0) {
+      await withActorConnection(currentUser.email, async (conn) => {
+        await conn.query(
+          `UPDATE ${tbl('solicitud_checklist')} SET ${sets.join(', ')} WHERE id = ? AND solicitud_id = ?`,
+          [...params, cid, sid]
+        );
+        await conn.query(`UPDATE ${tbl('solicitudes')} SET actualizado_en = NOW() WHERE id = ?`, [sid]);
+      }, { transactional: true });
+    }
+
+    const [[row]] = await getPool().query(`SELECT * FROM ${tbl('solicitud_checklist')} WHERE id = ? LIMIT 1`, [cid]);
+    return row ? { ...row, completado: Boolean(row.completado) } : null;
+  }
+
+  async deleteChecklistItem(solicitudId, itemId, currentUser) {
+    const sid = Number(solicitudId);
+    const cid = Number(itemId);
+    let affected = 0;
+    await withActorConnection(currentUser.email, async (conn) => {
+      const [res] = await conn.query(
+        `DELETE FROM ${tbl('solicitud_checklist')} WHERE id = ? AND solicitud_id = ?`,
+        [cid, sid]
+      );
+      affected = Number(res?.affectedRows || 0);
+      if (affected > 0) {
+        await conn.query(`UPDATE ${tbl('solicitudes')} SET actualizado_en = NOW() WHERE id = ?`, [sid]);
+      }
+    }, { transactional: true });
+    return affected > 0;
   }
 
   async addNovedad(solicitudId, data, currentUser) {
@@ -3269,6 +3351,7 @@ class MysqlRepository {
           eliminados.novedades = Number(novDel?.affectedRows || 0);
 
           await conn.query(`DELETE FROM ${tbl('solicitud_autorizadores')} WHERE solicitud_id IN (${idPh})`, ids);
+          await conn.query(`DELETE FROM ${tbl('solicitud_checklist')} WHERE solicitud_id IN (${idPh})`, ids);
           await conn.query(`DELETE FROM ${tbl('solicitud_seguidores')} WHERE solicitud_id IN (${idPh})`, ids);
           await conn.query(
             `DELETE FROM ${tbl('solicitud_relaciones')} WHERE solicitud_origen_id IN (${idPh}) OR solicitud_destino_id IN (${idPh})`,

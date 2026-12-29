@@ -24,6 +24,7 @@ const BASE_TABLES = [
   'solicitud_relaciones',
   'solicitud_seguidores',
   'solicitud_autorizadores',
+  'solicitud_checklist',
   'novedades',
   'adjuntos',
   'configuraciones',

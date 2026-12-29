@@ -124,6 +124,9 @@ export const plannerApi = {
   clonarSolicitud: (id, payload) => api.post(`/solicitudes/${id}/clonar`, payload).then((r) => r.data.solicitud),
   addRelacion: (id, payload) => api.post(`/solicitudes/${id}/relaciones`, payload).then((r) => r.data.relacion),
   deleteRelacion: (id, relId) => api.delete(`/solicitudes/${id}/relaciones/${relId}`).then((r) => r.data),
+  addChecklistItem: (id, payload) => api.post(`/solicitudes/${id}/checklist`, payload).then((r) => r.data.item),
+  updateChecklistItem: (id, itemId, payload) => api.patch(`/solicitudes/${id}/checklist/${itemId}`, payload).then((r) => r.data.item),
+  deleteChecklistItem: (id, itemId) => api.delete(`/solicitudes/${id}/checklist/${itemId}`).then((r) => r.data),
   addNovedad: (id, payload) => api.post(`/solicitudes/${id}/novedades`, payload).then((r) => r.data),
   updateNovedad: (id, novedadId, payload) =>
     api.patch(`/solicitudes/${id}/novedades/${novedadId}`, payload).then((r) => r.data.novedad),

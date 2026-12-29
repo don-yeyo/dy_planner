@@ -952,6 +952,58 @@ async function ensureAdjuntosInlineColumn(conn, p) {
   }
 }
 
+async function migrateChecklistAndSubtareasSchema(conn, p) {
+  await conn.query(
+    `CREATE TABLE IF NOT EXISTS \`${p}solicitud_checklist\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`solicitud_id\` INT NOT NULL,
+      \`texto\` VARCHAR(500) NOT NULL,
+      \`completado\` TINYINT(1) NOT NULL DEFAULT 0,
+      \`orden\` INT NOT NULL DEFAULT 0,
+      \`creado_por_id\` INT DEFAULT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`actualizado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      KEY \`idx_${p}chk_sol\` (\`solicitud_id\`, \`orden\`),
+      CONSTRAINT \`fk_${p}chk_sol\` FOREIGN KEY (\`solicitud_id\`) REFERENCES \`${p}solicitudes\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}chk_user\` FOREIGN KEY (\`creado_por_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE SET NULL ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+
+  // En modo pruebas: poblar checklist en tareas demo si la tabla está vacía y enriquecer subtareas planas
+  const [[chkCnt]] = await conn.query(`SELECT COUNT(*) AS cnt FROM \`${p}solicitud_checklist\``);
+  if (Number(chkCnt?.cnt || 0) === 0) {
+    const [subs] = await conn.query(
+      `SELECT s.id, s.padre_id, s.titulo, s.descripcion, s.asignado_a_id, s.creado_por_id, we.es_final
+       FROM \`${p}solicitudes\` s
+       INNER JOIN \`${p}workflow_estados\` we ON we.id = s.estado_id
+       WHERE s.nivel_jerarquia = 'subtarea' AND s.padre_id IS NOT NULL
+       ORDER BY s.padre_id ASC, s.id ASC`
+    );
+    const ordenByParent = new Map();
+    for (const sub of subs) {
+      const nextOrd = (ordenByParent.get(sub.padre_id) || 0) + 1;
+      ordenByParent.set(sub.padre_id, nextOrd);
+      await conn.query(
+        `INSERT INTO \`${p}solicitud_checklist\` (solicitud_id, texto, completado, orden, creado_por_id)
+         VALUES (?, ?, ?, ?, ?)`,
+        [sub.padre_id, sub.titulo, sub.es_final ? 1 : 0, nextOrd, sub.creado_por_id || null]
+      );
+      if (!sub.descripcion || String(sub.descripcion).trim() === String(sub.titulo).trim()) {
+        await conn.query(
+          `UPDATE \`${p}solicitudes\`
+           SET descripcion = ?, asignado_a_id = COALESCE(asignado_a_id, creado_por_id)
+           WHERE id = ?`,
+          [
+            `<p><strong>Subtarea de trabajo:</strong> ${sub.titulo}.</p><p>Incluir validaciones técnicas, evidencias de prueba y registro de novedades propias.</p>`,
+            sub.id
+          ]
+        );
+      }
+    }
+  }
+}
+
 async function runInit() {
   const prefix = getTablePrefix();
   const pool = getPool();
@@ -970,6 +1022,7 @@ async function runInit() {
     await migrateUsersExternalColumn(conn, prefix);
     await migrateAutorizadoresSchema(conn, prefix);
     await ensureAdjuntosInlineColumn(conn, prefix);
+    await migrateChecklistAndSubtareasSchema(conn, prefix);
     await conn.query('SET FOREIGN_KEY_CHECKS = 1');
 
     for (const trg of buildTriggers(prefix)) {

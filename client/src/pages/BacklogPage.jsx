@@ -23,6 +23,7 @@ import { EstadoBadge, PriorityBadge, NivelBadge } from '../components/Badges';
 import { PrioritySelect } from '../components/PrioritySelect';
 import { Modal } from '../components/Modal';
 import { UserAvatar } from '../components/UserAvatar';
+import { RichTextEditor } from '../components/RichTextEditor';
 import { formatHumanDate } from '../utils/dates';
 import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
 
@@ -249,11 +250,22 @@ function PlanItemRow({
                   </button>
                 ) : null}
 
-                {Number(item.subtareas_total) > 0 && (
-                  <span className={`subtask-counter-badge ${item.subtareas_completadas === item.subtareas_total ? 'done' : ''}`}>
-                    <CheckSquare size={11} /> {item.subtareas_completadas}/{item.subtareas_total}
+                {item.nivel_jerarquia === 'subtarea' && item.padre_codigo && (
+                  <span className="kanban-parent-chip" title={item.padre_titulo || item.padre_codigo}>
+                    Padre: {item.padre_codigo}
                   </span>
                 )}
+
+                {(() => {
+                  const totalChk = item.checklist_total !== undefined ? Number(item.checklist_total) : Number(item.subtareas_total || 0);
+                  const doneChk = item.checklist_total !== undefined ? Number(item.checklist_completados || 0) : Number(item.subtareas_completadas || 0);
+                  if (totalChk <= 0) return null;
+                  return (
+                    <span className={`subtask-counter-badge ${doneChk === totalChk ? 'done' : ''}`} title="Checklist completado">
+                      <CheckSquare size={11} /> {doneChk}/{totalChk}
+                    </span>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -1121,7 +1133,16 @@ export function BacklogPage() {
           </div>
           <div className="form-field">
             <label className="form-label">Descripción *</label>
-            <textarea className="form-control" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} required />
+            <RichTextEditor
+              id="new-item-desc"
+              compact
+              minHeight={130}
+              ariaLabel="Descripción"
+              value={newDesc}
+              onChange={setNewDesc}
+              placeholder="Describí el alcance o detalle del ítem..."
+              required
+            />
           </div>
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={closeCreateItemModal}>Cancelar</button>

@@ -24,6 +24,8 @@ async function resetDemo() {
     const transactionalTables = [
       'adjuntos',
       'novedades',
+      'solicitud_checklist',
+      'solicitud_autorizadores',
       'solicitud_seguidores',
       'solicitud_relaciones',
       'objetivo_solicitudes',

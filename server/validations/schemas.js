@@ -189,6 +189,16 @@ const updateNovedadSchema = z.object({
   contenido: z.string().trim().min(1, 'El contenido del comentario es obligatorio.').max(20000)
 });
 
+const createChecklistItemSchema = z.object({
+  texto: z.string().trim().min(1, 'El texto del ítem es obligatorio.').max(500)
+});
+
+const updateChecklistItemSchema = z.object({
+  texto: z.string().trim().min(1, 'El texto del ítem no puede quedar vacío.').max(500).optional(),
+  completado: z.boolean().optional(),
+  orden: z.coerce.number().int().min(0).optional()
+});
+
 const createSprintSchema = z.object({
   codigo: z.string().trim().min(2).max(40).optional(),
   nombre: z.string().trim().min(3).max(120),
@@ -420,6 +430,8 @@ module.exports = {
   createRelacionSchema,
   createNovedadSchema,
   updateNovedadSchema,
+  createChecklistItemSchema,
+  updateChecklistItemSchema,
   inboundEmailReplySchema,
   createSprintSchema,
   updateSprintSchema,

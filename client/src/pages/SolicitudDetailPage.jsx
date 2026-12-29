@@ -21,6 +21,7 @@ import { useDialog } from '../config/DialogContext';
 import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge, ModalidadBadge } from '../components/Badges';
 import { PrioritySelect } from '../components/PrioritySelect';
 import { SubtareasChecklist } from '../components/SubtareasChecklist';
+import { SubtareasListPanel } from '../components/SubtareasListPanel';
 import { AutorizadoresPanel } from '../components/AutorizadoresPanel';
 import { AprobarSistemasModal } from '../components/AprobarSistemasModal';
 import { ReabrirSolicitudModal } from '../components/ReabrirSolicitudModal';
@@ -348,6 +349,16 @@ export function SolicitudDetailPage() {
             <EstadoBadge nombre={sol.estado_nombre} color={sol.estado_color} />
             <PriorityBadge value={sol.prioridad_usuario} prefix="Solicitante" />
             <AprobacionBadge estado={sol.estado_aprobacion} />
+            {sol.nivel_jerarquia === 'subtarea' && sol.padre_codigo && (
+              <Link
+                to={`/solicitudes/${sol.padre_id}`}
+                className="kanban-parent-chip"
+                style={{ textDecoration: 'none' }}
+                data-testid="detail-parent-badge"
+              >
+                Tarea padre: {sol.padre_codigo}{sol.padre_titulo ? ` · ${sol.padre_titulo}` : ''}
+              </Link>
+            )}
             {sol.nivel_jerarquia === 'tarea' && sol.epica_codigo && (
               <span className="epic-tag-badge epic-tag-wrap" data-testid="detail-epic-badge">
                 <Link to={`/solicitudes/${sol.epica_id}`} style={{ color: 'inherit', textDecoration: 'none' }}>
@@ -588,9 +599,19 @@ export function SolicitudDetailPage() {
             </div>
           )}
 
-          {sol.nivel_jerarquia === 'tarea' && (
+          {(sol.nivel_jerarquia === 'tarea' || sol.nivel_jerarquia === 'subtarea') && (
             <div className="card">
               <SubtareasChecklist
+                parentSolicitud={sol}
+                canEdit={isSystemsTeam}
+                onChanged={() => loadDetail({ silent: true })}
+              />
+            </div>
+          )}
+
+          {sol.nivel_jerarquia === 'tarea' && (
+            <div className="card">
+              <SubtareasListPanel
                 parentSolicitud={sol}
                 catalogos={catalogos}
                 canEdit={isSystemsTeam}

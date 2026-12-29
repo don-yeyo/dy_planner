@@ -83,6 +83,7 @@ class MemoryRepository {
       auditoria: 100,
       objetivo_novedades: 20,
       solicitud_autorizadores: 1,
+      solicitud_checklist: 10,
       tipos: 20,
       categorias: 20
     };
@@ -582,6 +583,11 @@ class MemoryRepository {
 
     this.solicitud_autorizadores = [];
 
+    this.solicitud_checklist = [
+      { id: 1, solicitud_id: 2, texto: 'Validar diseño responsive en escritorio y móvil', completado: true, orden: 1, creado_por_id: 1, creado_en: tNow, actualizado_en: tNow },
+      { id: 2, solicitud_id: 2, texto: 'Verificar permisos por rol y sanitización HTML', completado: false, orden: 2, creado_por_id: 1, creado_en: tNow, actualizado_en: tNow }
+    ];
+
     this.novedades = [
       {
         id: 1,
@@ -734,6 +740,8 @@ class MemoryRepository {
         const st = this.workflow_estados.find((e) => e.id === sub.estado_id);
         return Boolean(st?.es_final);
       }).length,
+      checklist_total: this.solicitud_checklist.filter((c) => c.solicitud_id === s.id).length,
+      checklist_completados: this.solicitud_checklist.filter((c) => c.solicitud_id === s.id && c.completado).length,
       cantidad_adjuntos: this.adjuntos.filter((a) => a.solicitud_id === s.id).length,
       cantidad_novedades: this.novedades.filter((n) => n.solicitud_id === s.id).length
     };
@@ -1776,9 +1784,15 @@ class MemoryRepository {
         };
       });
 
+    const checklist = this.solicitud_checklist
+      .filter((c) => c.solicitud_id === s.id)
+      .sort((a, b) => (a.orden || 0) - (b.orden || 0) || a.id - b.id)
+      .map((c) => ({ ...clone(c), completado: Boolean(c.completado) }));
+
     return {
       ...hydrated,
       subtareas,
+      checklist,
       relaciones,
       novedades,
       adjuntos,
@@ -2605,6 +2619,56 @@ class MemoryRepository {
       );
       if (invIdx !== -1) this.solicitud_relaciones.splice(invIdx, 1);
     }
+    return true;
+  }
+
+  async addChecklistItem(solicitudId, { texto }, currentUser) {
+    const s = this.solicitudes.find((item) => item.id === Number(solicitudId));
+    if (!s) return null;
+    const existing = this.solicitud_checklist.filter((c) => c.solicitud_id === s.id);
+    const maxOrden = existing.reduce((acc, item) => Math.max(acc, item.orden || 0), 0);
+    const tNow = nowIso();
+    const item = {
+      id: ++this.seq.solicitud_checklist,
+      solicitud_id: s.id,
+      texto: String(texto || '').trim(),
+      completado: false,
+      orden: maxOrden + 1,
+      creado_por_id: currentUser?.id || null,
+      creado_en: tNow,
+      actualizado_en: tNow
+    };
+    this.solicitud_checklist.push(item);
+    s.actualizado_en = tNow;
+    this._audit('solicitud_checklist', item.id, 'INSERT', currentUser?.email || 'sistema', null, item);
+    return clone(item);
+  }
+
+  async updateChecklistItem(solicitudId, itemId, patch = {}, currentUser) {
+    const item = this.solicitud_checklist.find(
+      (c) => c.id === Number(itemId) && c.solicitud_id === Number(solicitudId)
+    );
+    if (!item) return null;
+    const before = clone(item);
+    if (patch.texto !== undefined) item.texto = String(patch.texto).trim();
+    if (patch.completado !== undefined) item.completado = Boolean(patch.completado);
+    if (patch.orden !== undefined) item.orden = Number(patch.orden);
+    item.actualizado_en = nowIso();
+    const s = this.solicitudes.find((sol) => sol.id === item.solicitud_id);
+    if (s) s.actualizado_en = item.actualizado_en;
+    this._audit('solicitud_checklist', item.id, 'UPDATE', currentUser?.email || 'sistema', before, item);
+    return clone(item);
+  }
+
+  async deleteChecklistItem(solicitudId, itemId, currentUser) {
+    const idx = this.solicitud_checklist.findIndex(
+      (c) => c.id === Number(itemId) && c.solicitud_id === Number(solicitudId)
+    );
+    if (idx === -1) return false;
+    const [removed] = this.solicitud_checklist.splice(idx, 1);
+    const s = this.solicitudes.find((sol) => sol.id === removed.solicitud_id);
+    if (s) s.actualizado_en = nowIso();
+    this._audit('solicitud_checklist', removed.id, 'DELETE', currentUser?.email || 'sistema', removed, null);
     return true;
   }
 
@@ -3512,6 +3576,7 @@ class MemoryRepository {
         eliminados.novedades = beforeNov - this.novedades.length;
 
         this.solicitud_autorizadores = this.solicitud_autorizadores.filter((sa) => !idsToDelete.has(sa.solicitud_id));
+        this.solicitud_checklist = this.solicitud_checklist.filter((chk) => !idsToDelete.has(chk.solicitud_id));
         this.solicitud_seguidores = this.solicitud_seguidores.filter((ss) => !idsToDelete.has(ss.solicitud_id));
         this.solicitud_relaciones = this.solicitud_relaciones.filter(
           (sr) => !idsToDelete.has(sr.solicitud_origen_id) && !idsToDelete.has(sr.solicitud_destino_id)

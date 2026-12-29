@@ -8,6 +8,7 @@ import { Modal } from './Modal';
 import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge, ModalidadBadge } from './Badges';
 import { PrioritySelect } from './PrioritySelect';
 import { SubtareasChecklist } from './SubtareasChecklist';
+import { SubtareasListPanel } from './SubtareasListPanel';
 import { AutorizadoresPanel } from './AutorizadoresPanel';
 import { ReabrirSolicitudModal } from './ReabrirSolicitudModal';
 import { UserAvatar } from './UserAvatar';
@@ -197,6 +198,16 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
               <PriorityBadge value={sol.prioridad_usuario} prefix="Solicitante" />
               {sol.prioridad_sistemas && <PriorityBadge value={sol.prioridad_sistemas} prefix="Sistemas" />}
               <AprobacionBadge estado={sol.estado_aprobacion} />
+              {sol.nivel_jerarquia === 'subtarea' && sol.padre_codigo && (
+                <Link
+                  to={`/solicitudes/${sol.padre_id}`}
+                  className="kanban-parent-chip"
+                  style={{ textDecoration: 'none' }}
+                  onClick={onClose}
+                >
+                  Padre: {sol.padre_codigo}
+                </Link>
+              )}
               {sol.nivel_jerarquia === 'tarea' && sol.epica_codigo && (
                 <span className="epic-tag-badge epic-tag-wrap">
                   <span>{sol.epica_codigo}{sol.epica_titulo ? ` · ${sol.epica_titulo}` : ''}</span>
@@ -367,8 +378,19 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
             </div>
           )}
 
-          {sol.nivel_jerarquia === 'tarea' && (
+          {(sol.nivel_jerarquia === 'tarea' || sol.nivel_jerarquia === 'subtarea') && (
             <SubtareasChecklist
+              parentSolicitud={sol}
+              canEdit={isSystemsTeam}
+              onChanged={async ({ silent } = {}) => {
+                await loadDetail({ silent: Boolean(silent) });
+                onUpdated?.();
+              }}
+            />
+          )}
+
+          {sol.nivel_jerarquia === 'tarea' && (
+            <SubtareasListPanel
               parentSolicitud={sol}
               catalogos={catalogos}
               canEdit={isSystemsTeam}

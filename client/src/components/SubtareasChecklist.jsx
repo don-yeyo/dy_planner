@@ -3,14 +3,17 @@ import { Plus, Trash2, CheckSquare } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useDialog } from '../config/DialogContext';
 
+/**
+ * Checklist rápido propio de una Tarea o Subtarea (tabla pl_solicitud_checklist).
+ * Independiente de las Subtareas completas, que tienen su propia ficha y novedades.
+ */
 export function SubtareasChecklist({
   parentSolicitud,
-  catalogos,
   canEdit = false,
   onChanged
 }) {
   const { showAlert, showConfirm } = useDialog();
-  const [newTitle, setNewTitle] = useState('');
+  const [newText, setNewText] = useState('');
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [editingText, setEditingText] = useState('');
@@ -18,69 +21,62 @@ export function SubtareasChecklist({
 
   useEffect(() => {
     setOptimisticDone({});
-  }, [parentSolicitud?.id, parentSolicitud?.subtareas]);
+  }, [parentSolicitud?.id, parentSolicitud?.checklist]);
 
-  if (!parentSolicitud || parentSolicitud.nivel_jerarquia !== 'tarea') return null;
+  if (!parentSolicitud || !['tarea', 'subtarea'].includes(parentSolicitud.nivel_jerarquia)) return null;
 
-  const subtareas = (parentSolicitud.subtareas || []).filter((sub) => sub.nivel_jerarquia === 'subtarea');
-  const isSubDone = (sub) => (optimisticDone[sub.id] !== undefined ? optimisticDone[sub.id] : Boolean(sub.estado_es_final));
-  const completedCount = subtareas.filter(isSubDone).length;
-
-  const wfEstados = (catalogos?.workflow_estados || []).filter((e) => !e.workflow_id || e.workflow_id === parentSolicitud.workflow_id);
-  const resolvedEstado = wfEstados.find((e) => e.codigo === 'RESUELTA') || wfEstados.find((e) => Boolean(e.es_final) && e.tipo_estado === 'completado') || wfEstados.find((e) => Boolean(e.es_final));
-  const openEstado = wfEstados.find((e) => e.codigo === 'EN_PROGRESO') || wfEstados.find((e) => e.codigo === 'NUEVA') || wfEstados.find((e) => !e.es_final);
+  const items = Array.isArray(parentSolicitud.checklist) ? parentSolicitud.checklist : [];
+  const isItemDone = (item) => (optimisticDone[item.id] !== undefined ? optimisticDone[item.id] : Boolean(item.completado));
+  const completedCount = items.filter(isItemDone).length;
   const parentClosed = Boolean(parentSolicitud.estado_es_final);
 
-  const handleToggle = async (sub) => {
+  const handleToggle = async (item) => {
     if (!canEdit) return;
-    const currentlyDone = isSubDone(sub);
-    const nextEstadoId = currentlyDone ? openEstado?.id : resolvedEstado?.id;
-    if (!nextEstadoId) return;
-
-    setOptimisticDone((prev) => ({ ...prev, [sub.id]: !currentlyDone }));
+    const currentlyDone = isItemDone(item);
+    setOptimisticDone((prev) => ({ ...prev, [item.id]: !currentlyDone }));
     try {
-      await plannerApi.updateSolicitud(sub.id, { estado_id: nextEstadoId });
+      await plannerApi.updateChecklistItem(parentSolicitud.id, item.id, { completado: !currentlyDone });
       await onChanged?.({ silent: true });
     } catch (err) {
       setOptimisticDone((prev) => {
         const copy = { ...prev };
-        delete copy[sub.id];
+        delete copy[item.id];
         return copy;
       });
       await showAlert({
-        title: 'No se pudo actualizar la subtarea',
+        title: 'No se pudo actualizar el ítem',
         message: err?.response?.data?.error || err.message,
         variant: 'warning'
       });
     }
   };
 
-  const handleSaveText = async (sub) => {
+  const handleSaveText = async (item) => {
     const clean = editingText.trim();
     setEditingId(null);
-    if (!clean || clean === sub.titulo) return;
+    if (!clean || clean === item.texto) return;
     try {
-      await plannerApi.updateSolicitud(sub.id, { titulo: clean });
+      await plannerApi.updateChecklistItem(parentSolicitud.id, item.id, { texto: clean });
       await onChanged?.({ silent: true });
     } catch (err) {
       await showAlert({
-        title: 'No se pudo editar la subtarea',
+        title: 'No se pudo editar el ítem',
         message: err?.response?.data?.error || err.message,
         variant: 'warning'
       });
     }
   };
 
-  const handleDelete = async (sub) => {
+  const handleDelete = async (item) => {
     const ok = await showConfirm({
-      title: `Eliminar subtarea ${sub.codigo}`,
-      message: `¿Seguro que deseás eliminar la subtarea "${sub.titulo}"?`,
+      title: 'Eliminar ítem del checklist',
+      message: `¿Seguro que deseás eliminar "${item.texto}"?`,
       variant: 'danger',
       confirmText: 'Eliminar'
     });
     if (!ok) return;
     try {
-      await plannerApi.deleteSolicitud(sub.id);
+      await plannerApi.deleteChecklistItem(parentSolicitud.id, item.id);
       await onChanged?.({ silent: true });
     } catch (err) {
       await showAlert({
@@ -93,27 +89,16 @@ export function SubtareasChecklist({
 
   const handleAdd = async (e) => {
     e.preventDefault();
-    const clean = newTitle.trim();
+    const clean = newText.trim();
     if (!clean) return;
     setCreating(true);
     try {
-      await plannerApi.createSolicitud({
-        titulo: clean,
-        descripcion: clean,
-        nivel_jerarquia: 'subtarea',
-        tipo_solicitud_id: parentSolicitud.tipo_solicitud_id,
-        equipo_sistemas: parentSolicitud.equipo_sistemas || 'software',
-        padre_id: parentSolicitud.id,
-        epica_id: parentSolicitud.epica_id || null,
-        sprint_id: parentSolicitud.sprint_id || null,
-        area_id: parentSolicitud.area_id || null,
-        prioridad_usuario: parentSolicitud.prioridad_usuario || 'media'
-      });
-      setNewTitle('');
+      await plannerApi.addChecklistItem(parentSolicitud.id, { texto: clean });
+      setNewText('');
       await onChanged?.({ silent: true });
     } catch (err) {
       await showAlert({
-        title: 'No se pudo agregar la subtarea',
+        title: 'No se pudo agregar al checklist',
         message: err?.response?.data?.error || err.message,
         variant: 'warning'
       });
@@ -134,36 +119,36 @@ export function SubtareasChecklist({
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <strong style={{ fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <CheckSquare size={15} /> Subtareas ({completedCount}/{subtareas.length})
+          <CheckSquare size={15} /> Checklist ({completedCount}/{items.length})
         </strong>
-        {subtareas.length > 0 && (
-          <span className={`subtask-counter-badge ${completedCount === subtareas.length ? 'done' : ''}`}>
-            {Math.round((completedCount / subtareas.length) * 100)}%
+        {items.length > 0 && (
+          <span className={`subtask-counter-badge ${completedCount === items.length ? 'done' : ''}`}>
+            {Math.round((completedCount / items.length) * 100)}%
           </span>
         )}
       </div>
 
-      {subtareas.length === 0 ? (
+      {items.length === 0 ? (
         <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: '0 0 8px' }}>
-          No hay subtareas cargadas.
+          No hay ítems en el checklist.
         </p>
       ) : (
         <div className="subtask-checklist-list" style={{ marginBottom: canEdit && !parentClosed ? 10 : 0 }}>
-          {subtareas.map((sub) => {
-            const done = isSubDone(sub);
-            const isEditing = editingId === sub.id;
+          {items.map((item) => {
+            const done = isItemDone(item);
+            const isEditing = editingId === item.id;
             return (
               <div
-                key={sub.id}
+                key={item.id}
                 className={`subtask-checklist-item ${done ? 'completed' : ''}`}
-                data-testid={`subtask-item-${sub.id}`}
+                data-testid={`subtask-item-${item.id}`}
               >
                 <input
                   type="checkbox"
                   checked={done}
                   disabled={!canEdit}
-                  onChange={() => handleToggle(sub)}
-                  aria-label={`Marcar subtarea ${sub.titulo}`}
+                  onChange={() => handleToggle(item)}
+                  aria-label={`Marcar ítem ${item.texto}`}
                   style={{ width: 15, height: 15, cursor: canEdit ? 'pointer' : 'default' }}
                 />
                 {isEditing ? (
@@ -174,7 +159,7 @@ export function SubtareasChecklist({
                     value={editingText}
                     autoFocus
                     onChange={(e) => setEditingText(e.target.value)}
-                    onBlur={() => handleSaveText(sub)}
+                    onBlur={() => handleSaveText(item)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
@@ -190,23 +175,23 @@ export function SubtareasChecklist({
                     className="inline-editable-trigger subtask-text"
                     title="Clic para editar el texto"
                     onClick={() => {
-                      setEditingText(sub.titulo);
-                      setEditingId(sub.id);
+                      setEditingText(item.texto);
+                      setEditingId(item.id);
                     }}
                   >
-                    {sub.titulo}
+                    {item.texto}
                   </button>
                 ) : (
-                  <span className="subtask-text">{sub.titulo}</span>
+                  <span className="subtask-text">{item.texto}</span>
                 )}
                 {canEdit && (
                   <button
                     type="button"
                     className="icon-btn icon-btn-danger"
                     style={{ width: 26, height: 26, borderRadius: 6 }}
-                    title="Eliminar subtarea"
-                    aria-label={`Eliminar subtarea ${sub.titulo}`}
-                    onClick={() => handleDelete(sub)}
+                    title="Eliminar ítem"
+                    aria-label={`Eliminar ítem ${item.texto}`}
+                    onClick={() => handleDelete(item)}
                   >
                     <Trash2 size={13} />
                   </button>
@@ -223,14 +208,14 @@ export function SubtareasChecklist({
             type="text"
             className="form-control"
             style={{ minHeight: 32, fontSize: '0.83rem' }}
-            placeholder="Agregar ítem de subtarea..."
-            value={newTitle}
-            onChange={(e) => setNewTitle(e.target.value)}
+            placeholder="Agregar ítem rápido de verificación..."
+            value={newText}
+            onChange={(e) => setNewText(e.target.value)}
           />
           <button
             type="submit"
             className="btn btn-secondary btn-sm"
-            disabled={creating || !newTitle.trim()}
+            disabled={creating || !newText.trim()}
             data-testid="add-subtask-btn"
           >
             <Plus size={14} /> Agregar
