@@ -4,6 +4,12 @@ const { sendEmail, escapeHtml } = require('./mailerService');
 const { sendTeamsMessage } = require('./teamsService');
 const { sendPushToEmails } = require('./pushService');
 
+const {
+  isLikelyHtml,
+  sanitizeRichHtml,
+  stripHtmlToText
+} = require('../utils/richHtmlSanitizer');
+
 function buildPortalUrl(solicitudId) {
   const base = (process.env.APP_PUBLIC_URL || 'http://localhost:5173').replace(/\/+$/, '');
   return `${base}/tracking/${solicitudId}`;
@@ -14,14 +20,18 @@ function buildPortalUrl(solicitudId) {
  * únicamente **negrita** y __subrayado__ para correos HTML seguros.
  */
 function formatRichTextToSafeHtml(text = '') {
-  const escaped = escapeHtml(String(text ?? ''));
+  const raw = String(text ?? '');
+  if (isLikelyHtml(raw)) {
+    return sanitizeRichHtml(raw);
+  }
+  const escaped = escapeHtml(raw);
   return escaped
     .replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>')
     .replace(/__([\s\S]+?)__/g, '<u>$1</u>');
 }
 
 function stripUnderlineForTeams(text = '') {
-  return String(text ?? '').replace(/__([\s\S]+?)__/g, '$1');
+  return stripHtmlToText(String(text ?? '').replace(/__([\s\S]+?)__/g, '$1'));
 }
 
 function capitalizeLabel(value = '') {
@@ -86,7 +96,7 @@ async function notifyOnSolicitudCreated({ repo, solicitud, notificadores = [] })
         <li><strong>Estado:</strong> ${escapeHtml(solicitud.estado_nombre)}</li>
       </ul>
       ${requiereAprob ? '<p style="color:#b45309;font-weight:600;">Esta solicitud requiere aprobación de un líder antes de avanzar en su gestión.</p>' : ''}
-      <p>${escapeHtml(solicitud.descripcion).slice(0, 400)}</p>
+      <div class="desc-box">${formatRichTextToSafeHtml(solicitud.descripcion).slice(0, 2000)}</div>
     `;
 
     results.email = await sendEmail({
@@ -122,7 +132,7 @@ async function notifyOnSolicitudCreated({ repo, solicitud, notificadores = [] })
         { title: 'Prioridad', value: solicitud.prioridad_usuario },
         { title: 'Aprobación', value: solicitud.estado_aprobacion }
       ],
-      summaryText: String(solicitud.descripcion || '').slice(0, 220),
+      summaryText: stripHtmlToText(solicitud.descripcion || '').slice(0, 220),
       actionUrl: portalUrl,
       solicitudId: solicitud.id,
       repo

@@ -226,8 +226,8 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
             <span><strong>Horas:</strong> {sol.horas_registradas || 0} hs</span>
           </div>
 
-          <div style={{ padding: 12, borderRadius: 12, background: 'var(--surface-hover)', marginBottom: 14, whiteSpace: 'pre-line', fontSize: '0.88rem' }}>
-            {sol.descripcion}
+          <div style={{ padding: 12, borderRadius: 12, background: 'var(--surface-hover)', marginBottom: 14, fontSize: '0.88rem' }}>
+            <RichTextContent text={sol.descripcion} />
           </div>
 
           {isSystemsTeam && (

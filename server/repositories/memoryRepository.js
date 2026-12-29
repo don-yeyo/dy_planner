@@ -17,6 +17,7 @@ const {
   resolveEffectiveTeam
 } = require('../config/roles');
 const { isWorkflowEnforced, getCommentEditWindowHours } = require('../config/workflow');
+const { sanitizeRichHtml } = require('../utils/richHtmlSanitizer');
 
 function defaultDashboardRange() {
   const now = new Date();
@@ -1609,7 +1610,7 @@ class MemoryRepository {
       orden_kanban: 0,
       orden_backlog: 0,
       titulo: data.titulo,
-      descripcion: data.descripcion,
+      descripcion: sanitizeRichHtml(data.descripcion),
       datos_dinamicos_json: data.datos_dinamicos_json || {},
       prioridad_usuario: data.prioridad_usuario || 'media',
       prioridad_sistemas: prioSistemas,
@@ -1802,7 +1803,9 @@ class MemoryRepository {
       'solucion_propuesta', 'resumen_estado', 'datos_dinamicos_json', 'orden_kanban', 'orden_backlog'
     ];
     for (const key of editableFields) {
-      if (patch[key] !== undefined) s[key] = patch[key];
+      if (patch[key] !== undefined) {
+        s[key] = key === 'descripcion' ? sanitizeRichHtml(patch[key]) : patch[key];
+      }
     }
 
     if (patch.prioridad_sistemas !== undefined || patch.justificacion_prioridad !== undefined) {

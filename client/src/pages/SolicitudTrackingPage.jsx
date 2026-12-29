@@ -8,6 +8,7 @@ import { EstadoBadge, PriorityBadge, AprobacionBadge } from '../components/Badge
 import { UserAvatar } from '../components/UserAvatar';
 import { CommentThread } from '../components/CommentThread';
 import { formatHumanDateTime } from '../utils/dates';
+import { RichTextContent } from '../components/RichTextContent';
 
 export function SolicitudTrackingPage() {
   const { id } = useParams();
@@ -124,9 +125,9 @@ export function SolicitudTrackingPage() {
         </div>
 
         <h1 className="page-title" style={{ marginBottom: 8 }}>{sol.titulo}</h1>
-        <p style={{ whiteSpace: 'pre-line', marginTop: 0, marginBottom: 12, fontSize: '0.92rem' }}>
-          {sol.descripcion}
-        </p>
+        <div style={{ marginTop: 0, marginBottom: 12, fontSize: '0.92rem' }}>
+          <RichTextContent text={sol.descripcion} />
+        </div>
 
         <div className="tracking-meta-grid">
           <div className="tracking-meta-box">

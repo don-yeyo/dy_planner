@@ -379,7 +379,9 @@ export function SolicitudDetailPage() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="card">
             <h3 style={{ marginTop: 0 }}>Detalle de la Solicitud</h3>
-            <p style={{ whiteSpace: 'pre-line', marginTop: 0 }}>{sol.descripcion}</p>
+            <div style={{ marginTop: 0 }}>
+              <RichTextContent text={sol.descripcion} />
+            </div>
             {sol.solucion_propuesta && (
               <div style={{ marginTop: 12, padding: 12, borderRadius: 12, background: 'var(--surface-hover)' }}>
                 <strong>Solución propuesta:</strong>

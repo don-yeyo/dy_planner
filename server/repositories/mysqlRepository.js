@@ -17,6 +17,7 @@ const {
   resolveEffectiveTeam
 } = require('../config/roles');
 const { isWorkflowEnforced, getCommentEditWindowHours } = require('../config/workflow');
+const { sanitizeRichHtml } = require('../utils/richHtmlSanitizer');
 
 function defaultDashboardRange() {
   const now = new Date();
@@ -1259,7 +1260,7 @@ class MysqlRepository {
           tipo.workflow_id,
           estadoInicial.id,
           data.titulo,
-          data.descripcion,
+          sanitizeRichHtml(data.descripcion),
           JSON.stringify(data.datos_dinamicos_json || {}),
           data.prioridad_usuario || 'media',
           prioSistemas,
@@ -1488,7 +1489,7 @@ class MysqlRepository {
       for (const col of simpleCols) {
         if (patch[col] !== undefined) {
           fields.push(`${col} = ?`);
-          values.push(patch[col]);
+          values.push(col === 'descripcion' ? sanitizeRichHtml(patch[col]) : patch[col]);
         }
       }
       if (patch.datos_dinamicos_json !== undefined) {

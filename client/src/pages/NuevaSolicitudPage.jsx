@@ -11,6 +11,8 @@ import { useDialog } from '../config/DialogContext';
 import { SmartDynamicFields } from '../components/SmartDynamicFields';
 import { AttachmentUploader } from '../components/AttachmentUploader';
 import { PrioritySelect } from '../components/PrioritySelect';
+import { RichTextEditor } from '../components/RichTextEditor';
+import { stripHtmlToText } from '../utils/richHtml';
 
 const NON_REQUEST_TIPO_CODES = new Set(['SUBTAREA', 'TAREA', 'EPICA']);
 
@@ -23,6 +25,14 @@ function SolicitudSimpleWizard({ catalogos, navigate, showAlert }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (stripHtmlToText(descripcion).length < 5) {
+      await showAlert({
+        title: 'Descripción requerida',
+        message: 'Por favor detallá tu necesidad con al menos 5 caracteres.',
+        variant: 'warning'
+      });
+      return;
+    }
     const defaultTipo = (catalogos?.tipos_solicitud || []).find((t) => !NON_REQUEST_TIPO_CODES.has(t.codigo));
     setSubmitting(true);
     try {
@@ -97,14 +107,13 @@ function SolicitudSimpleWizard({ catalogos, navigate, showAlert }) {
 
         <div className="form-field" style={{ marginBottom: 16 }}>
           <label className="form-label" htmlFor="simple-descripcion">Descripción *</label>
-          <textarea
+          <RichTextEditor
             id="simple-descripcion"
-            className="form-control"
-            rows={10}
-            style={{ minHeight: 260 }}
+            ariaLabel="Descripción"
             value={descripcion}
-            onChange={(e) => setDescripcion(e.target.value)}
+            onChange={setDescripcion}
             placeholder="Contanos el detalle de lo que necesitás..."
+            minHeight={260}
             required
           />
         </div>
@@ -372,13 +381,13 @@ export function NuevaSolicitudPage() {
 
         <div className="form-field" style={{ marginTop: 12 }}>
           <label className="form-label" htmlFor="desc-solicitud">Descripción detallada *</label>
-          <textarea
+          <RichTextEditor
             id="desc-solicitud"
-            className="form-control"
-            rows={4}
+            ariaLabel="Descripción detallada"
             value={descripcion}
-            onChange={(e) => setDescripcion(e.target.value)}
+            onChange={setDescripcion}
             placeholder="Explicá el problema, necesidad o alcance esperado..."
+            minHeight={260}
             required
           />
         </div>

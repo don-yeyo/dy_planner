@@ -3,6 +3,7 @@
 const { z } = require('zod');
 const { getObjetivoEstados, normalizeLegacyEstado } = require('../config/objetivos');
 const { normalizeAndValidateUserRoles } = require('../config/roles');
+const { stripHtmlToText } = require('../utils/richHtmlSanitizer');
 
 const EQUIPOS_SISTEMAS = ['software', 'hardware'];
 const EQUIPOS_SOLICITUD = ['sin_clasificar', 'software', 'hardware'];
@@ -62,7 +63,7 @@ const createSolicitudSchema = z.object({
   datos_dinamicos_json: z.record(z.string(), z.any()).optional().default({}),
   seguidores_ids: z.array(z.coerce.number().int().positive()).optional().default([])
 }).superRefine((val, ctx) => {
-  if (val.nivel_jerarquia !== 'subtarea' && String(val.descripcion || '').trim().length < 5) {
+  if (val.nivel_jerarquia !== 'subtarea' && stripHtmlToText(val.descripcion || '').length < 5) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['descripcion'],

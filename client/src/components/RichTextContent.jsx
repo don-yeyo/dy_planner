@@ -1,12 +1,24 @@
 import { Fragment } from 'react';
+import { isLikelyHtml, sanitizeRichHtml } from '../utils/richHtml';
 
 /**
- * Renderiza texto plano enriquecido con **negrita** y __subrayado__
- * usando exclusivamente elementos React (sin dangerouslySetInnerHTML).
+ * Renderiza HTML enriquecido previamente sanitizado con whitelist estricta
+ * (sin scripts, handlers ni tipografías externas), o texto plano con
+ * **negrita** y __subrayado__ usando elementos React.
  */
 export function RichTextContent({ text = '' }) {
   const raw = String(text ?? '');
   if (!raw) return null;
+
+  if (isLikelyHtml(raw)) {
+    const safeHtml = sanitizeRichHtml(raw);
+    return (
+      <div
+        className="rich-html-view"
+        dangerouslySetInnerHTML={{ __html: safeHtml }}
+      />
+    );
+  }
 
   const lines = raw.split('\n');
   const tokenRegex = /(\*\*[\s\S]+?\*\*|__[\s\S]+?__)/g;
