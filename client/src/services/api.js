@@ -71,6 +71,8 @@ export const plannerApi = {
     axios.get(`${baseURL}/aprobaciones-email/verificar`, { params: { token }, timeout: 25000 }).then((r) => r.data),
   respondEmailApproval: (payload) =>
     axios.post(`${baseURL}/aprobaciones-email/responder`, payload, { timeout: 25000 }).then((r) => r.data),
+  downloadEmailApprovalAdjunto: (adjuntoId, token) =>
+    axios.get(`${baseURL}/aprobaciones-email/adjunto/${adjuntoId}`, { params: { token }, responseType: 'blob', timeout: 25000 }),
   getSolicitudDeleteInfo: (id) => api.get(`/solicitudes/${id}/delete-info`).then((r) => r.data),
   deleteSolicitud: (id, { confirm_subtareas = false } = {}) =>
     api.delete(`/solicitudes/${id}`, {

@@ -596,10 +596,10 @@ export function SolicitudDetailPage() {
                 </div>
               )}
 
-              {sol.adjuntos?.length > 0 && (
+              {sol.adjuntos?.some((a) => !a.es_inline) && (
                 <div>
                   <h4 style={{ marginTop: 0, marginBottom: 8 }}>Archivos Adjuntos</h4>
-                  {sol.adjuntos.map((adj) => (
+                  {sol.adjuntos.filter((a) => !a.es_inline).map((adj) => (
                     <div key={adj.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', borderRadius: 10, background: 'var(--surface-hover)', marginBottom: 6 }}>
                       <span>{adj.nombre_original} ({Math.max(1, Math.round(adj.tamano_bytes / 1024))} KB)</span>
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleDownload(adj)}>

@@ -5,6 +5,8 @@ import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { formatHumanDateTime } from '../utils/dates';
 import { RichTextContent } from './RichTextContent';
+import { InlineAttachmentImage } from './InlineAttachmentImage';
+import { extractClipboardImages, compressClipboardImage } from '../utils/clipboardImage';
 
 const SYSTEM_NOV_TYPES = new Set(['sistema', 'cambio_estado', 'aprobacion']);
 const EDIT_WINDOW_MS = 6 * 60 * 60 * 1000;
@@ -115,6 +117,17 @@ export function CommentThread({
       setFiles((prev) => [...prev, ...incoming].slice(0, 5));
     }
     e.target.value = '';
+  };
+
+  const handlePaste = async (e) => {
+    const pastedImages = extractClipboardImages(e.clipboardData);
+    if (pastedImages.length === 0) return;
+    e.preventDefault();
+    const compressed = [];
+    for (const imgFile of pastedImages) {
+      compressed.push(await compressClipboardImage(imgFile));
+    }
+    setFiles((prev) => [...prev, ...compressed].slice(0, 5));
   };
 
   const handleRemoveFile = (idx) => {
@@ -293,18 +306,38 @@ export function CommentThread({
 
               {Array.isArray(nov.adjuntos) && nov.adjuntos.length > 0 && (
                 <div className="comment-attachments">
-                  {nov.adjuntos.map((adj) => (
-                    <button
-                      key={adj.id}
-                      type="button"
-                      className="comment-attachment-chip"
-                      onClick={() => handleDownload(adj)}
-                      title={`Descargar ${adj.nombre_original}`}
-                    >
-                      <Download size={12} />
-                      <span>{adj.nombre_original}</span>
-                    </button>
-                  ))}
+                  {nov.adjuntos.map((adj) => {
+                    const isImg = String(adj.mime_type || '').startsWith('image/');
+                    return isImg ? (
+                      <div key={adj.id} className="comment-attachment-image-wrap">
+                        <InlineAttachmentImage
+                          adjuntoId={adj.id}
+                          alt={adj.nombre_original}
+                          compact
+                        />
+                        <button
+                          type="button"
+                          className="comment-attachment-chip"
+                          onClick={() => handleDownload(adj)}
+                          title={`Descargar ${adj.nombre_original}`}
+                        >
+                          <Download size={12} />
+                          <span>{adj.nombre_original}</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        key={adj.id}
+                        type="button"
+                        className="comment-attachment-chip"
+                        onClick={() => handleDownload(adj)}
+                        title={`Descargar ${adj.nombre_original}`}
+                      >
+                        <Download size={12} />
+                        <span>{adj.nombre_original}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -339,7 +372,8 @@ export function CommentThread({
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Escribir un comentario... (Ctrl+B negrita, Ctrl+U subrayado)"
+          onPaste={handlePaste}
+          placeholder="Escribí un comentario o pegá una captura (Ctrl+V)..."
           aria-label="Escribir comentario"
           disabled={sending}
         />

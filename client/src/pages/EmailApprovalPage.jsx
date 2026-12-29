@@ -121,7 +121,7 @@ export function EmailApprovalPage() {
                 </span>
               </div>
               <div style={{ padding: 12, borderRadius: 10, background: 'var(--surface-hover)', fontSize: '0.88rem', maxHeight: 280, overflowY: 'auto' }}>
-                <RichTextContent text={info.solicitud?.descripcion} />
+                <RichTextContent text={info.solicitud?.descripcion} emailApprovalToken={token} />
               </div>
             </div>
 

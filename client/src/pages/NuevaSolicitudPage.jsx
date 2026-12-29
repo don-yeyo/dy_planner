@@ -13,6 +13,7 @@ import { AttachmentUploader } from '../components/AttachmentUploader';
 import { PrioritySelect } from '../components/PrioritySelect';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { stripHtmlToText } from '../utils/richHtml';
+import { uploadAndReplaceInlineImages } from '../utils/clipboardImage';
 
 const NON_REQUEST_TIPO_CODES = new Set(['SUBTAREA', 'TAREA', 'EPICA']);
 
@@ -20,15 +21,18 @@ function SolicitudSimpleWizard({ catalogos, navigate, showAlert }) {
   const [prioridad, setPrioridad] = useState('media');
   const [titulo, setTitulo] = useState('');
   const [descripcion, setDescripcion] = useState('');
+  const [inlineImages, setInlineImages] = useState([]);
   const [files, setFiles] = useState([]);
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (stripHtmlToText(descripcion).length < 5) {
+    const hasText = stripHtmlToText(descripcion).length >= 5;
+    const hasImages = inlineImages.length > 0 && /data-inline-key="/i.test(descripcion);
+    if (!hasText && !hasImages) {
       await showAlert({
         title: 'Descripción requerida',
-        message: 'Por favor detallá tu necesidad con al menos 5 caracteres.',
+        message: 'Por favor detallá tu necesidad con al menos 5 caracteres o pegá una captura de pantalla.',
         variant: 'warning'
       });
       return;
@@ -36,15 +40,25 @@ function SolicitudSimpleWizard({ catalogos, navigate, showAlert }) {
     const defaultTipo = (catalogos?.tipos_solicitud || []).find((t) => !NON_REQUEST_TIPO_CODES.has(t.codigo));
     setSubmitting(true);
     try {
+      const initialDesc = hasText ? descripcion.trim() : '<p>Ver capturas adjuntas.</p>';
       const { solicitud } = await plannerApi.createSolicitud({
         titulo: titulo.trim(),
-        descripcion: descripcion.trim(),
+        descripcion: initialDesc,
         nivel_jerarquia: 'solicitud',
         ...(defaultTipo ? { tipo_solicitud_id: Number(defaultTipo.id) } : {}),
         prioridad_usuario: prioridad,
         equipo_sistemas: 'sin_clasificar',
         modalidad: null
       });
+
+      if (hasImages) {
+        await uploadAndReplaceInlineImages({
+          solicitudId: solicitud.id,
+          html: descripcion,
+          inlineImages,
+          api: plannerApi
+        });
+      }
 
       if (files.length > 0) {
         const fd = new FormData();
@@ -112,6 +126,8 @@ function SolicitudSimpleWizard({ catalogos, navigate, showAlert }) {
             ariaLabel="Descripción"
             value={descripcion}
             onChange={setDescripcion}
+            enableImagePaste
+            onInlineImagesChange={setInlineImages}
             placeholder="Contanos el detalle de lo que necesitás..."
             minHeight={260}
             required
@@ -159,6 +175,7 @@ export function NuevaSolicitudPage() {
   const [fechaNecesidad, setFechaNecesidad] = useState('');
   const [titulo, setTitulo] = useState('');
   const [descripcion, setDescripcion] = useState('');
+  const [inlineImages, setInlineImages] = useState([]);
   const [solucionPropuesta, setSolucionPropuesta] = useState('');
   const [datosDinamicos, setDatosDinamicos] = useState({});
   const [files, setFiles] = useState([]);
@@ -209,11 +226,22 @@ export function NuevaSolicitudPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const hasText = stripHtmlToText(descripcion).length >= 5;
+    const hasImages = inlineImages.length > 0 && /data-inline-key="/i.test(descripcion);
+    if (!hasText && !hasImages) {
+      await showAlert({
+        title: 'Descripción requerida',
+        message: 'Por favor detallá la solicitud con al menos 5 caracteres o pegá una captura de pantalla.',
+        variant: 'warning'
+      });
+      return;
+    }
     setSubmitting(true);
     try {
+      const initialDesc = hasText ? descripcion : '<p>Ver capturas adjuntas.</p>';
       const { solicitud } = await plannerApi.createSolicitud({
         titulo,
-        descripcion,
+        descripcion: initialDesc,
         nivel_jerarquia: 'solicitud',
         tipo_solicitud_id: Number(tipoId),
         equipo_sistemas: equipoSistemas,
@@ -224,6 +252,15 @@ export function NuevaSolicitudPage() {
         solucion_propuesta: solucionPropuesta || null,
         datos_dinamicos_json: datosDinamicos
       });
+
+      if (hasImages) {
+        await uploadAndReplaceInlineImages({
+          solicitudId: solicitud.id,
+          html: descripcion,
+          inlineImages,
+          api: plannerApi
+        });
+      }
 
       if (files.length > 0) {
         const fd = new FormData();
@@ -386,6 +423,8 @@ export function NuevaSolicitudPage() {
             ariaLabel="Descripción detallada"
             value={descripcion}
             onChange={setDescripcion}
+            enableImagePaste
+            onInlineImagesChange={setInlineImages}
             placeholder="Explicá el problema, necesidad o alcance esperado..."
             minHeight={260}
             required

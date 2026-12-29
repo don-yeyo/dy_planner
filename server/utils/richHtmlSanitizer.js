@@ -3,11 +3,11 @@
 const ALLOWED_TAGS = new Set([
   'p', 'br', 'div', 'h2', 'h3', 'strong', 'b', 'u', 'em', 'i',
   'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
-  'span', 'blockquote', 'hr'
+  'span', 'blockquote', 'hr', 'img'
 ]);
 
 const DROP_WITH_CONTENT_RE = /<(script|style|iframe|object|embed|svg|math|form|textarea|select|button|meta|link|title)\b[^>]*>[\s\S]*?<\/\1>/gi;
-const DROP_SELF_CLOSING_RE = /<(script|style|iframe|object|embed|svg|math|form|input|meta|link|img)\b[^>]*\/?>/gi;
+const DROP_SELF_CLOSING_RE = /<(script|style|iframe|object|embed|svg|math|form|input|meta|link)\b[^>]*\/?>/gi;
 const COMMENT_RE = /<!--[\s\S]*?-->/g;
 const SAFE_COLOR_RE = /^(#[0-9a-fA-F]{3,6}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*(0|1|0?\.\d+)\s*\))$/;
 const SAFE_ALIGN_RE = /^(left|center|right)$/;
@@ -72,6 +72,26 @@ function sanitizeRichHtml(input = '') {
     if (tag === 'br') return '<br />';
     if (tag === 'hr') return '<hr />';
 
+    if (tag === 'img') {
+      let adjId = null;
+      let safeAlt = '';
+      const attrReImg = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+      let im;
+      while ((im = attrReImg.exec(rawAttrs || '')) !== null) {
+        const name = String(im[1]).toLowerCase();
+        const val = im[2] ?? im[3] ?? im[4] ?? '';
+        if (name === 'data-adjunto-id' && /^\d+$/.test(val) && Number(val) > 0) {
+          adjId = Number(val);
+        } else if (name === 'alt') {
+          safeAlt = String(val).slice(0, 160);
+        }
+      }
+      if (!adjId) return '';
+      return safeAlt
+        ? `<img data-adjunto-id="${adjId}" alt="${escapeAttr(safeAlt)}" />`
+        : `<img data-adjunto-id="${adjId}" />`;
+    }
+
     const attrs = [];
     const attrRe = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
     let m;
@@ -112,6 +132,7 @@ function stripHtmlToText(input = '') {
     raw
       .replace(COMMENT_RE, '')
       .replace(DROP_WITH_CONTENT_RE, ' ')
+      .replace(/<img\b[^>]*data-adjunto-id="\d+"[^>]*\/?>/gi, ' [Captura adjunta] ')
       .replace(/<\/(p|div|h[1-6]|li|tr|blockquote)>/gi, '\n')
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<[^>]+>/g, ' ')

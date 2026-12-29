@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { Bold, Underline, Heading, List, ListOrdered, Table2, RemoveFormatting } from 'lucide-react';
-import { sanitizeRichHtml, stripHtmlToText } from '../utils/richHtml';
+import { Bold, Underline, Heading, List, ListOrdered, Table2, RemoveFormatting, ImagePlus } from 'lucide-react';
+import { sanitizeRichHtml, stripHtmlToText, hasRichContent } from '../utils/richHtml';
+import { extractClipboardImages, compressClipboardImage } from '../utils/clipboardImage';
 
 const SAFE_COLORS = [
   { label: 'Por defecto', value: '' },
@@ -12,6 +13,14 @@ const SAFE_COLORS = [
   { label: 'Gris nota', value: '#475569' }
 ];
 
+function escapeAttr(val = '') {
+  return String(val)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 export function RichTextEditor({
   id,
   value = '',
@@ -19,29 +28,60 @@ export function RichTextEditor({
   placeholder = 'Describí los detalles...',
   minHeight = 260,
   ariaLabel = 'Descripción',
-  required = false
+  required = false,
+  enableImagePaste = false,
+  onInlineImagesChange = null,
+  maxInlineImages = 8
 }) {
   const editorRef = useRef(null);
+  const imageInputRef = useRef(null);
   const lastHtmlRef = useRef('');
+  const pendingMapRef = useRef(new Map());
+
+  useEffect(() => {
+    const map = pendingMapRef.current;
+    return () => {
+      map.forEach((item) => {
+        if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
+      map.clear();
+    };
+  }, []);
 
   useEffect(() => {
     const el = editorRef.current;
     if (!el) return;
     const incoming = String(value ?? '');
     if (incoming !== lastHtmlRef.current) {
-      const normalized = sanitizeRichHtml(incoming);
+      const normalized = sanitizeRichHtml(incoming, { allowPendingInline: enableImagePaste });
       el.innerHTML = normalized;
       lastHtmlRef.current = normalized;
     }
-  }, [value]);
+  }, [value, enableImagePaste]);
+
+  const syncPendingImages = (cleanedHtml) => {
+    if (!enableImagePaste) return;
+    const map = pendingMapRef.current;
+    let changed = false;
+    for (const [key, item] of map.entries()) {
+      if (!cleanedHtml.includes(`data-inline-key="${key}"`)) {
+        if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
+        map.delete(key);
+        changed = true;
+      }
+    }
+    if (changed || onInlineImagesChange) {
+      onInlineImagesChange?.(Array.from(map.values()));
+    }
+  };
 
   const emitChange = () => {
     const el = editorRef.current;
     if (!el) return;
-    const cleaned = sanitizeRichHtml(el.innerHTML);
-    const hasText = stripHtmlToText(cleaned).length > 0 || /<table\b/i.test(cleaned);
-    const nextVal = hasText ? cleaned : '';
+    const cleaned = sanitizeRichHtml(el.innerHTML, { allowPendingInline: enableImagePaste });
+    const nextVal = hasRichContent(cleaned) ? cleaned : '';
     lastHtmlRef.current = nextVal;
+    syncPendingImages(nextVal);
     onChange?.(nextVal);
   };
 
@@ -65,12 +105,58 @@ export function RichTextEditor({
     emitChange();
   };
 
+  const insertImageFiles = async (rawFiles) => {
+    const el = editorRef.current;
+    if (!el || !enableImagePaste || !rawFiles || rawFiles.length === 0) return;
+
+    const map = pendingMapRef.current;
+    const remaining = Math.max(0, maxInlineImages - map.size);
+    if (remaining <= 0) return;
+
+    const toProcess = rawFiles.slice(0, remaining);
+    const fragments = [];
+    for (const rawFile of toProcess) {
+      const compressed = await compressClipboardImage(rawFile);
+      const key = `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const previewUrl = URL.createObjectURL(compressed);
+      const alt = compressed.name || 'Captura adjunta';
+      map.set(key, { key, file: compressed, previewUrl, alt });
+      fragments.push(
+        `<p><img data-inline-key="${key}" src="${previewUrl}" alt="${escapeAttr(alt)}" /></p><p><br /></p>`
+      );
+    }
+
+    el.focus();
+    const inserted = document.execCommand('insertHTML', false, fragments.join(''));
+    if (!inserted) {
+      el.insertAdjacentHTML('beforeend', fragments.join(''));
+    }
+    emitChange();
+  };
+
+  const handleImageInputChange = async (e) => {
+    const picked = Array.from(e.target.files || []).filter((f) => String(f.type || '').startsWith('image/'));
+    e.target.value = '';
+    if (picked.length > 0) {
+      await insertImageFiles(picked);
+    }
+  };
+
   const handlePaste = (e) => {
+    if (enableImagePaste) {
+      const pastedImages = extractClipboardImages(e.clipboardData);
+      if (pastedImages.length > 0) {
+        e.preventDefault();
+        insertImageFiles(pastedImages);
+        return;
+      }
+    }
+
     const html = e.clipboardData?.getData('text/html');
     const plain = e.clipboardData?.getData('text/plain');
     if (html) {
       e.preventDefault();
-      const safe = sanitizeRichHtml(html);
+      const safe = sanitizeRichHtml(html, { allowPendingInline: false });
       document.execCommand('insertHTML', false, safe);
       emitChange();
     } else if (plain !== undefined) {
@@ -80,7 +166,7 @@ export function RichTextEditor({
     }
   };
 
-  const isEmpty = stripHtmlToText(value).length === 0 && !/<table\b/i.test(String(value || ''));
+  const isEmpty = !hasRichContent(value) && stripHtmlToText(value).length === 0;
 
   return (
     <div className="rte-wrapper" data-testid={id ? `${id}-rte` : 'rich-text-editor'}>
@@ -172,6 +258,27 @@ export function RichTextEditor({
           >
             <Table2 size={14} />
           </button>
+          {enableImagePaste && (
+            <>
+              <button
+                type="button"
+                className="rte-btn"
+                title="Insertar captura o imagen"
+                aria-label="Insertar imagen"
+                onClick={() => imageInputRef.current?.click()}
+              >
+                <ImagePlus size={14} />
+              </button>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                multiple
+                hidden
+                onChange={handleImageInputChange}
+              />
+            </>
+          )}
           <button
             type="button"
             className="rte-btn"
@@ -200,6 +307,12 @@ export function RichTextEditor({
         onBlur={emitChange}
         onPaste={handlePaste}
       />
+
+      {enableImagePaste && (
+        <div className="rte-paste-hint">
+          Tip: podés pegar capturas de pantalla directamente con Ctrl+V.
+        </div>
+      )}
     </div>
   );
 }

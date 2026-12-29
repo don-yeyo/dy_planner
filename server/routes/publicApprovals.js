@@ -6,6 +6,7 @@ const { emailApprovalRespondSchema } = require('../validations/schemas');
 const { getRepository } = require('../repositories');
 const { runNotificationTask } = require('../utils/notificationRunner');
 const { notifyOnAutorizadorDecision } = require('../services/notificationOrchestrator');
+const { readAttachmentBinary } = require('../services/attachmentService');
 
 const router = express.Router();
 
@@ -87,6 +88,41 @@ router.post('/responder', validateBody(emailApprovalRespondSchema), async (req, 
         estado_aprobacion: result.solicitud.estado_aprobacion
       }
     });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Endpoint público acotado para mostrar capturas inline dentro de la vista de aprobación por email
+router.get('/adjunto/:adjuntoId', async (req, res, next) => {
+  try {
+    const token = String(req.query.token || '').trim();
+    if (!token || token.length < 16) {
+      return res.status(400).json({ error: 'Token de autorización inválido.' });
+    }
+    const repo = getRepository();
+    const info = await repo.getAutorizadorByToken(token);
+    if (!info) {
+      return res.status(404).json({ error: 'El enlace de autorización no existe o fue reemplazado.' });
+    }
+    const adj = await repo.getAdjuntoById(req.params.adjuntoId);
+    if (!adj) {
+      return res.status(404).json({ error: 'Imagen no encontrada.' });
+    }
+    if (Number(adj.solicitud_id) !== Number(info.solicitud.id)) {
+      return res.status(403).json({ error: 'No tenés permiso para ver este adjunto.' });
+    }
+    if (!String(adj.mime_type || '').startsWith('image/')) {
+      return res.status(403).json({ error: 'Solo se permite previsualizar imágenes mediante este enlace.' });
+    }
+    const buffer = await readAttachmentBinary(adj);
+    if (!buffer) {
+      return res.status(404).json({ error: 'Contenido de la imagen no disponible.' });
+    }
+    res.setHeader('Content-Type', adj.mime_type);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    return res.send(buffer);
   } catch (err) {
     return next(err);
   }

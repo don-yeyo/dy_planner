@@ -1095,7 +1095,7 @@ class MysqlRepository {
     if (latestNovIds.length > 0) {
       const adjPlaceholders = latestNovIds.map(() => '?').join(',');
       const [adjRows] = await pool.query(
-        `SELECT a.id, a.solicitud_id, a.novedad_id, a.nombre_original, a.nombre_almacenado,
+        `SELECT a.id, a.solicitud_id, a.novedad_id, a.es_inline, a.nombre_original, a.nombre_almacenado,
                 a.mime_type, a.extension, a.tamano_bytes, a.sha256_hash, a.storage_driver,
                 a.remote_url, a.remote_path, a.subido_por_id, a.creado_en, u.nombre AS subido_por_nombre
          FROM ${tbl('adjuntos')} a
@@ -1106,7 +1106,7 @@ class MysqlRepository {
       );
       for (const a of adjRows) {
         if (!adjByNov.has(a.novedad_id)) adjByNov.set(a.novedad_id, []);
-        adjByNov.get(a.novedad_id).push(a);
+        adjByNov.get(a.novedad_id).push({ ...a, es_inline: Boolean(a.es_inline) });
       }
     }
 
@@ -1375,8 +1375,8 @@ class MysqlRepository {
       [hydrated.id]
     );
 
-    const [adjuntos] = await pool.query(
-      `SELECT a.id, a.solicitud_id, a.novedad_id, a.nombre_original, a.nombre_almacenado,
+    const [adjuntosRaw] = await pool.query(
+      `SELECT a.id, a.solicitud_id, a.novedad_id, a.es_inline, a.nombre_original, a.nombre_almacenado,
               a.mime_type, a.extension, a.tamano_bytes, a.sha256_hash, a.storage_driver,
               a.remote_url, a.remote_path, a.subido_por_id, a.creado_en, u.nombre AS subido_por_nombre
        FROM ${tbl('adjuntos')} a
@@ -1384,6 +1384,7 @@ class MysqlRepository {
        WHERE a.solicitud_id = ?`,
       [hydrated.id]
     );
+    const adjuntos = adjuntosRaw.map((a) => ({ ...a, es_inline: Boolean(a.es_inline) }));
 
     const transQuery = isWorkflowEnforced() && hydrated.nivel_jerarquia !== 'subtarea'
       ? pool.query(
@@ -2267,11 +2268,12 @@ class MysqlRepository {
   async addAdjunto(data, currentUser) {
     const [res] = await getPool().query(
       `INSERT INTO ${tbl('adjuntos')}
-         (solicitud_id, novedad_id, nombre_original, nombre_almacenado, mime_type, extension, tamano_bytes, sha256_hash, storage_driver, storage_path, remote_url, remote_path, contenido_blob, subido_por_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (solicitud_id, novedad_id, es_inline, nombre_original, nombre_almacenado, mime_type, extension, tamano_bytes, sha256_hash, storage_driver, storage_path, remote_url, remote_path, contenido_blob, subido_por_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         Number(data.solicitud_id),
         data.novedad_id ? Number(data.novedad_id) : null,
+        data.es_inline ? 1 : 0,
         data.originalName,
         data.nombre_almacenado,
         data.mimeType,
@@ -2287,13 +2289,13 @@ class MysqlRepository {
       ]
     );
     const [[row]] = await getPool().query(
-      `SELECT a.id, a.solicitud_id, a.novedad_id, a.nombre_original, a.nombre_almacenado,
+      `SELECT a.id, a.solicitud_id, a.novedad_id, a.es_inline, a.nombre_original, a.nombre_almacenado,
               a.mime_type, a.extension, a.tamano_bytes, a.sha256_hash, a.storage_driver,
               a.remote_url, a.remote_path, a.subido_por_id, a.creado_en, u.nombre AS subido_por_nombre
        FROM ${tbl('adjuntos')} a INNER JOIN ${tbl('usuarios')} u ON u.id = a.subido_por_id WHERE a.id = ?`,
       [res.insertId]
     );
-    return row;
+    return row ? { ...row, es_inline: Boolean(row.es_inline) } : null;
   }
 
   async getAdjuntoById(id) {

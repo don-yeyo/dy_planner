@@ -362,18 +362,22 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
             />
           )}
 
-          {sol.adjuntos?.length > 0 && (
-            <div style={{ marginBottom: 14 }}>
-              <strong style={{ fontSize: '0.84rem' }}>Adjuntos ({sol.adjuntos.length})</strong>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                {sol.adjuntos.map((adj) => (
-                  <button key={adj.id} type="button" className="btn btn-secondary btn-sm" onClick={() => handleDownload(adj)}>
-                    <Download size={13} /> {adj.nombre_original}
-                  </button>
-                ))}
+          {(() => {
+            const visibleAdjuntos = (sol.adjuntos || []).filter((a) => !a.es_inline);
+            if (visibleAdjuntos.length === 0) return null;
+            return (
+              <div style={{ marginBottom: 14 }}>
+                <strong style={{ fontSize: '0.84rem' }}>Adjuntos ({visibleAdjuntos.length})</strong>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                  {visibleAdjuntos.map((adj) => (
+                    <button key={adj.id} type="button" className="btn btn-secondary btn-sm" onClick={() => handleDownload(adj)}>
+                      <Download size={13} /> {adj.nombre_original}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
             <strong style={{ fontSize: '0.88rem', display: 'block', marginBottom: 8 }}>

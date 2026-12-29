@@ -32,7 +32,7 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
     fileSize: Number(process.env.UPLOAD_MAX_SIZE_MB || 10) * 1024 * 1024,
-    files: 5
+    files: 10
   }
 });
 
@@ -266,7 +266,7 @@ router.patch('/:id/novedades/:novedadId', requireAuth, validateBody(updateNoveda
   }
 });
 
-router.post('/:id/adjuntos', requireAuth, upload.array('files', 5), async (req, res, next) => {
+router.post('/:id/adjuntos', requireAuth, upload.array('files', 10), async (req, res, next) => {
   try {
     const repo = getRepository();
     const solicitud = await repo.getSolicitudById(req.params.id, req.currentUser);
@@ -288,12 +288,14 @@ router.post('/:id/adjuntos', requireAuth, upload.array('files', 5), async (req, 
     };
 
     const novedadId = req.body?.novedad_id ? Number(req.body.novedad_id) : null;
+    const esInline = req.body?.es_inline === '1' || req.body?.es_inline === 'true' || req.body?.es_inline === true;
     const saved = [];
     for (const file of files) {
       const stored = await storeAttachmentBinary(file, policy);
       const record = await repo.addAdjunto({
         solicitud_id: solicitud.id,
         novedad_id: novedadId,
+        es_inline: esInline,
         ...stored
       }, req.currentUser);
       saved.push(record);

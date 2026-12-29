@@ -93,7 +93,7 @@ export function SolicitudTrackingPage() {
     return <div className="tracking-shell"><div className="card">Cargando seguimiento...</div></div>;
   }
 
-  const initialAttachments = (sol.adjuntos || []).filter((a) => !a.novedad_id);
+  const initialAttachments = (sol.adjuntos || []).filter((a) => !a.novedad_id && !a.es_inline);
 
   const isPendingAutorizador = Boolean(
     sol && (sol.autorizadores || []).some((a) => Number(a.usuario_id) === Number(user?.id) && a.estado === 'pendiente')

@@ -2612,6 +2612,7 @@ class MemoryRepository {
       id: ++this.seq.adjuntos,
       solicitud_id: Number(data.solicitud_id),
       novedad_id: data.novedad_id ? Number(data.novedad_id) : null,
+      es_inline: Boolean(data.es_inline),
       nombre_original: data.originalName,
       nombre_almacenado: data.nombre_almacenado,
       mime_type: data.mimeType,

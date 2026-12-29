@@ -23,6 +23,7 @@ function formatRichTextToSafeHtml(text = '') {
   const raw = String(text ?? '');
   if (isLikelyHtml(raw)) {
     return sanitizeRichHtml(raw)
+      .replace(/<img\b[^>]*data-adjunto-id="\d+"[^>]*\/?>/gi, '<p style="color:#64748b;font-style:italic;margin:6px 0;">[Captura de pantalla adjunta — ver en DY Planner]</p>')
       .replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>')
       .replace(/__([\s\S]+?)__/g, '<u>$1</u>');
   }

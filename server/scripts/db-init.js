@@ -339,6 +339,7 @@ function buildCreateTablesDdl(p) {
       \`id\` INT NOT NULL AUTO_INCREMENT,
       \`solicitud_id\` INT NOT NULL,
       \`novedad_id\` INT DEFAULT NULL,
+      \`es_inline\` TINYINT(1) NOT NULL DEFAULT 0,
       \`nombre_original\` VARCHAR(255) NOT NULL,
       \`nombre_almacenado\` VARCHAR(255) NOT NULL,
       \`mime_type\` VARCHAR(120) NOT NULL,
@@ -937,6 +938,20 @@ async function migrateAutorizadoresSchema(conn, p) {
   );
 }
 
+async function ensureAdjuntosInlineColumn(conn, p) {
+  const tableName = `${p}adjuntos`;
+  const [cols] = await conn.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'es_inline' LIMIT 1`,
+    [tableName]
+  );
+  if (cols.length === 0) {
+    await conn.query(
+      `ALTER TABLE \`${tableName}\` ADD COLUMN \`es_inline\` TINYINT(1) NOT NULL DEFAULT 0 AFTER \`novedad_id\``
+    );
+  }
+}
+
 async function runInit() {
   const prefix = getTablePrefix();
   const pool = getPool();
@@ -954,6 +969,7 @@ async function runInit() {
     await migrateSolicitudClassificationSchema(conn, prefix);
     await migrateUsersExternalColumn(conn, prefix);
     await migrateAutorizadoresSchema(conn, prefix);
+    await ensureAdjuntosInlineColumn(conn, prefix);
     await conn.query('SET FOREIGN_KEY_CHECKS = 1');
 
     for (const trg of buildTriggers(prefix)) {
