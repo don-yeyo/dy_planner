@@ -439,6 +439,19 @@ router.post('/notifications/subscribe', requireAuth, async (req, res, next) => {
   }
 });
 
+router.post('/notifications/unsubscribe', requireAuth, async (req, res, next) => {
+  try {
+    const endpoint = String(req.body?.endpoint || '').trim();
+    if (!endpoint) {
+      return res.status(400).json({ error: 'Endpoint de suscripción Push requerido.' });
+    }
+    const result = await getRepository().deletePushSubscriptionByEndpoint(req.currentUser.email, endpoint);
+    res.json({ ok: true, deleted: result.deleted });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/notifications/test-push', requireAuth, async (req, res, next) => {
   try {
     const result = await sendPushToEmails({

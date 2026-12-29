@@ -3484,6 +3484,17 @@ class MemoryRepository {
     this.push_subscriptions = this.push_subscriptions.filter((p) => p.id !== Number(id));
   }
 
+  async deletePushSubscriptionByEndpoint(email, endpoint) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanEndpoint = String(endpoint || '').trim();
+    if (!cleanEmail || !cleanEndpoint) return { deleted: 0 };
+    const before = this.push_subscriptions.length;
+    this.push_subscriptions = this.push_subscriptions.filter(
+      (p) => !(p.email.toLowerCase() === cleanEmail && p.subscription?.endpoint === cleanEndpoint)
+    );
+    return { deleted: before - this.push_subscriptions.length };
+  }
+
   async listAuditoria(filters = {}, currentUser = null) {
     let items = [...this.auditoria];
     const isSysadmin = Boolean(!currentUser || currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));

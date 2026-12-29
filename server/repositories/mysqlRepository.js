@@ -3290,6 +3290,26 @@ class MysqlRepository {
     await getPool().query(`DELETE FROM ${tbl('push_subscriptions')} WHERE id = ?`, [Number(id)]);
   }
 
+  async deletePushSubscriptionByEndpoint(email, endpoint) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanEndpoint = String(endpoint || '').trim();
+    if (!cleanEmail || !cleanEndpoint) return { deleted: 0 };
+    const [existing] = await getPool().query(
+      `SELECT id, subscription FROM ${tbl('push_subscriptions')} WHERE LOWER(email) = ?`,
+      [cleanEmail]
+    );
+    const ids = existing
+      .filter((row) => parseJsonSafe(row.subscription, {})?.endpoint === cleanEndpoint)
+      .map((row) => row.id);
+    if (ids.length === 0) return { deleted: 0 };
+    const placeholders = ids.map(() => '?').join(',');
+    const [res] = await getPool().query(
+      `DELETE FROM ${tbl('push_subscriptions')} WHERE id IN (${placeholders})`,
+      ids
+    );
+    return { deleted: Number(res?.affectedRows || ids.length) };
+  }
+
   async listAuditoria(filters = {}, currentUser = null) {
     const isSysadmin = Boolean(!currentUser || currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
     const teamFilter = isSysadmin
