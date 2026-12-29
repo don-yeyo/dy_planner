@@ -369,7 +369,13 @@ export function SolicitudDetailPage() {
   const handleAprobar = async (aprobar) => {
     const comentario = await showPrompt({
       title: aprobar ? `Aprobar ${sol.codigo}` : `Rechazar ${sol.codigo}`,
-      message: aprobar ? 'Comentario opcional:' : 'Motivo del rechazo:',
+      message: aprobar ? 'Comentario opcional de aprobación:' : 'Indicá el motivo del rechazo:',
+      notice: aprobar
+        ? 'Este comentario será visible para quien ingresó la solicitud.'
+        : 'Este comentario será visible para quien ingresó la solicitud (y su responsable de área).',
+      placeholder: aprobar ? 'Comentario opcional...' : 'Escribí el motivo del rechazo...',
+      confirmText: aprobar ? 'Aprobar' : 'Rechazar',
+      variant: aprobar ? 'success' : 'danger',
       required: !aprobar
     });
     if (comentario === null) return;
@@ -393,6 +399,11 @@ export function SolicitudDetailPage() {
   const isAgileItem = ['tarea', 'epica', 'subtarea'].includes(sol.nivel_jerarquia);
   const backPath = isAgileItem ? '/backlog' : '/portal';
   const backLabel = isAgileItem ? 'Volver a Backlog y Sprints' : 'Volver a Solicitudes';
+  const canTriaje =
+    isSystemsTeam &&
+    sol.nivel_jerarquia === 'solicitud' &&
+    !sol.estado_es_final &&
+    ['NUEVA', 'PEND_APROBACION'].includes(sol.estado_codigo);
   const myDecidedAutorizador = (sol.autorizadores || []).find(
     (a) => Number(a.usuario_id) === Number(user?.id) && a.estado !== 'pendiente'
   );
@@ -462,10 +473,25 @@ export function SolicitudDetailPage() {
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {isSystemsTeam && sol.nivel_jerarquia === 'solicitud' && !sol.estado_es_final && ['NUEVA', 'PEND_APROBACION'].includes(sol.estado_codigo) && (
-            <button type="button" className="btn btn-success btn-sm" onClick={() => setTriageOpen(true)}>
-              <CheckCircle2 size={15} /> Aprobar e incorporar
-            </button>
+          {canTriaje && (
+            <>
+              <button
+                type="button"
+                className="btn btn-success btn-sm"
+                data-testid="detail-btn-aprobar"
+                onClick={() => setTriageOpen(true)}
+              >
+                <CheckCircle2 size={15} /> Aprobar
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                data-testid="detail-btn-rechazar"
+                onClick={() => handleAprobar(false)}
+              >
+                <X size={15} /> Rechazar
+              </button>
+            </>
           )}
           {isSystemsTeam && (sol.estado_aprobacion === 'rechazada' || sol.estado_codigo === 'RECHAZADA') && (
             <button
@@ -477,12 +503,12 @@ export function SolicitudDetailPage() {
               <RotateCcw size={15} /> Reabrir solicitud
             </button>
           )}
-          {sol.estado_aprobacion === 'pendiente' && (isLeader || isGerencia) && (
+          {sol.estado_aprobacion === 'pendiente' && !canTriaje && (isLeader || isGerencia) && (
             <button type="button" className="btn btn-success btn-sm" onClick={() => handleAprobar(true)}>
               <Check size={15} /> Aprobar
             </button>
           )}
-          {sol.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam || isGerencia) && (
+          {sol.estado_aprobacion === 'pendiente' && !canTriaje && (isLeader || isSystemsTeam || isGerencia) && (
             <button type="button" className="btn btn-danger btn-sm" onClick={() => handleAprobar(false)}>
               <X size={15} /> Rechazar
             </button>

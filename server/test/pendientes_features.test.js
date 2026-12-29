@@ -521,3 +521,71 @@ test('Relaciones visibles en listSolicitudes y getSolicitudById con puede_ver_de
   const detailGab = await repo.getSolicitudById(solOp.id, gab);
   assert.equal(detailGab.relaciones[0].puede_ver_destino, true);
 });
+
+test('Solicitud sin_clasificar es visible para Hardware, Software, Gerencia y Responsable hasta aprobarla en un equipo', async () => {
+  const repo = new MemoryRepository();
+  setRepositoryForTests(repo);
+  const op = { ...(await repo.findUserByEmail('operario@donyeyo.com.ar')), roles: ['solicitante'], es_sysadmin: false, es_gerencia: false, es_equipo_sistemas: false, rol_base: 'solicitante' };
+  const hw = { ...(await repo.findUserByEmail('soporte@donyeyo.com.ar')), roles: ['hardware'], es_sysadmin: false, es_gerencia: false, es_equipo_sistemas: true, equipo_sistemas: 'hardware', rol_base: 'hardware' };
+  const sw = { ...(await repo.findUserByEmail('dev@donyeyo.com.ar')), roles: ['software'], es_sysadmin: false, es_gerencia: false, es_equipo_sistemas: true, equipo_sistemas: 'software', rol_base: 'software' };
+  const ger = { ...(await repo.findUserByEmail('gerencia@donyeyo.com.ar')), roles: ['gerencia'], es_sysadmin: false, es_gerencia: true, es_equipo_sistemas: false, rol_base: 'gerencia' };
+  const resp = { ...(await repo.findUserByEmail('jefe.produccion@donyeyo.com.ar')), roles: ['responsable'], es_sysadmin: false, es_gerencia: false, es_equipo_sistemas: false, es_lider: true, rol_base: 'responsable' };
+
+  const { solicitud } = await repo.createSolicitud({
+    titulo: 'Solicitud externa sin clasificar',
+    descripcion: 'Debe verse por ambos equipos, gerencia y responsable.',
+    nivel_jerarquia: 'solicitud',
+    equipo_sistemas: 'sin_clasificar'
+  }, op);
+  assert.equal(solicitud.equipo_sistemas, 'sin_clasificar');
+
+  // Todos ven la solicitud sin clasificar incluso si se envía filtro de equipo
+  for (const [label, list] of [
+    ['hw filtered', await repo.listSolicitudes({ equipo_sistemas: 'hardware' }, hw)],
+    ['sw filtered', await repo.listSolicitudes({ equipo_sistemas: 'software' }, sw)],
+    ['ger filtered hw', await repo.listSolicitudes({ equipo_sistemas: 'hardware' }, ger)],
+    ['ger all', await repo.listSolicitudes({}, ger)],
+    ['resp', await repo.listSolicitudes({}, resp)]
+  ]) {
+    assert.ok(list.some((s) => s.id === solicitud.id), `Esperaba que ${label} viera la solicitud sin_clasificar`);
+  }
+
+  // En consulta estrictamente ágil (tareas/épicas/sprints), NO se cuela una solicitud sin_clasificar
+  const agileHw = await repo.listSolicitudes({ equipo_sistemas: 'hardware', nivel_jerarquia: 'tarea' }, hw);
+  assert.ok(!agileHw.some((s) => s.id === solicitud.id));
+
+  // Al aprobarla e incorporarla para Hardware, Software deja de verla y Hardware/Gerencia/Responsable sí la ven
+  await repo.approveSolicitudBySystems(solicitud.id, {
+    equipo_sistemas: 'hardware',
+    nivel_jerarquia: 'tarea',
+    comentario: 'Tomada por el equipo Técnico'
+  }, hw);
+
+  assert.ok((await repo.listSolicitudes({ equipo_sistemas: 'hardware' }, hw)).some((s) => s.id === solicitud.id));
+  assert.ok((await repo.listSolicitudes({}, ger)).some((s) => s.id === solicitud.id));
+  assert.ok((await repo.listSolicitudes({}, resp)).some((s) => s.id === solicitud.id));
+  assert.ok(!(await repo.listSolicitudes({}, sw)).some((s) => s.id === solicitud.id));
+  assert.ok(!(await repo.listSolicitudes({ equipo_sistemas: 'software' }, sw)).some((s) => s.id === solicitud.id));
+
+  // Verificar que el comentario de aprobación se registra como público
+  const detail = await repo.getSolicitudById(solicitud.id, op);
+  const aprobNov = detail.novedades.find((n) => n.tipo_novedad === 'aprobacion');
+  assert.ok(aprobNov);
+  assert.equal(aprobNov.visibilidad, 'publica');
+  assert.ok(aprobNov.contenido.includes('Tomada por el equipo Técnico'));
+
+  // Verificar rechazo con motivo público desde una solicitud nueva
+  const { solicitud: sol2 } = await repo.createSolicitud({
+    titulo: 'Solicitud para rechazar',
+    descripcion: 'Caso para probar motivo público de rechazo.',
+    nivel_jerarquia: 'solicitud',
+    equipo_sistemas: 'sin_clasificar'
+  }, op);
+  const rejected = await repo.approveSolicitud(sol2.id, false, 'Fuera de alcance actual', hw);
+  assert.equal(rejected.estado_aprobacion, 'rechazada');
+  const rejDetail = await repo.getSolicitudById(sol2.id, op);
+  const rejNov = rejDetail.novedades.find((n) => n.tipo_novedad === 'aprobacion');
+  assert.ok(rejNov);
+  assert.equal(rejNov.visibilidad, 'publica');
+  assert.ok(rejNov.contenido.includes('Fuera de alcance actual'));
+});

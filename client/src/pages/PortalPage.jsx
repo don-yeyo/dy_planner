@@ -15,7 +15,7 @@ import { CommentThread } from '../components/CommentThread';
 import { formatHumanDateTime, formatCompactDateTime } from '../utils/dates';
 
 export function PortalPage() {
-  const { user, isSystemsTeam, isGerencia, canViewManagement, isLeader, userTeam, activeTeam, refreshProfile } = useAuth();
+  const { user, isSystemsTeam, isGerencia, canViewManagement, canSwitchTeam, isLeader, userTeam, activeTeam, refreshProfile } = useAuth();
   const { showPrompt, showConfirm, showAlert } = useDialog();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -44,7 +44,7 @@ export function PortalPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const teamParam = canViewManagement && activeTeam && activeTeam !== 'todos' ? activeTeam : undefined;
+      const teamParam = canSwitchTeam && activeTeam && activeTeam !== 'todos' ? activeTeam : undefined;
       const params = canViewManagement
         ? {
             estado_id: estadoId || undefined,
@@ -70,7 +70,7 @@ export function PortalPage() {
     } finally {
       setLoading(false);
     }
-  }, [canViewManagement, activeTeam, estadoId, categoria, areaId, asignadoId, catalogos]);
+  }, [canViewManagement, canSwitchTeam, activeTeam, estadoId, categoria, areaId, asignadoId, catalogos]);
 
   useEffect(() => {
     loadData();
@@ -157,7 +157,13 @@ export function PortalPage() {
     e.stopPropagation();
     const comentario = await showPrompt({
       title: aprobar ? `Aprobar ${row.codigo}` : `Rechazar ${row.codigo}`,
-      message: aprobar ? 'Comentario opcional de aprobación:' : 'Indicá el motivo de rechazo:',
+      message: aprobar ? 'Comentario opcional de aprobación:' : 'Indicá el motivo del rechazo:',
+      notice: aprobar
+        ? 'Este comentario será visible para quien ingresó la solicitud.'
+        : 'Este comentario será visible para quien ingresó la solicitud (y su responsable de área).',
+      placeholder: aprobar ? 'Comentario opcional...' : 'Escribí el motivo del rechazo...',
+      confirmText: aprobar ? 'Aprobar' : 'Rechazar',
+      variant: aprobar ? 'success' : 'danger',
       required: !aprobar
     });
     if (comentario === null) return;
@@ -338,7 +344,9 @@ export function PortalPage() {
               <div style={{ fontWeight: 600 }}>{r.titulo}</div>
             )}
             <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-              {r.tipo_nombre} · {r.area_nombre || 'General'}
+              {r.nivel_jerarquia === 'solicitud' && r.equipo_sistemas === 'sin_clasificar'
+                ? `Solicitud sin clasificar · ${r.area_nombre || 'Sin área'}`
+                : `${r.tipo_nombre} · ${r.area_nombre || 'Sin área'}`}
             </div>
             {(r.relaciones || []).length > 0 && (
               <RelacionesList relaciones={r.relaciones} isSystemsTeam={isSystemsTeam} compact />
@@ -357,18 +365,19 @@ export function PortalPage() {
                         e.stopPropagation();
                         setTriageSolicitud(r);
                       }}
-                      title="Aprobar e incorporar al Backlog o Sprint"
+                      title="Aprobar solicitud"
                     >
-                      <CheckCircle2 size={12} /> Incorporar
+                      <CheckCircle2 size={12} /> Aprobar
                     </button>
                     <button
                       type="button"
                       className="btn btn-danger btn-sm"
-                      style={{ padding: '2px 6px', minHeight: 22, fontSize: '0.71rem' }}
+                      style={{ padding: '2px 7px', minHeight: 22, fontSize: '0.71rem' }}
+                      data-testid={`btn-rechazar-${r.id}`}
                       onClick={(e) => handleAprobar(e, r, false)}
                       title="Rechazar solicitud"
                     >
-                      <X size={12} />
+                      <X size={12} /> Rechazar
                     </button>
                   </>
                 )}
@@ -376,22 +385,22 @@ export function PortalPage() {
                   <button
                     type="button"
                     className="btn btn-success btn-sm"
-                    style={{ padding: '2px 6px', minHeight: 22, fontSize: '0.71rem' }}
+                    style={{ padding: '2px 7px', minHeight: 22, fontSize: '0.71rem' }}
                     onClick={(e) => handleAprobar(e, r, true)}
-                    title="Aprobar"
+                    title="Aprobar solicitud"
                   >
-                    <Check size={12} />
+                    <Check size={12} /> Aprobar
                   </button>
                 )}
                 {canRejectPending && !canTriaje && (
                   <button
                     type="button"
                     className="btn btn-danger btn-sm"
-                    style={{ padding: '2px 6px', minHeight: 22, fontSize: '0.71rem' }}
+                    style={{ padding: '2px 7px', minHeight: 22, fontSize: '0.71rem' }}
                     onClick={(e) => handleAprobar(e, r, false)}
-                    title="Rechazar"
+                    title="Rechazar solicitud"
                   >
-                    <X size={12} />
+                    <X size={12} /> Rechazar
                   </button>
                 )}
                 {canReopen && (

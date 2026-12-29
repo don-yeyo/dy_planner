@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { plannerApi } from '../services/api';
+import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { Modal } from './Modal';
 import { PrioritySelect } from './PrioritySelect';
 import { TeamBadge } from './Badges';
 
 export function AprobarSistemasModal({ solicitud, catalogos, onClose, onApproved }) {
+  const { userTeam } = useAuth();
   const { showAlert } = useDialog();
   const [nivel, setNivel] = useState('tarea');
   const [equipoDestino, setEquipoDestino] = useState('software');
@@ -27,7 +29,7 @@ export function AprobarSistemasModal({ solicitud, catalogos, onClose, onApproved
     if (!solicitud) return;
     const initTeam = solicitud.equipo_sistemas && solicitud.equipo_sistemas !== 'sin_clasificar'
       ? solicitud.equipo_sistemas
-      : 'software';
+      : (userTeam || 'software');
     setNivel('tarea');
     setEquipoDestino(initTeam);
     setModalidad(solicitud.modalidad || '');
@@ -47,7 +49,7 @@ export function AprobarSistemasModal({ solicitud, catalogos, onClose, onApproved
       setTareasAbiertas((tarList || []).filter((t) => !t.estado_es_final && t.id !== solicitud.id));
       setSprints((spList || []).filter((sp) => sp.estado !== 'cerrado'));
     });
-  }, [solicitud]);
+  }, [solicitud, userTeam]);
 
   useEffect(() => {
     if (!solicitud || !equipoDestino) return;
@@ -103,7 +105,7 @@ export function AprobarSistemasModal({ solicitud, catalogos, onClose, onApproved
     <Modal
       isOpen={Boolean(solicitud)}
       onClose={onClose}
-      title={`Aprobar e incorporar ${solicitud.codigo}`}
+      title={`Aprobar ${solicitud.codigo}`}
       loading={saving}
     >
       <form onSubmit={handleSubmit} data-testid="aprobar-sistemas-modal">
@@ -249,14 +251,21 @@ export function AprobarSistemasModal({ solicitud, catalogos, onClose, onApproved
         </div>
 
         <div className="form-field">
-          <label className="form-label" htmlFor="triaje-comentario">Comentario (opcional)</label>
+          <label className="form-label" htmlFor="triaje-comentario">Comentario para el solicitante (opcional)</label>
+          <div
+            className="alert-box alert-info"
+            style={{ marginBottom: 6, padding: '6px 10px', fontSize: '0.78rem' }}
+            data-testid="triaje-comentario-visibilidad"
+          >
+            <span>Este comentario será siempre visible para quien ingresó la solicitud (y su responsable de área).</span>
+          </div>
           <textarea
             id="triaje-comentario"
             className="form-control"
             rows={2}
             value={comentario}
             onChange={(e) => setComentario(e.target.value)}
-            placeholder="Nota interna o detalle para el solicitante..."
+            placeholder="Escribí una aclaración o detalle visible para quien ingresó la solicitud..."
           />
         </div>
 
@@ -264,8 +273,8 @@ export function AprobarSistemasModal({ solicitud, catalogos, onClose, onApproved
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
             Cancelar
           </button>
-          <button type="submit" className="btn btn-success" disabled={saving}>
-            <CheckCircle2 size={15} /> {saving ? 'Incorporando...' : 'Aprobar e incorporar'}
+          <button type="submit" className="btn btn-success" disabled={saving} data-testid="triaje-submit-btn">
+            <CheckCircle2 size={15} /> {saving ? 'Aprobando...' : 'Aprobar'}
           </button>
         </div>
       </form>

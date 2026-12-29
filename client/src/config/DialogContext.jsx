@@ -16,7 +16,16 @@ export function DialogProvider({ children }) {
     variant: 'primary',
     confirmText: 'Confirmar'
   });
-  const [promptState, setPromptState] = useState({ isOpen: false, title: '', message: '', placeholder: '', required: false });
+  const [promptState, setPromptState] = useState({
+    isOpen: false,
+    title: '',
+    message: '',
+    notice: '',
+    placeholder: '',
+    confirmText: 'Aceptar',
+    variant: 'primary',
+    required: false
+  });
 
   const resolverRef = useRef(null);
 
@@ -41,10 +50,18 @@ export function DialogProvider({ children }) {
     });
   }, []);
 
-  const showPrompt = useCallback(({ title = 'Ingresar texto', message = '', placeholder = '', required = false }) => {
+  const showPrompt = useCallback(({
+    title = 'Ingresar texto',
+    message = '',
+    notice = '',
+    placeholder = '',
+    confirmText = 'Aceptar',
+    variant = 'primary',
+    required = false
+  }) => {
     return new Promise((resolve) => {
       resolverRef.current = resolve;
-      setPromptState({ isOpen: true, title, message, placeholder, required });
+      setPromptState({ isOpen: true, title, message, notice, placeholder, confirmText, variant, required });
     });
   }, []);
 
@@ -93,7 +110,10 @@ export function DialogProvider({ children }) {
         onSubmit={(val) => closePrompt(val)}
         title={promptState.title}
         message={promptState.message}
+        notice={promptState.notice}
         placeholder={promptState.placeholder}
+        confirmText={promptState.confirmText}
+        variant={promptState.variant}
         required={promptState.required}
       />
     </DialogContext.Provider>

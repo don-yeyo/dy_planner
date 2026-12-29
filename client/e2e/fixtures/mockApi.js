@@ -288,7 +288,7 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       tipo_solicitud_id: 1,
       tipo_nombre: 'Soporte de Software / ERP',
       tipo_categoria: 'software',
-      equipo_sistemas: 'software',
+      equipo_sistemas: 'sin_clasificar',
       area_id: 2,
       area_nombre: 'Producción y Planta',
       estado_id: 1,

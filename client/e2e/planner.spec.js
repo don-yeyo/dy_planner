@@ -660,4 +660,42 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Entendido' }).click();
     await expect(page).toHaveURL(/\/tracking\/\d+/);
   });
+
+  test('Solicitudes sin clasificar: etiqueta clara, botones Aprobar/Rechazar con texto en listado y ficha, y modales sin ambigüedad', async ({ page }) => {
+    await setupMockApi(page, { userRoleMode: 'systems' });
+    await page.goto('/portal');
+    const isMobile = (page.viewportSize()?.width || 1280) <= 768;
+    const scope = isMobile ? page.getByTestId('responsive-mobile-cards') : page.locator('.portal-table');
+
+    await expect(scope).toContainText('Solicitud sin clasificar');
+    const btnAprobar = scope.getByTestId('btn-triaje-2');
+    const btnRechazar = scope.getByTestId('btn-rechazar-2');
+    await expect(btnAprobar).toContainText('Aprobar');
+    await expect(btnAprobar).not.toContainText('Incorporar');
+    await expect(btnRechazar).toContainText('Rechazar');
+
+    // Abrir modal de Aprobar y verificar claridad de visibilidad + botón "Aprobar"
+    await btnAprobar.click();
+    const aprobarModal = page.getByTestId('aprobar-sistemas-modal');
+    await expect(aprobarModal).toBeVisible();
+    await expect(page.getByRole('dialog')).toContainText('Aprobar DY-0002');
+    await expect(aprobarModal.getByTestId('triaje-comentario-visibilidad')).toContainText('visible para quien ingresó la solicitud');
+    await expect(aprobarModal.getByTestId('triaje-submit-btn')).toHaveText(/^\s*Aprobar\s*$/);
+    await aprobarModal.getByRole('button', { name: 'Cancelar' }).click();
+
+    // Abrir modal de Rechazar y verificar aviso de visibilidad + botón rojo "Rechazar"
+    await btnRechazar.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Rechazar DY-0002');
+    await expect(dialog.getByTestId('prompt-modal-notice')).toContainText('visible para quien ingresó la solicitud');
+    const submitRechazar = dialog.getByRole('button', { name: 'Rechazar' });
+    await expect(submitRechazar).toHaveClass(/btn-danger/);
+    await dialog.getByRole('button', { name: 'Cancelar' }).click();
+
+    // Ficha completa: ambos botones Aprobar y Rechazar juntos
+    await page.goto('/solicitudes/2');
+    await expect(page.getByTestId('detail-btn-aprobar')).toContainText('Aprobar');
+    await expect(page.getByTestId('detail-btn-aprobar')).not.toContainText('Incorporar');
+    await expect(page.getByTestId('detail-btn-rechazar')).toContainText('Rechazar');
+  });
 });

@@ -971,22 +971,39 @@ class MysqlRepository {
     if (currentUser) {
       const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
       const isGerencia = Boolean(currentUser.es_gerencia || currentUser.roles?.includes('gerencia'));
+      const isAgileOnlyQuery = Boolean(
+        String(filters.solo_planificables) === '1' ||
+        filters.solo_planificables === true ||
+        ['epica', 'tarea', 'subtarea'].includes(filters.nivel_jerarquia)
+      );
+
       if (isSysadmin || isGerencia) {
-        if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software' || filters.equipo_sistemas === 'sin_clasificar') {
-          clauses.push('s.equipo_sistemas = ?');
-          params.push(filters.equipo_sistemas);
+        if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+          if (isAgileOnlyQuery) {
+            clauses.push('s.equipo_sistemas = ?');
+            params.push(filters.equipo_sistemas);
+          } else {
+            clauses.push("(s.equipo_sistemas = ? OR (s.equipo_sistemas = 'sin_clasificar' AND s.nivel_jerarquia = 'solicitud'))");
+            params.push(filters.equipo_sistemas);
+          }
+        } else if (filters.equipo_sistemas === 'sin_clasificar') {
+          clauses.push("s.equipo_sistemas = 'sin_clasificar'");
         }
       } else if (currentUser.es_equipo_sistemas) {
         const userTeam = currentUser.equipo_sistemas || resolveUserTeam(currentUser.roles) || 'software';
         if (filters.solo_mi_equipo) {
-          clauses.push("(s.equipo_sistemas = ? OR s.equipo_sistemas = 'sin_clasificar')");
+          clauses.push("(s.equipo_sistemas = ? OR (s.equipo_sistemas = 'sin_clasificar' AND s.nivel_jerarquia = 'solicitud'))");
           params.push(userTeam);
         } else {
-          clauses.push("(s.equipo_sistemas = ? OR s.equipo_sistemas = 'sin_clasificar' OR s.solicitante_id = ? OR s.creado_por_id = ?)");
+          clauses.push("(s.equipo_sistemas = ? OR (s.equipo_sistemas = 'sin_clasificar' AND s.nivel_jerarquia = 'solicitud') OR s.solicitante_id = ? OR s.creado_por_id = ?)");
           params.push(userTeam, currentUser.id, currentUser.id);
-          if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software' || filters.equipo_sistemas === 'sin_clasificar') {
-            clauses.push('s.equipo_sistemas = ?');
-            params.push(filters.equipo_sistemas);
+          if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+            if (isAgileOnlyQuery || filters.equipo_sistemas !== userTeam) {
+              clauses.push('s.equipo_sistemas = ?');
+              params.push(filters.equipo_sistemas);
+            }
+          } else if (filters.equipo_sistemas === 'sin_clasificar') {
+            clauses.push("s.equipo_sistemas = 'sin_clasificar'");
           }
         }
       } else {
@@ -994,9 +1011,10 @@ class MysqlRepository {
         const subClauses = [
           's.solicitante_id = ?',
           's.creado_por_id = ?',
-          `EXISTS(SELECT 1 FROM ${tbl('solicitud_seguidores')} ss WHERE ss.solicitud_id = s.id AND ss.usuario_id = ?)`
+          `EXISTS(SELECT 1 FROM ${tbl('solicitud_seguidores')} ss WHERE ss.solicitud_id = s.id AND ss.usuario_id = ?)`,
+          `EXISTS(SELECT 1 FROM ${tbl('solicitud_autorizadores')} sa WHERE sa.solicitud_id = s.id AND sa.usuario_id = ?)`
         ];
-        params.push(currentUser.id, currentUser.id, currentUser.id);
+        params.push(currentUser.id, currentUser.id, currentUser.id, currentUser.id);
         if (subIds.length > 0) {
           subClauses.push(`s.solicitante_id IN (${subIds.map(() => '?').join(',')})`);
           params.push(...subIds);

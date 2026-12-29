@@ -1363,24 +1363,48 @@ class MemoryRepository {
     if (currentUser) {
       const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
       const isGerencia = Boolean(currentUser.es_gerencia || currentUser.roles?.includes('gerencia'));
+      const isAgileOnlyQuery = Boolean(
+        String(filters.solo_planificables) === '1' ||
+        filters.solo_planificables === true ||
+        ['epica', 'tarea', 'subtarea'].includes(filters.nivel_jerarquia)
+      );
+
       if (isSysadmin || isGerencia) {
-        if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software' || filters.equipo_sistemas === 'sin_clasificar') {
-          items = items.filter((s) => (s.equipo_sistemas || 'software') === filters.equipo_sistemas);
+        if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+          if (isAgileOnlyQuery) {
+            items = items.filter((s) => (s.equipo_sistemas || 'software') === filters.equipo_sistemas);
+          } else {
+            items = items.filter(
+              (s) =>
+                (s.equipo_sistemas || 'software') === filters.equipo_sistemas ||
+                (s.equipo_sistemas === 'sin_clasificar' && s.nivel_jerarquia === 'solicitud')
+            );
+          }
+        } else if (filters.equipo_sistemas === 'sin_clasificar') {
+          items = items.filter((s) => s.equipo_sistemas === 'sin_clasificar');
         }
       } else if (currentUser.es_equipo_sistemas) {
         const userTeam = currentUser.equipo_sistemas || resolveUserTeam(currentUser.roles) || 'software';
         if (filters.solo_mi_equipo) {
-          items = items.filter((s) => (s.equipo_sistemas || 'software') === userTeam || s.equipo_sistemas === 'sin_clasificar');
+          items = items.filter(
+            (s) =>
+              (s.equipo_sistemas || 'software') === userTeam ||
+              (s.equipo_sistemas === 'sin_clasificar' && s.nivel_jerarquia === 'solicitud')
+          );
         } else {
           items = items.filter(
             (s) =>
               (s.equipo_sistemas || 'software') === userTeam ||
-              s.equipo_sistemas === 'sin_clasificar' ||
+              (s.equipo_sistemas === 'sin_clasificar' && s.nivel_jerarquia === 'solicitud') ||
               s.solicitante_id === currentUser.id ||
               s.creado_por_id === currentUser.id
           );
-          if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software' || filters.equipo_sistemas === 'sin_clasificar') {
-            items = items.filter((s) => (s.equipo_sistemas || 'software') === filters.equipo_sistemas);
+          if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+            if (isAgileOnlyQuery || filters.equipo_sistemas !== userTeam) {
+              items = items.filter((s) => (s.equipo_sistemas || 'software') === filters.equipo_sistemas);
+            }
+          } else if (filters.equipo_sistemas === 'sin_clasificar') {
+            items = items.filter((s) => s.equipo_sistemas === 'sin_clasificar');
           }
         }
       } else {
@@ -1390,6 +1414,7 @@ class MemoryRepository {
           if (subIds.includes(s.solicitante_id)) return true;
           if (currentUser.es_lider && currentUser.area_id && s.area_id === currentUser.area_id) return true;
           if (this.solicitud_seguidores.some((seg) => seg.solicitud_id === s.id && seg.usuario_id === currentUser.id)) return true;
+          if (this.solicitud_autorizadores.some((sa) => sa.solicitud_id === s.id && sa.usuario_id === currentUser.id)) return true;
           return false;
         });
       }
