@@ -5,7 +5,7 @@ import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { Modal } from './Modal';
-import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge } from './Badges';
+import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge, ModalidadBadge } from './Badges';
 import { PrioritySelect } from './PrioritySelect';
 import { SubtareasChecklist } from './SubtareasChecklist';
 import { UserAvatar } from './UserAvatar';
@@ -28,7 +28,8 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
   const [asignadoId, setAsignadoId] = useState('');
   const [sprintId, setSprintId] = useState('');
   const [epicaId, setEpicaId] = useState('');
-  const [equipoDestino, setEquipoDestino] = useState('software');
+  const [equipoDestino, setEquipoDestino] = useState('sin_clasificar');
+  const [modalidad, setModalidad] = useState('');
   const [saving, setSaving] = useState(false);
 
   const [novContenido, setNovContenido] = useState('');
@@ -57,7 +58,8 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
       setAsignadoId(detail.asignado_a_id ? String(detail.asignado_a_id) : '');
       setSprintId(detail.sprint_id ? String(detail.sprint_id) : '');
       setEpicaId(detail.epica_id ? String(detail.epica_id) : '');
-      setEquipoDestino(detail.equipo_sistemas || 'software');
+      setEquipoDestino(detail.equipo_sistemas || 'sin_clasificar');
+      setModalidad(detail.modalidad || '');
     } catch (err) {
       await showAlert({
         title: 'Error',
@@ -82,6 +84,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
       const payload = {
         titulo: titulo.trim() || sol.titulo,
         equipo_sistemas: equipoDestino,
+        modalidad: modalidad || null,
         asignado_a_id: asignadoId ? Number(asignadoId) : null,
         sprint_id: sprintId ? Number(sprintId) : null,
         ...(sol.nivel_jerarquia === 'tarea' ? { epica_id: epicaId ? Number(epicaId) : null } : {})
@@ -176,6 +179,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               <TeamBadge equipo={sol.equipo_sistemas} />
+              <ModalidadBadge modalidad={sol.modalidad} />
               <NivelBadge nivel={sol.nivel_jerarquia} />
               <EstadoBadge nombre={sol.estado_nombre} color={sol.estado_color} />
               <PriorityBadge value={sol.prioridad_usuario} prefix="Solicitante" />
@@ -240,10 +244,19 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
               </div>
               <div className="form-grid">
                 <div className="form-field">
-                  <label className="form-label">Equipo destino (Derivar)</label>
+                  <label className="form-label">Equipo destino</label>
                   <select className="form-control" value={equipoDestino} onChange={(e) => setEquipoDestino(e.target.value)}>
+                    <option value="sin_clasificar">Sin clasificar</option>
                     <option value="software">Software y Consultoría (Desarrollo)</option>
                     <option value="hardware">Hardware, Redes e Infraestructura (Técnico)</option>
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label className="form-label">Clasificación</label>
+                  <select className="form-control" value={modalidad} onChange={(e) => setModalidad(e.target.value)}>
+                    <option value="">Sin definir</option>
+                    <option value="soporte">Soporte / Ayuda</option>
+                    <option value="proyecto">Proyecto nuevo</option>
                   </select>
                 </div>
                 <div className="form-field">

@@ -857,6 +857,31 @@ async function migrateTeamsAndRolesSchema(conn, p) {
   await conn.query(`DELETE FROM \`${p}roles\` WHERE codigo IN ('helpdesk', 'proyectos')`);
 }
 
+async function migrateSolicitudClassificationSchema(conn, p) {
+  const tableName = `${p}solicitudes`;
+  const [eqCols] = await conn.query(
+    `SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'equipo_sistemas' LIMIT 1`,
+    [tableName]
+  );
+  if (eqCols.length > 0 && !String(eqCols[0].COLUMN_TYPE || '').includes('sin_clasificar')) {
+    await conn.query(
+      `ALTER TABLE \`${tableName}\` MODIFY COLUMN \`equipo_sistemas\` ENUM('sin_clasificar','software','hardware') NOT NULL DEFAULT 'sin_clasificar'`
+    );
+  }
+
+  const [modCols] = await conn.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'modalidad' LIMIT 1`,
+    [tableName]
+  );
+  if (modCols.length === 0) {
+    await conn.query(
+      `ALTER TABLE \`${tableName}\` ADD COLUMN \`modalidad\` ENUM('soporte','proyecto') DEFAULT NULL AFTER \`equipo_sistemas\``
+    );
+  }
+}
+
 async function migrateTiposAndTriggers(conn, p) {
   // Desactivar SUBTAREA como tipo de solicitud (las subtareas se crean como checklist dentro de tareas o desde Backlog/Sprints)
   await conn.query(`UPDATE \`${p}tipos_solicitud\` SET activo = 0 WHERE codigo = 'SUBTAREA'`);
@@ -876,6 +901,7 @@ async function runInit() {
     await migrateObjetivosSchema(conn, prefix);
     await migrateSolicitudesOrderColumn(conn, prefix);
     await migrateTeamsAndRolesSchema(conn, prefix);
+    await migrateSolicitudClassificationSchema(conn, prefix);
     await conn.query('SET FOREIGN_KEY_CHECKS = 1');
 
     for (const trg of buildTriggers(prefix)) {

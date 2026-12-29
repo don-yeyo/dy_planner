@@ -6,6 +6,12 @@ const SYSTEMS_ROLES = ['sysadmin', 'software', 'hardware'];
 const MANAGEMENT_VIEWER_ROLES = ['sysadmin', 'software', 'hardware', 'gerencia'];
 
 const TEAMS_META = {
+  sin_clasificar: {
+    code: 'sin_clasificar',
+    label: 'Sin clasificar',
+    shortLabel: 'Sin clasificar',
+    pluralShort: 'Sin clasificar'
+  },
   software: {
     code: 'software',
     label: 'Software y Consultoría',

@@ -5,6 +5,8 @@ const { getObjetivoEstados, normalizeLegacyEstado } = require('../config/objetiv
 const { normalizeAndValidateUserRoles } = require('../config/roles');
 
 const EQUIPOS_SISTEMAS = ['software', 'hardware'];
+const EQUIPOS_SOLICITUD = ['sin_clasificar', 'software', 'hardware'];
+const MODALIDADES = ['soporte', 'proyecto'];
 
 const NIVELES = ['solicitud', 'epica', 'tarea', 'subtarea'];
 const PRIORIDADES = ['baja', 'media', 'alta', 'critica'];
@@ -36,9 +38,10 @@ const optionalNullableInt = nullableInt.optional();
 const createSolicitudSchema = z.object({
   titulo: z.string().trim().min(3, 'El título debe tener al menos 3 caracteres.').max(255),
   descripcion: z.string().trim().max(20000).optional().default(''),
-  equipo_sistemas: z.enum(EQUIPOS_SISTEMAS).optional(),
+  equipo_sistemas: z.enum(EQUIPOS_SOLICITUD).optional(),
+  modalidad: z.enum(MODALIDADES).nullable().optional(),
   nivel_jerarquia: z.enum(NIVELES).default('solicitud'),
-  tipo_solicitud_id: z.coerce.number().int().positive(),
+  tipo_solicitud_id: z.coerce.number().int().positive().optional(),
   categoria_id: optionalNullableInt,
   area_id: optionalNullableInt,
   area_nombre: z.string().trim().min(2, 'El nombre del área debe tener al menos 2 caracteres.').max(120).nullable().optional(),
@@ -72,7 +75,8 @@ const updateSolicitudSchema = z.object({
   titulo: z.string().trim().min(3).max(255).optional(),
   descripcion: z.string().trim().min(3).optional(),
   nivel_jerarquia: z.enum(NIVELES).optional(),
-  equipo_sistemas: z.enum(EQUIPOS_SISTEMAS).optional(),
+  equipo_sistemas: z.enum(EQUIPOS_SOLICITUD).optional(),
+  modalidad: z.enum(MODALIDADES).nullable().optional(),
   tipo_solicitud_id: z.coerce.number().int().positive().optional(),
   categoria_id: optionalNullableInt,
   area_id: optionalNullableInt,
@@ -104,6 +108,8 @@ const aprobacionSchema = z.object({
 
 const aprobarSistemasSchema = z.object({
   nivel_jerarquia: z.enum(['tarea', 'epica', 'subtarea']).default('tarea'),
+  equipo_sistemas: z.enum(EQUIPOS_SISTEMAS).optional(),
+  modalidad: z.enum(MODALIDADES).nullable().optional(),
   padre_id: optionalNullableInt,
   epica_id: optionalNullableInt,
   sprint_id: optionalNullableInt,

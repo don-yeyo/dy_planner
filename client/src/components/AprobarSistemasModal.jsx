@@ -9,6 +9,8 @@ import { TeamBadge } from './Badges';
 export function AprobarSistemasModal({ solicitud, catalogos, onClose, onApproved }) {
   const { showAlert } = useDialog();
   const [nivel, setNivel] = useState('tarea');
+  const [equipoDestino, setEquipoDestino] = useState('software');
+  const [modalidad, setModalidad] = useState('');
   const [padreId, setPadreId] = useState('');
   const [epicaId, setEpicaId] = useState('');
   const [sprintId, setSprintId] = useState('');
@@ -23,7 +25,12 @@ export function AprobarSistemasModal({ solicitud, catalogos, onClose, onApproved
 
   useEffect(() => {
     if (!solicitud) return;
+    const initTeam = solicitud.equipo_sistemas && solicitud.equipo_sistemas !== 'sin_clasificar'
+      ? solicitud.equipo_sistemas
+      : 'software';
     setNivel('tarea');
+    setEquipoDestino(initTeam);
+    setModalidad(solicitud.modalidad || '');
     setPadreId('');
     setEpicaId(solicitud.epica_id ? String(solicitud.epica_id) : '');
     setSprintId(solicitud.sprint_id ? String(solicitud.sprint_id) : '');
@@ -31,11 +38,10 @@ export function AprobarSistemasModal({ solicitud, catalogos, onClose, onApproved
     setAsignadoId(solicitud.asignado_a_id ? String(solicitud.asignado_a_id) : '');
     setComentario('');
 
-    const team = solicitud.equipo_sistemas || 'software';
     Promise.all([
-      plannerApi.listSolicitudes({ nivel_jerarquia: 'epica', equipo_sistemas: team }).catch(() => []),
-      plannerApi.listSolicitudes({ nivel_jerarquia: 'tarea', equipo_sistemas: team }).catch(() => []),
-      plannerApi.listSprints({ equipo_sistemas: team }).catch(() => [])
+      plannerApi.listSolicitudes({ nivel_jerarquia: 'epica', equipo_sistemas: initTeam }).catch(() => []),
+      plannerApi.listSolicitudes({ nivel_jerarquia: 'tarea', equipo_sistemas: initTeam }).catch(() => []),
+      plannerApi.listSprints({ equipo_sistemas: initTeam }).catch(() => [])
     ]).then(([epList, tarList, spList]) => {
       setEpicas((epList || []).filter((e) => !e.estado_es_final));
       setTareasAbiertas((tarList || []).filter((t) => !t.estado_es_final && t.id !== solicitud.id));
@@ -43,9 +49,22 @@ export function AprobarSistemasModal({ solicitud, catalogos, onClose, onApproved
     });
   }, [solicitud]);
 
+  useEffect(() => {
+    if (!solicitud || !equipoDestino) return;
+    Promise.all([
+      plannerApi.listSolicitudes({ nivel_jerarquia: 'epica', equipo_sistemas: equipoDestino }).catch(() => []),
+      plannerApi.listSolicitudes({ nivel_jerarquia: 'tarea', equipo_sistemas: equipoDestino }).catch(() => []),
+      plannerApi.listSprints({ equipo_sistemas: equipoDestino }).catch(() => [])
+    ]).then(([epList, tarList, spList]) => {
+      setEpicas((epList || []).filter((e) => !e.estado_es_final));
+      setTareasAbiertas((tarList || []).filter((t) => !t.estado_es_final && t.id !== solicitud.id));
+      setSprints((spList || []).filter((sp) => sp.estado !== 'cerrado'));
+    });
+  }, [solicitud, equipoDestino]);
+
   if (!solicitud) return null;
 
-  const team = solicitud.equipo_sistemas || 'software';
+  const team = equipoDestino || (solicitud.equipo_sistemas !== 'sin_clasificar' ? solicitud.equipo_sistemas : 'software');
   const tecnicos = (catalogos?.tecnicos || []).filter((t) => !t.equipo_sistemas || t.equipo_sistemas === team);
 
   const handleSubmit = async (e) => {
@@ -57,6 +76,8 @@ export function AprobarSistemasModal({ solicitud, catalogos, onClose, onApproved
     setSaving(true);
     try {
       const updated = await plannerApi.aprobarSistemas(solicitud.id, {
+        equipo_sistemas: team,
+        modalidad: modalidad || null,
         nivel_jerarquia: nivel,
         padre_id: nivel === 'subtarea' ? Number(padreId) : null,
         epica_id: nivel === 'tarea' && epicaId ? Number(epicaId) : null,
@@ -97,6 +118,39 @@ export function AprobarSistemasModal({ solicitud, catalogos, onClose, onApproved
         </div>
 
         <div className="form-grid" style={{ marginBottom: 12 }}>
+          <div className="form-field">
+            <label className="form-label" htmlFor="triaje-equipo">Equipo destino *</label>
+            <select
+              id="triaje-equipo"
+              className="form-control"
+              value={equipoDestino}
+              onChange={(e) => {
+                setEquipoDestino(e.target.value);
+                setSprintId('');
+                setEpicaId('');
+                setPadreId('');
+              }}
+              required
+            >
+              <option value="software">Software y Consultoría (Desarrollo)</option>
+              <option value="hardware">Hardware, Redes e Infraestructura (Técnico)</option>
+            </select>
+          </div>
+
+          <div className="form-field">
+            <label className="form-label" htmlFor="triaje-modalidad">Clasificación (Soporte / Proyecto)</label>
+            <select
+              id="triaje-modalidad"
+              className="form-control"
+              value={modalidad}
+              onChange={(e) => setModalidad(e.target.value)}
+            >
+              <option value="">Sin definir</option>
+              <option value="soporte">Soporte / Ayuda</option>
+              <option value="proyecto">Proyecto nuevo</option>
+            </select>
+          </div>
+
           <div className="form-field">
             <label className="form-label" htmlFor="triaje-nivel">Convertir en *</label>
             <select

@@ -5,7 +5,7 @@ import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { ResponsiveTable } from '../components/ResponsiveTable';
-import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge } from '../components/Badges';
+import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge, ModalidadBadge } from '../components/Badges';
 import { PrioritySelect } from '../components/PrioritySelect';
 import { AprobarSistemasModal } from '../components/AprobarSistemasModal';
 import { UserAvatar } from '../components/UserAvatar';
@@ -222,12 +222,16 @@ export function PortalPage() {
 
   const handleDerivarEquipo = async (e, row) => {
     e.stopPropagation();
-    const currentTeam = row.equipo_sistemas || 'software';
-    const nextTeam = currentTeam === 'software' ? 'hardware' : 'software';
+    const currentTeam = row.equipo_sistemas || 'sin_clasificar';
+    const nextTeam = currentTeam === 'sin_clasificar'
+      ? (userTeam || 'software')
+      : (currentTeam === 'software' ? 'hardware' : 'software');
     const nextLabel = nextTeam === 'hardware' ? 'Hardware, Redes e Infraestructura (Técnico)' : 'Software y Consultoría (Desarrollo)';
     const ok = await showConfirm({
-      title: `Derivar ${row.codigo}`,
-      message: `¿Derivar esta solicitud al equipo ${nextLabel}? Se quitará del Sprint actual y se limpiará el asignado si pertenece al otro equipo.`
+      title: currentTeam === 'sin_clasificar' ? `Clasificar ${row.codigo}` : `Derivar ${row.codigo}`,
+      message: currentTeam === 'sin_clasificar'
+        ? `¿Asignar esta solicitud al equipo ${nextLabel}?`
+        : `¿Derivar esta solicitud al equipo ${nextLabel}? Se quitará del Sprint actual y se limpiará el asignado si pertenece al otro equipo.`
     });
     if (!ok) return;
     await handleInlinePatch(row.id, { equipo_sistemas: nextTeam });
@@ -392,20 +396,25 @@ export function PortalPage() {
             label: 'Equipo',
             hideMobile: true,
             render: (r) => {
-              const highlightOther = Boolean(userTeam && r.equipo_sistemas && r.equipo_sistemas !== userTeam);
-              if (isSystemsTeam) {
-                return (
-                  <button
-                    type="button"
-                    className="inline-editable-trigger"
-                    title="Clic para derivar al otro equipo"
-                    onClick={(e) => handleDerivarEquipo(e, r)}
-                  >
-                    <TeamBadge equipo={r.equipo_sistemas} highlightOther={highlightOther} />
-                  </button>
-                );
-              }
-              return <TeamBadge equipo={r.equipo_sistemas} highlightOther={false} />;
+              const isUnclassified = !r.equipo_sistemas || r.equipo_sistemas === 'sin_clasificar';
+              const highlightOther = Boolean(!isUnclassified && userTeam && r.equipo_sistemas !== userTeam);
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>
+                  {isSystemsTeam ? (
+                    <button
+                      type="button"
+                      className="inline-editable-trigger"
+                      title={isUnclassified ? 'Clic para clasificar equipo' : 'Clic para derivar al otro equipo'}
+                      onClick={(e) => handleDerivarEquipo(e, r)}
+                    >
+                      <TeamBadge equipo={r.equipo_sistemas} highlightOther={highlightOther} />
+                    </button>
+                  ) : (
+                    <TeamBadge equipo={r.equipo_sistemas} highlightOther={false} />
+                  )}
+                  <ModalidadBadge modalidad={r.modalidad} />
+                </div>
+              );
             }
           }
         ]

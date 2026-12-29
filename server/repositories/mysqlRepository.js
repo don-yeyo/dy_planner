@@ -28,8 +28,11 @@ function defaultDashboardRange() {
 }
 
 function inferEquipoSistemas(tipo, data, currentUser) {
-  if (data?.equipo_sistemas === 'hardware' || data?.equipo_sistemas === 'software') {
+  if (data?.equipo_sistemas === 'hardware' || data?.equipo_sistemas === 'software' || data?.equipo_sistemas === 'sin_clasificar') {
     return data.equipo_sistemas;
+  }
+  if (!currentUser?.es_equipo_sistemas) {
+    return 'sin_clasificar';
   }
   if (tipo && ['hardware', 'infraestructura'].includes(tipo.categoria)) {
     return 'hardware';
@@ -963,19 +966,19 @@ class MysqlRepository {
       const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
       const isGerencia = Boolean(currentUser.es_gerencia || currentUser.roles?.includes('gerencia'));
       if (isSysadmin || isGerencia) {
-        if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+        if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software' || filters.equipo_sistemas === 'sin_clasificar') {
           clauses.push('s.equipo_sistemas = ?');
           params.push(filters.equipo_sistemas);
         }
       } else if (currentUser.es_equipo_sistemas) {
         const userTeam = currentUser.equipo_sistemas || resolveUserTeam(currentUser.roles) || 'software';
         if (filters.solo_mi_equipo) {
-          clauses.push('s.equipo_sistemas = ?');
+          clauses.push("(s.equipo_sistemas = ? OR s.equipo_sistemas = 'sin_clasificar')");
           params.push(userTeam);
         } else {
-          clauses.push('(s.equipo_sistemas = ? OR s.solicitante_id = ? OR s.creado_por_id = ?)');
+          clauses.push("(s.equipo_sistemas = ? OR s.equipo_sistemas = 'sin_clasificar' OR s.solicitante_id = ? OR s.creado_por_id = ?)");
           params.push(userTeam, currentUser.id, currentUser.id);
-          if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+          if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software' || filters.equipo_sistemas === 'sin_clasificar') {
             clauses.push('s.equipo_sistemas = ?');
             params.push(filters.equipo_sistemas);
           }
@@ -1148,7 +1151,16 @@ class MysqlRepository {
     }
 
     const pool = getPool();
-    const [[tipo]] = await pool.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ? LIMIT 1`, [Number(data.tipo_solicitud_id)]);
+    let tipo = null;
+    if (data.tipo_solicitud_id) {
+      const [[found]] = await pool.query(`SELECT * FROM ${tbl('tipos_solicitud')} WHERE id = ? LIMIT 1`, [Number(data.tipo_solicitud_id)]);
+      tipo = found;
+    } else {
+      const [[fallback]] = await pool.query(
+        `SELECT * FROM ${tbl('tipos_solicitud')} WHERE activo = 1 AND codigo NOT IN ('EPICA','TAREA','SUBTAREA') ORDER BY id ASC LIMIT 1`
+      );
+      tipo = fallback;
+    }
     if (!tipo) {
       const err = new Error('Tipo de solicitud inválido.');
       err.statusCode = 400;
@@ -1223,15 +1235,16 @@ class MysqlRepository {
       const tempCode = `TMP-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       const [res] = await conn.query(
         `INSERT INTO ${tbl('solicitudes')}
-           (codigo, equipo_sistemas, nivel_jerarquia, padre_id, epica_id, tipo_solicitud_id, categoria_id, area_id,
+           (codigo, equipo_sistemas, modalidad, nivel_jerarquia, padre_id, epica_id, tipo_solicitud_id, categoria_id, area_id,
             solicitante_id, asignado_a_id, creado_por_id, sprint_id, objetivo_id, workflow_id, estado_id,
             titulo, descripcion, datos_dinamicos_json, prioridad_usuario, prioridad_sistemas, justificacion_prioridad,
             requiere_aprobacion, estado_aprobacion, fecha_necesidad, fecha_limite_sla, estimacion_horas,
             solucion_propuesta, clonada_desde_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           tempCode,
           equipoSistemas,
+          data.modalidad || null,
           nivel,
           data.padre_id || null,
           resolvedEpicaId,
@@ -1303,6 +1316,7 @@ class MysqlRepository {
           const isFollower = segRows.some((seg) => seg.usuario_id === currentUser.id);
           const allowed =
             (hydrated.equipo_sistemas || 'software') === userTeam ||
+            hydrated.equipo_sistemas === 'sin_clasificar' ||
             hydrated.solicitante_id === currentUser.id ||
             hydrated.creado_por_id === currentUser.id ||
             isFollower;
@@ -1466,7 +1480,7 @@ class MysqlRepository {
       const fields = [];
       const values = [];
       const simpleCols = [
-        'titulo', 'descripcion', 'nivel_jerarquia', 'tipo_solicitud_id', 'categoria_id', 'area_id',
+        'titulo', 'descripcion', 'modalidad', 'nivel_jerarquia', 'tipo_solicitud_id', 'categoria_id', 'area_id',
         'padre_id', 'epica_id', 'sprint_id', 'objetivo_id', 'asignado_a_id',
         'estado_id', 'prioridad_usuario', 'prioridad_sistemas', 'justificacion_prioridad',
         'fecha_necesidad', 'estimacion_horas', 'solucion_propuesta', 'resumen_estado', 'orden_kanban', 'orden_backlog'
@@ -1589,11 +1603,24 @@ class MysqlRepository {
     if (!sol) return null;
 
     const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
-    if (!isSysadmin && sol.equipo_sistemas && sol.equipo_sistemas !== currentUser.equipo_sistemas) {
+    if (
+      !isSysadmin &&
+      sol.equipo_sistemas &&
+      sol.equipo_sistemas !== 'sin_clasificar' &&
+      sol.equipo_sistemas !== currentUser.equipo_sistemas
+    ) {
       const err = new Error('Solo podés incorporar solicitudes asignadas a tu equipo de Sistemas.');
       err.statusCode = 403;
       throw err;
     }
+
+    const nextEquipo = payload.equipo_sistemas || (sol.equipo_sistemas !== 'sin_clasificar' ? sol.equipo_sistemas : null);
+    if (!nextEquipo || !['software', 'hardware'].includes(nextEquipo)) {
+      const err = new Error('Debés clasificar el equipo destino (Software o Hardware) antes de incorporar la solicitud.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const nextModalidad = payload.modalidad !== undefined ? payload.modalidad : (sol.modalidad || null);
 
     const nivel = payload.nivel_jerarquia || 'tarea';
     let padreId = null;
@@ -1639,6 +1666,8 @@ class MysqlRepository {
       }
 
       const fields = [
+        'equipo_sistemas = ?',
+        'modalidad = ?',
         'nivel_jerarquia = ?',
         'padre_id = ?',
         'epica_id = ?',
@@ -1648,7 +1677,7 @@ class MysqlRepository {
         'aprobado_por_id = ?',
         'fecha_aprobacion = NOW()'
       ];
-      const vals = [nivel, padreId, epicaId, sprintId, nextEstadoId, currentUser.id];
+      const vals = [nextEquipo, nextModalidad, nivel, padreId, epicaId, sprintId, nextEstadoId, currentUser.id];
       if (payload.prioridad_sistemas !== undefined) {
         fields.push('prioridad_sistemas = ?');
         vals.push(payload.prioridad_sistemas);

@@ -46,6 +46,21 @@ export function AprobacionBadge({ estado }) {
 }
 
 export function TeamBadge({ equipo, highlightOther = false }) {
+  if (!equipo || equipo === 'sin_clasificar') {
+    return (
+      <span
+        className="badge"
+        title="Pendiente de clasificación por el equipo de Sistemas"
+        style={{
+          background: 'rgba(100, 116, 139, 0.16)',
+          color: '#475569',
+          border: '1px dashed #64748b'
+        }}
+      >
+        Sin clasificar
+      </span>
+    );
+  }
   const isHw = equipo === 'hardware';
   const shortLabel = isHw ? 'Técnico' : 'Desarrollo';
   const longLabel = isHw ? 'Hardware, Redes e Infraestructura' : 'Software y Consultoría';
@@ -66,6 +81,24 @@ export function TeamBadge({ equipo, highlightOther = false }) {
       }}
     >
       {highlightOther ? `Otro eq.: ${shortLabel}` : shortLabel}
+    </span>
+  );
+}
+
+export function ModalidadBadge({ modalidad }) {
+  if (!modalidad) return null;
+  const isProyecto = modalidad === 'proyecto';
+  return (
+    <span
+      className="badge"
+      title={isProyecto ? 'Clasificada como Proyecto' : 'Clasificada como Soporte / Ayuda'}
+      style={{
+        background: isProyecto ? 'rgba(124, 58, 237, 0.14)' : 'rgba(16, 185, 129, 0.14)',
+        color: isProyecto ? '#6d28d9' : '#047857',
+        border: `1px solid ${isProyecto ? 'rgba(124, 58, 237, 0.3)' : 'rgba(16, 185, 129, 0.3)'}`
+      }}
+    >
+      {isProyecto ? 'Proyecto' : 'Soporte'}
     </span>
   );
 }

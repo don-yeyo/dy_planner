@@ -257,7 +257,8 @@ CREATE TABLE `pl_objetivo_novedades` (
 CREATE TABLE `pl_solicitudes` (
   `id` INT NOT NULL AUTO_INCREMENT,
   `codigo` VARCHAR(32) NOT NULL,
-  `equipo_sistemas` ENUM('software','hardware') NOT NULL DEFAULT 'software',
+  `equipo_sistemas` ENUM('sin_clasificar','software','hardware') NOT NULL DEFAULT 'sin_clasificar',
+  `modalidad` ENUM('soporte','proyecto') DEFAULT NULL,
   `nivel_jerarquia` ENUM('solicitud','epica','tarea','subtarea') NOT NULL DEFAULT 'solicitud',
   `padre_id` INT DEFAULT NULL,
   `epica_id` INT DEFAULT NULL,

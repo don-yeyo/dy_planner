@@ -16,7 +16,7 @@ import {
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
-import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge } from '../components/Badges';
+import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge, ModalidadBadge } from '../components/Badges';
 import { PrioritySelect } from '../components/PrioritySelect';
 import { SubtareasChecklist } from '../components/SubtareasChecklist';
 import { AprobarSistemasModal } from '../components/AprobarSistemasModal';
@@ -56,7 +56,8 @@ export function SolicitudDetailPage() {
   const [sprintId, setSprintId] = useState('');
   const [epicaId, setEpicaId] = useState('');
   const [epicasList, setEpicasList] = useState([]);
-  const [equipoDestino, setEquipoDestino] = useState('software');
+  const [equipoDestino, setEquipoDestino] = useState('sin_clasificar');
+  const [modalidad, setModalidad] = useState('');
   const [triageOpen, setTriageOpen] = useState(false);
 
   // Edición de comentarios (<= 6hs)
@@ -78,7 +79,8 @@ export function SolicitudDetailPage() {
       setAsignadoId(detail.asignado_a_id ? String(detail.asignado_a_id) : '');
       setSprintId(detail.sprint_id ? String(detail.sprint_id) : '');
       setEpicaId(detail.epica_id ? String(detail.epica_id) : '');
-      setEquipoDestino(detail.equipo_sistemas || 'software');
+      setEquipoDestino(detail.equipo_sistemas || 'sin_clasificar');
+      setModalidad(detail.modalidad || '');
 
       if (isSystemsTeam) {
         const list = await plannerApi.listSolicitudes({ incluir_novedades: '0' });
@@ -114,6 +116,7 @@ export function SolicitudDetailPage() {
     try {
       const updated = await plannerApi.updateSolicitud(sol.id, {
         equipo_sistemas: equipoDestino,
+        modalidad: modalidad || null,
         prioridad_sistemas: prioSistemas || null,
         justificacion_prioridad: justifPrio || null,
         asignado_a_id: asignadoId ? Number(asignadoId) : null,
@@ -123,6 +126,7 @@ export function SolicitudDetailPage() {
       if (updated) {
         setSol((prev) => (prev ? { ...prev, ...updated } : updated));
         setEquipoDestino(updated.equipo_sistemas || 'sin_clasificar');
+        setModalidad(updated.modalidad || '');
         setAsignadoId(updated.asignado_a_id ? String(updated.asignado_a_id) : '');
         setSprintId(updated.sprint_id ? String(updated.sprint_id) : '');
         setEpicaId(updated.epica_id ? String(updated.epica_id) : '');
@@ -300,6 +304,7 @@ export function SolicitudDetailPage() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <h1 className="page-title">{sol.codigo} · {sol.titulo}</h1>
             <TeamBadge equipo={sol.equipo_sistemas} />
+            <ModalidadBadge modalidad={sol.modalidad} />
             <NivelBadge nivel={sol.nivel_jerarquia} />
             <EstadoBadge nombre={sol.estado_nombre} color={sol.estado_color} />
             <PriorityBadge value={sol.prioridad_usuario} prefix="Solicitante" />
@@ -428,10 +433,19 @@ export function SolicitudDetailPage() {
 
               <div className="form-grid">
                 <div className="form-field">
-                  <label className="form-label">Equipo destino (Derivar)</label>
+                  <label className="form-label">Equipo destino</label>
                   <select className="form-control" value={equipoDestino} onChange={(e) => setEquipoDestino(e.target.value)}>
+                    <option value="sin_clasificar">Sin clasificar</option>
                     <option value="software">Software y Consultoría (Desarrollo)</option>
                     <option value="hardware">Hardware, Redes e Infraestructura (Técnico)</option>
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label className="form-label">Clasificación</label>
+                  <select className="form-control" value={modalidad} onChange={(e) => setModalidad(e.target.value)}>
+                    <option value="">Sin definir</option>
+                    <option value="soporte">Soporte / Ayuda</option>
+                    <option value="proyecto">Proyecto nuevo</option>
                   </select>
                 </div>
                 <div className="form-field">

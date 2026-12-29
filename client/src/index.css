@@ -2480,6 +2480,21 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   grid-column: 1 / -1;
 }
 
+/* Fila Título + Prioridad en formulario simple (misma línea en desktop, apilada en mobile) */
+.simple-title-prio-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 768px) {
+  .simple-title-prio-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Grilla alineada de Usuarios en Configuraciones */
 .user-row-card {
   display: grid;

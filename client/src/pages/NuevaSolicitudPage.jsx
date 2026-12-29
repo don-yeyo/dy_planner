@@ -3,106 +3,37 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Send,
   Info,
-  Target,
-  Code2,
-  Cpu,
-  Rocket,
-  LifeBuoy,
-  ArrowRight,
-  ArrowLeft
+  Target
 } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { SmartDynamicFields } from '../components/SmartDynamicFields';
 import { AttachmentUploader } from '../components/AttachmentUploader';
-import { AreaLookup } from '../components/AreaLookup';
 import { PrioritySelect } from '../components/PrioritySelect';
 
 const NON_REQUEST_TIPO_CODES = new Set(['SUBTAREA', 'TAREA', 'EPICA']);
 
-function resolveTipoForSimpleFlow(tipos = [], equipoDestino, modalidad) {
-  if (!tipos.length) return null;
-  if (equipoDestino === 'software' && modalidad === 'soporte') {
-    return tipos.find((t) => t.codigo === 'SOPORTE_SOFTWARE') || tipos.find((t) => t.categoria === 'software') || tipos[0];
-  }
-  if (equipoDestino === 'hardware' && modalidad === 'soporte') {
-    return (
-      tipos.find((t) => t.codigo === 'SOPORTE_HARDWARE') ||
-      tipos.find((t) => t.codigo === 'INFRAESTRUCTURA') ||
-      tipos.find((t) => t.categoria === 'hardware') ||
-      tipos[0]
-    );
-  }
-  if (equipoDestino === 'hardware' && modalidad === 'proyecto') {
-    return (
-      tipos.find((t) => t.codigo === 'INFRAESTRUCTURA') ||
-      tipos.find((t) => t.codigo === 'NUEVO_PROYECTO') ||
-      tipos.find((t) => t.categoria === 'proyecto') ||
-      tipos[0]
-    );
-  }
-  return (
-    tipos.find((t) => t.codigo === 'NUEVO_PROYECTO') ||
-    tipos.find((t) => t.categoria === 'proyecto') ||
-    tipos[0]
-  );
-}
-
-function SolicitudSimpleWizard({ catalogos, user, navigate, showAlert }) {
-  const [paso, setPaso] = useState(1);
-  const [equipoDestino, setEquipoDestino] = useState(null); // 'software' | 'hardware' | null
-  const [modalidad, setModalidad] = useState(null); // 'proyecto' | 'soporte' | null
-
-  const [areaId, setAreaId] = useState('');
-  const [areaNombre, setAreaNombre] = useState('');
+function SolicitudSimpleWizard({ catalogos, navigate, showAlert }) {
   const [prioridad, setPrioridad] = useState('media');
   const [titulo, setTitulo] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [files, setFiles] = useState([]);
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    if (user?.area_id && catalogos?.areas && !areaId && !areaNombre) {
-      const userArea = catalogos.areas.find((a) => String(a.id) === String(user.area_id));
-      if (userArea) {
-        setAreaId(String(userArea.id));
-        setAreaNombre(userArea.nombre);
-      }
-    }
-  }, [user, catalogos, areaId, areaNombre]);
-
-  const canContinue = Boolean(equipoDestino && modalidad);
-
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!areaId && !areaNombre.trim()) {
-      await showAlert({
-        title: 'Área solicitante requerida',
-        message: 'Seleccioná un área o escribí el nombre de tu área.',
-        variant: 'warning'
-      });
-      return;
-    }
-
-    const tipoObj = resolveTipoForSimpleFlow(catalogos.tipos_solicitud, equipoDestino, modalidad);
-    if (!tipoObj) return;
-
+    const defaultTipo = (catalogos?.tipos_solicitud || []).find((t) => !NON_REQUEST_TIPO_CODES.has(t.codigo));
     setSubmitting(true);
     try {
       const { solicitud } = await plannerApi.createSolicitud({
         titulo: titulo.trim(),
         descripcion: descripcion.trim(),
         nivel_jerarquia: 'solicitud',
-        tipo_solicitud_id: Number(tipoObj.id),
-        area_id: areaId ? Number(areaId) : null,
-        area_nombre: !areaId && areaNombre.trim() ? areaNombre.trim() : null,
+        ...(defaultTipo ? { tipo_solicitud_id: Number(defaultTipo.id) } : {}),
         prioridad_usuario: prioridad,
-        equipo_sistemas: equipoDestino,
-        datos_dinamicos_json: {
-          equipo_destino: equipoDestino === 'software' ? 'Software y Consultoría' : 'Hardware, Redes e Infraestructura',
-          tipo_necesidad: modalidad === 'proyecto' ? 'Proyecto nuevo' : 'Soporte / Ayuda'
-        }
+        equipo_sistemas: 'sin_clasificar',
+        modalidad: null
       });
 
       if (files.length > 0) {
@@ -114,7 +45,7 @@ function SolicitudSimpleWizard({ catalogos, user, navigate, showAlert }) {
       await showAlert({
         title: `Solicitud ${solicitud.codigo} registrada`,
         message: solicitud.requiere_aprobacion
-          ? 'Tu solicitud fue enviada para aprobación.'
+          ? 'Tu solicitud fue enviada para aprobación y clasificación.'
           : 'Tu solicitud fue registrada correctamente.',
         variant: 'success'
       });
@@ -130,91 +61,8 @@ function SolicitudSimpleWizard({ catalogos, user, navigate, showAlert }) {
     }
   };
 
-  if (paso === 1) {
-    return (
-      <div className="simple-request-shell" data-testid="simple-request-step1">
-        <div className="page-header">
-          <div>
-            <h1 className="page-title">Nueva Solicitud</h1>
-          </div>
-        </div>
-
-        <div className="card simple-wizard-card">
-          <div className="wizard-section">
-            <div className="wizard-question">1. ¿Para qué equipo es la solicitud?</div>
-            <div className="choice-cards-grid">
-              <button
-                type="button"
-                data-testid="choice-equipo-software"
-                className={`choice-card ${equipoDestino === 'software' ? 'selected' : ''}`}
-                aria-pressed={equipoDestino === 'software'}
-                onClick={() => setEquipoDestino('software')}
-              >
-                <span className="choice-card-icon"><Code2 size={22} /></span>
-                <span className="choice-card-label">Software y Consultoría</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="choice-equipo-hardware"
-                className={`choice-card ${equipoDestino === 'hardware' ? 'selected' : ''}`}
-                aria-pressed={equipoDestino === 'hardware'}
-                onClick={() => setEquipoDestino('hardware')}
-              >
-                <span className="choice-card-icon"><Cpu size={22} /></span>
-                <span className="choice-card-label">Hardware, Redes e Infraestructura</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="wizard-section">
-            <div className="wizard-question">2. ¿Qué tipo de necesidad es?</div>
-            <div className="choice-cards-grid">
-              <button
-                type="button"
-                data-testid="choice-modalidad-proyecto"
-                className={`choice-card ${modalidad === 'proyecto' ? 'selected' : ''}`}
-                aria-pressed={modalidad === 'proyecto'}
-                onClick={() => setModalidad('proyecto')}
-              >
-                <span className="choice-card-icon"><Rocket size={22} /></span>
-                <span className="choice-card-label">Proyecto nuevo</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="choice-modalidad-soporte"
-                className={`choice-card ${modalidad === 'soporte' ? 'selected' : ''}`}
-                aria-pressed={modalidad === 'soporte'}
-                onClick={() => setModalidad('soporte')}
-              >
-                <span className="choice-card-icon"><LifeBuoy size={22} /></span>
-                <span className="choice-card-label">Soporte / Ayuda</span>
-              </button>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 22, gap: 10 }}>
-            <button type="button" className="btn btn-secondary" onClick={() => navigate('/')}>
-              Cancelar
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              data-testid="simple-step1-continue"
-              disabled={!canContinue}
-              onClick={() => setPaso(2)}
-            >
-              Continuar <ArrowRight size={16} />
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="simple-request-shell" data-testid="simple-request-step2">
+    <div className="simple-request-shell" data-testid="simple-request-form">
       <div className="page-header">
         <div>
           <h1 className="page-title">Nueva Solicitud</h1>
@@ -222,61 +70,29 @@ function SolicitudSimpleWizard({ catalogos, user, navigate, showAlert }) {
       </div>
 
       <form className="card simple-wizard-card" onSubmit={handleSubmit}>
-        <div className="simple-selection-bar">
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span className="badge badge-media">
-              {equipoDestino === 'software' ? 'Software y Consultoría' : 'Hardware, Redes e Infraestructura'}
-            </span>
-            <span className="badge badge-muted">
-              {modalidad === 'proyecto' ? 'Proyecto nuevo' : 'Soporte / Ayuda'}
-            </span>
-          </div>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setPaso(1)}
-          >
-            <ArrowLeft size={14} /> Cambiar
-          </button>
-        </div>
-
-        <div className="form-grid" style={{ marginBottom: 14 }}>
+        <div className="simple-title-prio-row">
           <div className="form-field">
-            <label className="form-label" htmlFor="area-lookup-input">Área solicitante *</label>
-            <AreaLookup
-              areas={catalogos.areas || []}
-              areaId={areaId}
-              areaNombre={areaNombre}
-              onChange={({ areaId: nextId, areaNombre: nextName }) => {
-                setAreaId(nextId);
-                setAreaNombre(nextName);
-              }}
+            <label className="form-label" htmlFor="simple-titulo">Título *</label>
+            <input
+              id="simple-titulo"
+              type="text"
+              className="form-control"
+              value={titulo}
+              onChange={(e) => setTitulo(e.target.value)}
+              placeholder="Resumí tu necesidad en una frase"
               required
             />
           </div>
 
           <div className="form-field">
-            <label className="form-label" htmlFor="simple-prioridad">Prioridad *</label>
+            <label className="form-label" htmlFor="simple-prioridad">Prioridad solicitante *</label>
             <PrioritySelect
               id="simple-prioridad"
-              ariaLabel="Prioridad"
+              ariaLabel="Prioridad solicitante"
               value={prioridad}
               onChange={setPrioridad}
             />
           </div>
-        </div>
-
-        <div className="form-field" style={{ marginBottom: 14 }}>
-          <label className="form-label" htmlFor="simple-titulo">Título *</label>
-          <input
-            id="simple-titulo"
-            type="text"
-            className="form-control"
-            value={titulo}
-            onChange={(e) => setTitulo(e.target.value)}
-            placeholder="Resumí tu necesidad en una frase"
-            required
-          />
         </div>
 
         <div className="form-field" style={{ marginBottom: 16 }}>
@@ -284,7 +100,8 @@ function SolicitudSimpleWizard({ catalogos, user, navigate, showAlert }) {
           <textarea
             id="simple-descripcion"
             className="form-control"
-            rows={4}
+            rows={10}
+            style={{ minHeight: 260 }}
             value={descripcion}
             onChange={(e) => setDescripcion(e.target.value)}
             placeholder="Contanos el detalle de lo que necesitás..."
@@ -297,8 +114,8 @@ function SolicitudSimpleWizard({ catalogos, user, navigate, showAlert }) {
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-          <button type="button" className="btn btn-secondary" onClick={() => setPaso(1)}>
-            <ArrowLeft size={15} /> Volver
+          <button type="button" className="btn btn-secondary" onClick={() => navigate('/')}>
+            Cancelar
           </button>
           <button type="submit" className="btn btn-primary" disabled={submitting}>
             <Send size={15} />

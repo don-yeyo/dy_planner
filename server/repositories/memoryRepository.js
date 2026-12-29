@@ -28,8 +28,11 @@ function defaultDashboardRange() {
 }
 
 function inferEquipoSistemas(tipo, data, currentUser) {
-  if (data?.equipo_sistemas === 'hardware' || data?.equipo_sistemas === 'software') {
+  if (data?.equipo_sistemas === 'hardware' || data?.equipo_sistemas === 'software' || data?.equipo_sistemas === 'sin_clasificar') {
     return data.equipo_sistemas;
+  }
+  if (!currentUser?.es_equipo_sistemas) {
+    return 'sin_clasificar';
   }
   if (tipo && ['hardware', 'infraestructura'].includes(tipo.categoria)) {
     return 'hardware';
@@ -1344,21 +1347,22 @@ class MemoryRepository {
       const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
       const isGerencia = Boolean(currentUser.es_gerencia || currentUser.roles?.includes('gerencia'));
       if (isSysadmin || isGerencia) {
-        if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+        if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software' || filters.equipo_sistemas === 'sin_clasificar') {
           items = items.filter((s) => (s.equipo_sistemas || 'software') === filters.equipo_sistemas);
         }
       } else if (currentUser.es_equipo_sistemas) {
         const userTeam = currentUser.equipo_sistemas || resolveUserTeam(currentUser.roles) || 'software';
         if (filters.solo_mi_equipo) {
-          items = items.filter((s) => (s.equipo_sistemas || 'software') === userTeam);
+          items = items.filter((s) => (s.equipo_sistemas || 'software') === userTeam || s.equipo_sistemas === 'sin_clasificar');
         } else {
           items = items.filter(
             (s) =>
               (s.equipo_sistemas || 'software') === userTeam ||
+              s.equipo_sistemas === 'sin_clasificar' ||
               s.solicitante_id === currentUser.id ||
               s.creado_por_id === currentUser.id
           );
-          if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software') {
+          if (filters.equipo_sistemas === 'hardware' || filters.equipo_sistemas === 'software' || filters.equipo_sistemas === 'sin_clasificar') {
             items = items.filter((s) => (s.equipo_sistemas || 'software') === filters.equipo_sistemas);
           }
         }
@@ -1512,7 +1516,9 @@ class MemoryRepository {
       }
     }
 
-    const tipo = this.tipos_solicitud.find((t) => t.id === Number(data.tipo_solicitud_id));
+    const tipo = data.tipo_solicitud_id
+      ? this.tipos_solicitud.find((t) => t.id === Number(data.tipo_solicitud_id))
+      : this.tipos_solicitud.find((t) => t.activo !== false && !['EPICA', 'TAREA', 'SUBTAREA'].includes(t.codigo));
     if (!tipo) {
       const err = new Error('Tipo de solicitud inválido.');
       err.statusCode = 400;
@@ -1586,6 +1592,7 @@ class MemoryRepository {
       id: nextId,
       codigo,
       equipo_sistemas: equipoSistemas,
+      modalidad: data.modalidad || null,
       nivel_jerarquia: nivel,
       padre_id: data.padre_id || null,
       epica_id: resolvedEpicaId,
@@ -1657,6 +1664,7 @@ class MemoryRepository {
           const isFollower = this.solicitud_seguidores.some((seg) => seg.solicitud_id === s.id && seg.usuario_id === currentUser.id);
           const allowed =
             (s.equipo_sistemas || 'software') === userTeam ||
+            s.equipo_sistemas === 'sin_clasificar' ||
             s.solicitante_id === currentUser.id ||
             s.creado_por_id === currentUser.id ||
             isFollower;
@@ -1788,7 +1796,7 @@ class MemoryRepository {
     }
 
     const editableFields = [
-      'titulo', 'descripcion', 'nivel_jerarquia', 'tipo_solicitud_id', 'categoria_id', 'area_id',
+      'titulo', 'descripcion', 'modalidad', 'nivel_jerarquia', 'tipo_solicitud_id', 'categoria_id', 'area_id',
       'padre_id', 'epica_id', 'sprint_id', 'objetivo_id', 'asignado_a_id',
       'prioridad_usuario', 'fecha_necesidad', 'estimacion_horas',
       'solucion_propuesta', 'resumen_estado', 'datos_dinamicos_json', 'orden_kanban', 'orden_backlog'
@@ -1952,11 +1960,24 @@ class MemoryRepository {
     }
 
     const isSysadmin = Boolean(currentUser.es_sysadmin || currentUser.roles?.includes('sysadmin'));
-    if (!isSysadmin && s.equipo_sistemas && s.equipo_sistemas !== currentUser.equipo_sistemas) {
+    if (
+      !isSysadmin &&
+      s.equipo_sistemas &&
+      s.equipo_sistemas !== 'sin_clasificar' &&
+      s.equipo_sistemas !== currentUser.equipo_sistemas
+    ) {
       const err = new Error('Solo podés incorporar solicitudes asignadas a tu equipo de Sistemas.');
       err.statusCode = 403;
       throw err;
     }
+
+    const nextEquipo = payload.equipo_sistemas || (s.equipo_sistemas !== 'sin_clasificar' ? s.equipo_sistemas : null);
+    if (!nextEquipo || !['software', 'hardware'].includes(nextEquipo)) {
+      const err = new Error('Debés clasificar el equipo destino (Software o Hardware) antes de incorporar la solicitud.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const nextModalidad = payload.modalidad !== undefined ? payload.modalidad : (s.modalidad || null);
 
     const nivel = payload.nivel_jerarquia || 'tarea';
     let padreId = null;
@@ -1989,6 +2010,8 @@ class MemoryRepository {
     }
 
     const before = clone(s);
+    s.equipo_sistemas = nextEquipo;
+    s.modalidad = nextModalidad;
     s.nivel_jerarquia = nivel;
     s.padre_id = padreId;
     s.epica_id = epicaId;
