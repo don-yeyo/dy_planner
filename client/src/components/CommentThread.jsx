@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Paperclip, Send, Lock, Download, X, History, Pencil, Check } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
@@ -11,6 +11,12 @@ import { uploadAndReplaceInlineImagesForNovedad } from '../utils/clipboardImage'
 import { hasRichContent, stripHtmlToText } from '../utils/richHtml';
 import { beginLoading, updateLoading, endLoading } from '../services/loadingTracker';
 import { buildAuthorColorMap, getCommentBorderColor } from '../utils/authorColors';
+import {
+  NOVEDAD_TIPO_EVENT,
+  getStoredSystemsNovedadTipo,
+  saveStoredSystemsNovedadTipo,
+  confirmPublicNovedadIfNeeded
+} from '../utils/novedadTipoPrefs';
 
 const SYSTEM_NOV_TYPES = new Set(['sistema', 'cambio_estado', 'aprobacion']);
 const EDIT_WINDOW_MS = 6 * 60 * 60 * 1000;
@@ -42,14 +48,29 @@ export function CommentThread({
   compact = false
 }) {
   const { user } = useAuth();
-  const { showAlert } = useDialog();
+  const { showAlert, showConfirm } = useDialog();
   const fileInputRef = useRef(null);
 
   const [text, setText] = useState('');
   const [inlineImages, setInlineImages] = useState([]);
-  const [tipoNovedad, setTipoNovedad] = useState(isSystemsTeam ? 'respuesta_sistemas' : 'mensaje_usuario');
+  const [tipoNovedad, setTipoNovedad] = useState(() =>
+    isSystemsTeam ? getStoredSystemsNovedadTipo('respuesta_sistemas') : 'mensaje_usuario'
+  );
   const [files, setFiles] = useState([]);
   const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    if (!isSystemsTeam) {
+      setTipoNovedad('mensaje_usuario');
+      return undefined;
+    }
+    setTipoNovedad(getStoredSystemsNovedadTipo('respuesta_sistemas'));
+    const onTipoChanged = (e) => {
+      if (e?.detail) setTipoNovedad(e.detail);
+    };
+    window.addEventListener(NOVEDAD_TIPO_EVENT, onTipoChanged);
+    return () => window.removeEventListener(NOVEDAD_TIPO_EVENT, onTipoChanged);
+  }, [isSystemsTeam]);
 
   const [editingNovId, setEditingNovId] = useState(null);
   const [editingText, setEditingText] = useState('');
@@ -130,6 +151,13 @@ export function CommentThread({
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
     if (!hasComposerContent || sending) return;
+
+    const confirmed = await confirmPublicNovedadIfNeeded({
+      isSystemsTeam,
+      tipoNovedad,
+      showConfirm
+    });
+    if (!confirmed) return;
 
     const hasText = stripHtmlToText(text).length > 0 || /<table\b/i.test(text);
     const hasImgs = inlineImages.length > 0 && /data-inline-key="/i.test(text);
@@ -400,7 +428,11 @@ export function CommentThread({
               <select
                 className="comment-type-select"
                 value={tipoNovedad}
-                onChange={(e) => setTipoNovedad(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setTipoNovedad(val);
+                  saveStoredSystemsNovedadTipo(val);
+                }}
                 aria-label="Tipo de comentario"
               >
                 <option value="respuesta_sistemas">Respuesta (notifica)</option>

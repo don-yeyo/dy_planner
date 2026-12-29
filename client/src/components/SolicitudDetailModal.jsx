@@ -21,6 +21,12 @@ import { beginLoading, updateLoading, endLoading } from '../services/loadingTrac
 import { formatHumanDateTime } from '../utils/dates';
 import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
 import { buildAuthorColorMap, getCommentBorderColor } from '../utils/authorColors';
+import {
+  NOVEDAD_TIPO_EVENT,
+  getStoredSystemsNovedadTipo,
+  saveStoredSystemsNovedadTipo,
+  confirmPublicNovedadIfNeeded
+} from '../utils/novedadTipoPrefs';
 
 export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
   const { user, isSystemsTeam } = useAuth();
@@ -43,7 +49,9 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
 
   const [novContenido, setNovContenido] = useState('');
   const [novInlineImages, setNovInlineImages] = useState([]);
-  const [novTipo, setNovTipo] = useState(isSystemsTeam ? 'avance' : 'mensaje_usuario');
+  const [novTipo, setNovTipo] = useState(() =>
+    isSystemsTeam ? getStoredSystemsNovedadTipo('avance') : 'mensaje_usuario'
+  );
   const [novHoras, setNovHoras] = useState('0');
   const [novExtEmails, setNovExtEmails] = useState('');
   const [sendingNov, setSendingNov] = useState(false);
@@ -90,6 +98,19 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
   useEffect(() => {
     loadDetail();
   }, [loadDetail]);
+
+  useEffect(() => {
+    if (!isSystemsTeam) {
+      setNovTipo('mensaje_usuario');
+      return undefined;
+    }
+    setNovTipo(getStoredSystemsNovedadTipo('avance'));
+    const onTipoChanged = (e) => {
+      if (e?.detail) setNovTipo(e.detail);
+    };
+    window.addEventListener(NOVEDAD_TIPO_EVENT, onTipoChanged);
+    return () => window.removeEventListener(NOVEDAD_TIPO_EVENT, onTipoChanged);
+  }, [isSystemsTeam]);
 
   const handleSaveGestion = async (e) => {
     e.preventDefault();
@@ -145,6 +166,14 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
     const hasText = stripHtmlToText(novContenido).length > 0 || /<table\b/i.test(novContenido);
     const hasImgs = novInlineImages.length > 0 && /data-inline-key="/i.test(novContenido);
     if (!sol || (!hasText && !hasImgs)) return;
+
+    const confirmed = await confirmPublicNovedadIfNeeded({
+      isSystemsTeam,
+      tipoNovedad: novTipo,
+      showConfirm
+    });
+    if (!confirmed) return;
+
     setSendingNov(true);
     const loaderId = beginLoading('Enviando comentario...', { immediate: true });
     try {
@@ -547,7 +576,16 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
 
             <form onSubmit={handleAddNovedad} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <select className="form-control" style={{ maxWidth: 240 }} value={novTipo} onChange={(e) => setNovTipo(e.target.value)}>
+                <select
+                  className="form-control"
+                  style={{ maxWidth: 240 }}
+                  value={novTipo}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNovTipo(val);
+                    if (isSystemsTeam) saveStoredSystemsNovedadTipo(val);
+                  }}
+                >
                   {isSystemsTeam ? (
                     <>
                       <option value="avance">Avance</option>

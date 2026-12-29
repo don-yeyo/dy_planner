@@ -36,6 +36,12 @@ import { formatHumanDateTime } from '../utils/dates';
 import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
 import { beginLoading, updateLoading, endLoading } from '../services/loadingTracker';
 import { buildAuthorColorMap, getCommentBorderColor } from '../utils/authorColors';
+import {
+  NOVEDAD_TIPO_EVENT,
+  getStoredSystemsNovedadTipo,
+  saveStoredSystemsNovedadTipo,
+  confirmPublicNovedadIfNeeded
+} from '../utils/novedadTipoPrefs';
 
 export function SolicitudDetailPage() {
   const { id } = useParams();
@@ -49,7 +55,9 @@ export function SolicitudDetailPage() {
   const [loading, setLoading] = useState(true);
 
   // Novedad form
-  const [tipoNovedad, setTipoNovedad] = useState(isSystemsTeam ? 'respuesta_sistemas' : 'mensaje_usuario');
+  const [tipoNovedad, setTipoNovedad] = useState(() =>
+    isSystemsTeam ? getStoredSystemsNovedadTipo('respuesta_sistemas') : 'mensaje_usuario'
+  );
   const [contenidoNov, setContenidoNov] = useState('');
   const [inlineImagesNov, setInlineImagesNov] = useState([]);
   const [horasNov, setHorasNov] = useState('0');
@@ -119,6 +127,19 @@ export function SolicitudDetailPage() {
   useEffect(() => {
     loadDetail();
   }, [loadDetail]);
+
+  useEffect(() => {
+    if (!isSystemsTeam) {
+      setTipoNovedad('mensaje_usuario');
+      return undefined;
+    }
+    setTipoNovedad(getStoredSystemsNovedadTipo('respuesta_sistemas'));
+    const onTipoChanged = (e) => {
+      if (e?.detail) setTipoNovedad(e.detail);
+    };
+    window.addEventListener(NOVEDAD_TIPO_EVENT, onTipoChanged);
+    return () => window.removeEventListener(NOVEDAD_TIPO_EVENT, onTipoChanged);
+  }, [isSystemsTeam]);
 
   const handleEstadoChange = async (nuevoEstadoId) => {
     try {
@@ -251,6 +272,13 @@ export function SolicitudDetailPage() {
       await showAlert({ title: 'Contenido requerido', message: 'Escribí la novedad, pegá una captura o adjuntá un archivo.', variant: 'warning' });
       return;
     }
+
+    const confirmed = await confirmPublicNovedadIfNeeded({
+      isSystemsTeam,
+      tipoNovedad,
+      showConfirm
+    });
+    if (!confirmed) return;
 
     const loaderId = beginLoading('Enviando comentario...', { immediate: true });
     try {
@@ -822,7 +850,15 @@ export function SolicitudDetailPage() {
             <div className="form-grid" style={{ marginBottom: 10 }}>
               <div className="form-field">
                 <label className="form-label">Tipo de novedad</label>
-                <select className="form-control" value={tipoNovedad} onChange={(e) => setTipoNovedad(e.target.value)}>
+                <select
+                  className="form-control"
+                  value={tipoNovedad}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setTipoNovedad(val);
+                    if (isSystemsTeam) saveStoredSystemsNovedadTipo(val);
+                  }}
+                >
                   {isSystemsTeam ? (
                     <>
                       <option value="respuesta_sistemas">Respuesta al usuario (envía Email)</option>
