@@ -2704,10 +2704,6 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     background: var(--surface);
     gap: 7px;
   }
-
-  .rte-surface {
-    min-height: 200px !important;
-  }
 }
 
 /* Imágenes inline pegadas desde portapapeles y Lightbox */

@@ -290,6 +290,14 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
       const prioBox = await page.locator('#simple-prioridad').boundingBox();
       expect(titleBox && prioBox).toBeTruthy();
       expect(Math.abs(titleBox.y - prioBox.y)).toBeLessThanOrEqual(4);
+    } else {
+      // En mobile, el botón Adjuntar archivos y la toolbar del editor no desbordan la pantalla
+      const viewportWidth = page.viewportSize()?.width || 390;
+      const uploadBox = await page.locator('.attachment-upload-btn').boundingBox();
+      const toolbarBox = await page.locator('.rte-toolbar').boundingBox();
+      expect(uploadBox && toolbarBox).toBeTruthy();
+      expect(uploadBox.x + uploadBox.width).toBeLessThanOrEqual(viewportWidth + 1);
+      expect(toolbarBox.x + toolbarBox.width).toBeLessThanOrEqual(viewportWidth + 1);
     }
 
     // Editor enriquecido con ~3x de altura (>= 250px)
@@ -369,5 +377,34 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(page.getByText('Solo lectura · Gerencia')).toBeVisible();
     await page.getByTestId('kanban-card-1').click();
     await expect(page.getByTestId('solicitud-detail-modal')).toBeVisible();
+  });
+
+  test('Enlace de aprobación ya usado muestra aviso claro de contactar a Sistemas para reabrir el caso', async ({ page }) => {
+    await setupMockApi(page, { userRoleMode: 'solicitante' });
+    await page.route('**/api/aprobaciones-email/verificar*', (route) =>
+      route.fulfill({
+        status: 200,
+        json: {
+          valido: false,
+          expirado: false,
+          usado: true,
+          estado_autorizador: 'aprobada',
+          autorizador: { nombre: 'Jefe de Área', email: 'jefe@donyeyo.com.ar' },
+          solicitud: {
+            id: 1,
+            codigo: 'DY-0001',
+            titulo: 'Solicitud ya aprobada',
+            descripcion: '<p>Detalle</p>',
+            solicitante_nombre: 'Operario',
+            prioridad_usuario: 'media',
+            estado_aprobacion: 'aprobada',
+            modo_aprobacion: 'cualquiera'
+          }
+        }
+      })
+    );
+    await page.goto('/aprobar-email?token=used-tok-1234567890');
+    await expect(page.getByTestId('email-already-decided-notice')).toContainText(/Ya determinaste un estado/i);
+    await expect(page.getByTestId('email-already-decided-notice')).toContainText(/comunicate con el equipo de Sistemas para reabrir/i);
   });
 });

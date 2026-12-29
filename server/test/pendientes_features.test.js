@@ -229,3 +229,115 @@ test('Webhook entrante /api/webhooks/email-reply valida secreto, limpia cita y e
     server.close();
   }
 });
+
+test('sanitizeRichHtml permite <img data-adjunto-id> seguro y descarta src/onerror o img sin data-adjunto-id', () => {
+  const mixed = '<p>Error ERP</p><img data-adjunto-id="15" src="javascript:alert(1)" onerror="alert(1)" alt="Pantalla ERP" /><img src="https://evil.example/x.png" alt="Externa" /><img data-adjunto-id="abc" alt="Invalida" />';
+  const clean = sanitizeRichHtml(mixed);
+  assert.ok(clean.includes('<img data-adjunto-id="15" alt="Pantalla ERP" />'));
+  assert.ok(!clean.includes('javascript:'));
+  assert.ok(!clean.includes('onerror'));
+  assert.ok(!clean.includes('evil.example'));
+  assert.ok(!clean.includes('Invalida'));
+  assert.ok(stripHtmlToText(clean).includes('[Captura adjunta]'));
+});
+
+test('Reapertura de solicitud rechazada por Sistemas (directa y con nueva aprobacion) y 409 para externos ante estado ya decidido', async () => {
+  const repo = new MemoryRepository();
+  setRepositoryForTests(repo);
+  const server = app.listen(0);
+
+  try {
+    const gab = { ...(await repo.findUserByEmail('gabriel@donyeyo.com.ar')), roles: ['software', 'sysadmin'], es_sysadmin: true, es_gerencia: false, es_equipo_sistemas: true, equipo_sistemas: 'software', rol_base: 'software' };
+    const op = { ...(await repo.findUserByEmail('operario@donyeyo.com.ar')), roles: ['solicitante'], es_sysadmin: false, es_gerencia: false, es_equipo_sistemas: false, rol_base: 'solicitante' };
+    const resp = { ...(await repo.findUserByEmail('gerente@donyeyo.com.ar')), roles: ['responsable'], es_sysadmin: false, es_gerencia: false, es_equipo_sistemas: false, es_lider: true, rol_base: 'responsable' };
+
+    const { solicitud: s1 } = await repo.createSolicitud({
+      titulo: 'Caso para rechazar y reabrir',
+      descripcion: 'Detalle de prueba para reapertura.',
+      nivel_jerarquia: 'solicitud'
+    }, op);
+
+    const assigned = await repo.setSolicitudAutorizadores(s1.id, { autorizadores_ids: [4], modo_aprobacion: 'cualquiera' }, gab);
+    const oldToken = assigned.autorizadoresConToken[0].rawToken;
+
+    // Adjunto inline y descarga scoped por token de aprobación
+    const pngBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    const adj = await repo.addAdjunto({
+      solicitud_id: s1.id,
+      es_inline: true,
+      originalName: 'captura.png',
+      nombre_almacenado: 'captura-test.png',
+      mimeType: 'image/png',
+      ext: '.png',
+      size: pngBuf.length,
+      sha256: '0'.repeat(64),
+      storage_driver: 'db',
+      contenido_blob: pngBuf
+    }, op);
+    assert.equal(adj.es_inline, true);
+
+    const imgOk = await request(server, 'GET', `/api/aprobaciones-email/adjunto/${adj.id}?token=${oldToken}`);
+    assert.equal(imgOk.status, 200);
+
+    const imgBadTok = await request(server, 'GET', `/api/aprobaciones-email/adjunto/${adj.id}?token=invalid-token-1234567890`);
+    assert.equal(imgBadTok.status, 404);
+
+    // Autorizador rechaza vía enlace email
+    const rejRes = await request(server, 'POST', '/api/aprobaciones-email/responder', {}, {
+      token: oldToken,
+      accion: 'rechazar',
+      comentario: 'Falta información de costos'
+    });
+    assert.equal(rejRes.status, 200);
+    assert.equal(rejRes.body.estado_aprobacion_solicitud, 'rechazada');
+
+    // Reintento por email devuelve 409 indicando comunicarse con Sistemas para reabrir
+    const retryEmail = await request(server, 'POST', '/api/aprobaciones-email/responder', {}, {
+      token: oldToken,
+      accion: 'aprobar'
+    });
+    assert.equal(retryEmail.status, 409);
+    assert.match(retryEmail.body.error, /comunicate con el equipo de Sistemas para reabrir/i);
+
+    // Reintento por responsable externo vía approveSolicitud devuelve 409 indicando Sistemas
+    await assert.rejects(
+      () => repo.approveSolicitud(s1.id, true, 'Me arrepentí', resp),
+      (err) => err.statusCode === 409 && /comunicate con el equipo de Sistemas para reabrir/i.test(err.message)
+    );
+
+    // Solicitante no puede reabrir (403)
+    await assert.rejects(
+      () => repo.reabrirSolicitud(s1.id, { comentario: 'Intento' }, op),
+      (err) => err.statusCode === 403
+    );
+
+    // Sistemas reabre solicitando nueva aprobación -> resetea autorizadores con nuevo token
+    const reopened1 = await repo.reabrirSolicitud(s1.id, {
+      comentario: 'Ya adjuntaron costos',
+      solicitar_nueva_aprobacion: true
+    }, gab);
+    assert.equal(reopened1.solicitud.estado_aprobacion, 'pendiente');
+    assert.equal(reopened1.solicitud.cerrado_en, null);
+    assert.equal(reopened1.autorizadoresConToken.length, 1);
+    assert.notEqual(reopened1.autorizadoresConToken[0].rawToken, oldToken);
+
+    // No se puede reabrir una solicitud que no está rechazada (400)
+    await assert.rejects(
+      () => repo.reabrirSolicitud(s1.id, {}, gab),
+      (err) => err.statusCode === 400
+    );
+
+    // Rechazar nuevamente y reabrir de forma directa (sin pedir nueva aprobación)
+    await repo.approveSolicitud(s1.id, false, 'Rechazo 2', gab);
+    const reopened2 = await repo.reabrirSolicitud(s1.id, {
+      comentario: 'Se atiende directo',
+      solicitar_nueva_aprobacion: false
+    }, gab);
+    assert.equal(reopened2.solicitud.estado_aprobacion, 'no_requerida');
+    assert.equal(reopened2.solicitud.estado_codigo, 'NUEVA');
+    assert.equal(reopened2.solicitud.cerrado_en, null);
+    assert.equal(reopened2.autorizadoresConToken.length, 0);
+  } finally {
+    server.close();
+  }
+});
