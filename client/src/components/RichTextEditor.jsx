@@ -85,43 +85,47 @@ export function RichTextEditor({
   return (
     <div className="rte-wrapper" data-testid={id ? `${id}-rte` : 'rich-text-editor'}>
       <div className="rte-toolbar" role="toolbar" aria-label="Formato de texto">
-        <button
-          type="button"
-          className="rte-btn"
-          title="Titular"
-          aria-label="Aplicar titular"
-          onClick={() => exec('formatBlock', 'H3')}
-        >
-          <Heading size={14} />
-        </button>
-        <button
-          type="button"
-          className="rte-btn"
-          title="Párrafo normal"
-          aria-label="Aplicar párrafo normal"
-          onClick={() => exec('formatBlock', 'P')}
-        >
-          P
-        </button>
+        <div className="rte-group">
+          <button
+            type="button"
+            className="rte-btn"
+            title="Titular"
+            aria-label="Aplicar titular"
+            onClick={() => exec('formatBlock', 'H3')}
+          >
+            <Heading size={14} />
+          </button>
+          <button
+            type="button"
+            className="rte-btn"
+            title="Párrafo normal"
+            aria-label="Aplicar párrafo normal"
+            onClick={() => exec('formatBlock', 'P')}
+          >
+            P
+          </button>
+        </div>
         <span className="rte-sep" />
-        <button
-          type="button"
-          className="rte-btn"
-          title="Negrita"
-          aria-label="Negrita"
-          onClick={() => exec('bold')}
-        >
-          <Bold size={14} />
-        </button>
-        <button
-          type="button"
-          className="rte-btn"
-          title="Subrayado"
-          aria-label="Subrayado"
-          onClick={() => exec('underline')}
-        >
-          <Underline size={14} />
-        </button>
+        <div className="rte-group">
+          <button
+            type="button"
+            className="rte-btn"
+            title="Negrita"
+            aria-label="Negrita"
+            onClick={() => exec('bold')}
+          >
+            <Bold size={14} />
+          </button>
+          <button
+            type="button"
+            className="rte-btn"
+            title="Subrayado"
+            aria-label="Subrayado"
+            onClick={() => exec('underline')}
+          >
+            <Underline size={14} />
+          </button>
+        </div>
         <span className="rte-sep" />
         <div className="rte-colors" title="Color de texto">
           {SAFE_COLORS.map((c) => (
@@ -140,42 +144,44 @@ export function RichTextEditor({
           ))}
         </div>
         <span className="rte-sep" />
-        <button
-          type="button"
-          className="rte-btn"
-          title="Lista con viñetas"
-          aria-label="Lista con viñetas"
-          onClick={() => exec('insertUnorderedList')}
-        >
-          <List size={14} />
-        </button>
-        <button
-          type="button"
-          className="rte-btn"
-          title="Lista numerada"
-          aria-label="Lista numerada"
-          onClick={() => exec('insertOrderedList')}
-        >
-          <ListOrdered size={14} />
-        </button>
-        <button
-          type="button"
-          className="rte-btn"
-          title="Insertar tabla"
-          aria-label="Insertar tabla"
-          onClick={insertTable}
-        >
-          <Table2 size={14} />
-        </button>
-        <button
-          type="button"
-          className="rte-btn"
-          title="Limpiar formato"
-          aria-label="Limpiar formato"
-          onClick={() => exec('removeFormat')}
-        >
-          <RemoveFormatting size={14} />
-        </button>
+        <div className="rte-group">
+          <button
+            type="button"
+            className="rte-btn"
+            title="Lista con viñetas"
+            aria-label="Lista con viñetas"
+            onClick={() => exec('insertUnorderedList')}
+          >
+            <List size={14} />
+          </button>
+          <button
+            type="button"
+            className="rte-btn"
+            title="Lista numerada"
+            aria-label="Lista numerada"
+            onClick={() => exec('insertOrderedList')}
+          >
+            <ListOrdered size={14} />
+          </button>
+          <button
+            type="button"
+            className="rte-btn"
+            title="Insertar tabla"
+            aria-label="Insertar tabla"
+            onClick={insertTable}
+          >
+            <Table2 size={14} />
+          </button>
+          <button
+            type="button"
+            className="rte-btn"
+            title="Limpiar formato"
+            aria-label="Limpiar formato"
+            onClick={() => exec('removeFormat')}
+          >
+            <RemoveFormatting size={14} />
+          </button>
+        </div>
       </div>
 
       <div

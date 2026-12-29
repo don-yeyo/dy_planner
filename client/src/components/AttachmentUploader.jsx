@@ -43,8 +43,8 @@ export function AttachmentUploader({ files = [], onChange, maxFiles = 5, maxMb =
 
   return (
     <div>
-      <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
-        <Paperclip size={15} /> Adjuntar archivos (fotos, PDF, Office — máx. {maxMb} MB)
+      <label className="btn btn-secondary btn-sm attachment-upload-btn" style={{ cursor: 'pointer' }}>
+        <Paperclip size={15} /> Adjuntar archivos
         <input
           type="file"
           multiple
@@ -53,6 +53,9 @@ export function AttachmentUploader({ files = [], onChange, maxFiles = 5, maxMb =
           onChange={handleSelect}
         />
       </label>
+      <div className="attachment-upload-hint">
+        Fotos, PDF, Office · máx. {maxMb} MB (hasta {maxFiles})
+      </div>
 
       {files.length > 0 && (
         <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -63,17 +66,28 @@ export function AttachmentUploader({ files = [], onChange, maxFiles = 5, maxMb =
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
+                gap: 8,
                 padding: '6px 10px',
                 borderRadius: 10,
                 background: 'var(--surface-hover)',
-                fontSize: '0.84rem'
+                fontSize: '0.84rem',
+                minWidth: 0
               }}
             >
-              <span>{f.name} ({Math.max(1, Math.round(f.size / 1024))} KB)</span>
+              <span
+                style={{
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                {f.name} ({Math.max(1, Math.round(f.size / 1024))} KB)
+              </span>
               <button
                 type="button"
                 className="icon-btn"
-                style={{ width: 30, height: 30 }}
+                style={{ width: 30, height: 30, flexShrink: 0 }}
                 onClick={() => onChange(files.filter((_, i) => i !== idx))}
                 aria-label="Quitar archivo"
               >

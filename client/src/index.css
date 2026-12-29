@@ -2652,9 +2652,61 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   margin-bottom: 0;
 }
 
+.attachment-upload-btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+
+.attachment-upload-hint {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: 6px;
+}
+
+.rte-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: nowrap;
+}
+
 @media (max-width: 768px) {
   .simple-title-prio-row {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .attachment-upload-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .rte-toolbar {
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .rte-sep {
+    display: none;
+  }
+
+  .rte-btn {
+    min-width: 32px;
+    height: 32px;
+  }
+
+  .rte-colors {
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    gap: 7px;
+  }
+
+  .rte-surface {
+    min-height: 200px !important;
   }
 }
 
