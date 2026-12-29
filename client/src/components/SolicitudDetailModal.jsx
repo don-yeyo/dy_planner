@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, Send, Download, Lock, Save, Trash2, X, Pencil, RotateCcw } from 'lucide-react';
 import { plannerApi } from '../services/api';
@@ -14,6 +14,7 @@ import { UserAvatar } from './UserAvatar';
 import { RichTextContent } from './RichTextContent';
 import { formatHumanDateTime } from '../utils/dates';
 import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
+import { buildAuthorColorMap, getCommentBorderColor } from '../utils/authorColors';
 
 export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
   const { user, isSystemsTeam } = useAuth();
@@ -43,6 +44,8 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
   const [editingNovId, setEditingNovId] = useState(null);
   const [editingNovText, setEditingNovText] = useState('');
   const [reabrirOpen, setReabrirOpen] = useState(false);
+
+  const authorColorMap = useMemo(() => buildAuthorColorMap(sol?.novedades || []), [sol?.novedades]);
 
   const loadDetail = useCallback(async ({ silent = false } = {}) => {
     if (!solicitudId) return;
@@ -408,8 +411,13 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
                     !['sistema', 'cambio_estado', 'aprobacion'].includes(nov.tipo_novedad) &&
                     Date.now() - new Date(nov.creado_en).getTime() <= 6 * 60 * 60 * 1000;
                   const edited = nov.actualizado_en && new Date(nov.actualizado_en).getTime() - new Date(nov.creado_en).getTime() > 1500;
+                  const borderColor = getCommentBorderColor(nov, authorColorMap);
                   return (
-                    <div key={nov.id} className={`timeline-item ${nov.visibilidad === 'interna' ? 'internal' : ''}`}>
+                    <div
+                      key={nov.id}
+                      className={`timeline-item ${nov.visibilidad === 'interna' ? 'internal' : ''}`}
+                      style={borderColor ? { borderLeftColor: borderColor } : undefined}
+                    >
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: '0.78rem', marginBottom: 2 }}>
                         <strong>{nov.autor_nombre} · {nov.tipo_novedad.replace(/_/g, ' ')}</strong>
                         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>

@@ -17,6 +17,7 @@ import { useDialog } from '../config/DialogContext';
 import { Modal } from '../components/Modal';
 import { EstadoBadge } from '../components/Badges';
 import { UserAvatar } from '../components/UserAvatar';
+import { buildAuthorColorMap, getCommentBorderColor } from '../utils/authorColors';
 
 const MESES = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -547,17 +548,29 @@ export function ObjetivosPage() {
                         <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', paddingBottom: 6 }}>
                           Aún no hay anotaciones registradas en este objetivo.
                         </div>
-                      ) : (
-                        novedades.map((nov) => (
-                          <div key={nov.id} className="timeline-item" style={{ marginBottom: 6, padding: '8px 10px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', marginBottom: 2 }}>
-                              <strong>{nov.autor_nombre}</strong>
-                              <span style={{ color: 'var(--text-muted)' }}>{nov.creado_en}</span>
+                      ) : (() => {
+                        const objAuthorColors = buildAuthorColorMap(novedades);
+                        return novedades.map((nov) => {
+                          const borderColor = getCommentBorderColor(nov, objAuthorColors);
+                          return (
+                            <div
+                              key={nov.id}
+                              className="timeline-item"
+                              style={{
+                                marginBottom: 6,
+                                padding: '8px 10px',
+                                ...(borderColor ? { borderLeftColor: borderColor } : {})
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', marginBottom: 2 }}>
+                                <strong>{nov.autor_nombre}</strong>
+                                <span style={{ color: 'var(--text-muted)' }}>{nov.creado_en}</span>
+                              </div>
+                              <div style={{ fontSize: '0.82rem', whiteSpace: 'pre-line' }}>{nov.contenido}</div>
                             </div>
-                            <div style={{ fontSize: '0.82rem', whiteSpace: 'pre-line' }}>{nov.contenido}</div>
-                          </div>
-                        ))
-                      )}
+                          );
+                        });
+                      })()}
                     </div>
                   )}
 

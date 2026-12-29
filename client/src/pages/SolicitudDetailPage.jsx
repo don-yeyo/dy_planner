@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   Copy,
@@ -30,6 +30,7 @@ import { RichTextContent } from '../components/RichTextContent';
 import { formatHumanDateTime } from '../utils/dates';
 import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
 import { beginLoading, updateLoading, endLoading } from '../services/loadingTracker';
+import { buildAuthorColorMap, getCommentBorderColor } from '../utils/authorColors';
 
 export function SolicitudDetailPage() {
   const { id } = useParams();
@@ -71,6 +72,8 @@ export function SolicitudDetailPage() {
   const [editingNovId, setEditingNovId] = useState(null);
   const [editingNovText, setEditingNovText] = useState('');
   const [savingNovEdit, setSavingNovEdit] = useState(false);
+
+  const authorColorMap = useMemo(() => buildAuthorColorMap(sol?.novedades || []), [sol?.novedades]);
 
   const loadDetail = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
@@ -676,8 +679,14 @@ export function SolicitudDetailPage() {
             <p style={{ color: 'var(--text-muted)' }}>Aún no hay novedades registradas.</p>
           ) : (
             <div style={{ marginBottom: 18 }}>
-              {sol.novedades.map((nov) => (
-                <div key={nov.id} className={`timeline-item ${nov.visibilidad === 'interna' ? 'internal' : ''}`}>
+              {sol.novedades.map((nov) => {
+                const borderColor = getCommentBorderColor(nov, authorColorMap);
+                return (
+                <div
+                  key={nov.id}
+                  className={`timeline-item ${nov.visibilidad === 'interna' ? 'internal' : ''}`}
+                  style={borderColor ? { borderLeftColor: borderColor } : undefined}
+                >
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
                     <span style={{ fontWeight: 700, fontSize: '0.84rem' }}>
                       {nov.autor_nombre} · {nov.tipo_novedad.replace(/_/g, ' ')}
@@ -736,7 +745,8 @@ export function SolicitudDetailPage() {
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

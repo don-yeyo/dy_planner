@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Bold, Underline, Paperclip, Send, Lock, Download, X, History, Pencil, Check } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
@@ -8,6 +8,7 @@ import { RichTextContent } from './RichTextContent';
 import { InlineAttachmentImage } from './InlineAttachmentImage';
 import { extractClipboardImages, compressClipboardImage } from '../utils/clipboardImage';
 import { beginLoading, updateLoading, endLoading } from '../services/loadingTracker';
+import { buildAuthorColorMap, getCommentBorderColor } from '../utils/authorColors';
 
 const SYSTEM_NOV_TYPES = new Set(['sistema', 'cambio_estado', 'aprobacion']);
 const EDIT_WINDOW_MS = 6 * 60 * 60 * 1000;
@@ -97,6 +98,7 @@ export function CommentThread({
   };
 
   const hiddenCount = Math.max(0, Number(totalCount || 0) - novedades.length);
+  const authorColorMap = useMemo(() => buildAuthorColorMap(novedades), [novedades]);
 
   const handleDownload = async (adj) => {
     try {
@@ -213,10 +215,13 @@ export function CommentThread({
 
       {novedades.length > 0 && (
         <div className="comment-list">
-          {novedades.map((nov) => (
+          {novedades.map((nov) => {
+            const borderColor = getCommentBorderColor(nov, authorColorMap);
+            return (
             <div
               key={nov.id}
               className={`comment-item ${nov.visibilidad === 'interna' ? 'internal' : ''}`}
+              style={borderColor ? { borderLeftColor: borderColor } : undefined}
               data-testid={`comment-item-${nov.id}`}
             >
               <div className="comment-item-header">
@@ -347,7 +352,8 @@ export function CommentThread({
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
