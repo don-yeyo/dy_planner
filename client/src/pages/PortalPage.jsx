@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { PlusCircle, Check, X, Link2, CheckCircle2, RotateCcw } from 'lucide-react';
+import { PlusCircle, Check, X, Link2, CheckCircle2, RotateCcw, Info } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
@@ -14,7 +14,7 @@ import { CommentThread } from '../components/CommentThread';
 import { formatHumanDateTime, formatCompactDateTime } from '../utils/dates';
 
 export function PortalPage() {
-  const { isSystemsTeam, isGerencia, canViewManagement, isLeader, userTeam, activeTeam, refreshProfile } = useAuth();
+  const { user, isSystemsTeam, isGerencia, canViewManagement, isLeader, userTeam, activeTeam, refreshProfile } = useAuth();
   const { showPrompt, showConfirm, showAlert } = useDialog();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -283,9 +283,13 @@ export function PortalPage() {
         const canAreaApprove = r.estado_aprobacion === 'pendiente' && !canTriaje && (isLeader || isGerencia);
         const canRejectPending = r.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam || isGerencia);
         const canReopen = isSystemsTeam && (r.estado_aprobacion === 'rechazada' || r.estado_codigo === 'RECHAZADA');
+        const externalAlreadyDecided =
+          !isSystemsTeam &&
+          ['aprobada', 'rechazada'].includes(r.estado_aprobacion) &&
+          (isLeader || isGerencia || Number(r.aprobado_por_id) === Number(user?.id));
         const showInlineApproval =
           showAprobacionCol &&
-          ((r.estado_aprobacion && r.estado_aprobacion !== 'no_requerida') || canTriaje || canAreaApprove || canRejectPending || canReopen);
+          ((r.estado_aprobacion && r.estado_aprobacion !== 'no_requerida') || canTriaje || canAreaApprove || canRejectPending || canReopen || externalAlreadyDecided);
 
         return (
           <div style={{ minWidth: 165 }}>
@@ -399,6 +403,26 @@ export function PortalPage() {
                     title="Reabrir solicitud rechazada"
                   >
                     <RotateCcw size={12} /> Reabrir
+                  </button>
+                )}
+                {externalAlreadyDecided && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ padding: '2px 7px', minHeight: 22, fontSize: '0.71rem' }}
+                    data-testid={`btn-estado-ya-decidido-${r.id}`}
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      const label = r.estado_aprobacion === 'aprobada' ? 'Aprobada' : 'Rechazada';
+                      await showAlert({
+                        title: 'Estado ya determinado',
+                        message: `Ya determinaste un estado (${label}) para esta solicitud. Si necesitás cambiar tu decisión, comunicate con el equipo de Sistemas para reabrir el caso.`,
+                        variant: 'info'
+                      });
+                    }}
+                    title="Ver aviso sobre cambio de estado"
+                  >
+                    <Info size={12} /> Cambiar
                   </button>
                 )}
               </div>

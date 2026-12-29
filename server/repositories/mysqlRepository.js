@@ -1607,6 +1607,14 @@ class MysqlRepository {
     await withActorConnection(currentUser.email, async (conn) => {
       const [[sol]] = await conn.query(`SELECT * FROM ${tbl('solicitudes')} WHERE id = ? LIMIT 1`, [Number(id)]);
       if (!sol) return;
+      if (!currentUser.es_equipo_sistemas && (sol.estado_aprobacion === 'aprobada' || sol.estado_aprobacion === 'rechazada')) {
+        const estadoLabel = sol.estado_aprobacion === 'aprobada' ? 'Aprobada' : 'Rechazada';
+        const err = new Error(
+          `Ya determinaste un estado (${estadoLabel}) para esta solicitud. Si necesitás cambiarlo, comunicate con el equipo de Sistemas para reabrir el caso.`
+        );
+        err.statusCode = 409;
+        throw err;
+      }
       const targetCode = approved
         ? (sol.nivel_jerarquia === 'solicitud' ? 'NUEVA' : 'ANALISIS')
         : 'RECHAZADA';
@@ -1878,7 +1886,10 @@ class MysqlRepository {
     if (!autRow) return null;
 
     if (autRow.token_usado_en || autRow.estado !== 'pendiente') {
-      const err = new Error('Esta autorización ya fue registrada previamente.');
+      const estadoLabel = autRow.estado === 'aprobada' ? 'Aprobada' : 'Rechazada';
+      const err = new Error(
+        `Ya determinaste un estado (${estadoLabel}) para esta solicitud. Si necesitás cambiarlo, comunicate con el equipo de Sistemas para reabrir el caso.`
+      );
       err.statusCode = 409;
       throw err;
     }
@@ -1894,6 +1905,14 @@ class MysqlRepository {
     await withActorConnection(actorEmail, async (conn) => {
       const [[sol]] = await conn.query(`SELECT * FROM ${tbl('solicitudes')} WHERE id = ? LIMIT 1`, [sid]);
       if (!sol) return;
+      if (sol.estado_aprobacion === 'aprobada' || sol.estado_aprobacion === 'rechazada') {
+        const estadoLabel = sol.estado_aprobacion === 'aprobada' ? 'Aprobada' : 'Rechazada';
+        const err = new Error(
+          `Esta solicitud ya tiene un estado determinado (${estadoLabel}). Si necesitás modificarlo, comunicate con el equipo de Sistemas para reabrir el caso.`
+        );
+        err.statusCode = 409;
+        throw err;
+      }
       const decision = approved ? 'aprobada' : 'rechazada';
       await conn.query(
         `UPDATE ${tbl('solicitud_autorizadores')}

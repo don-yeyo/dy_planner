@@ -1962,6 +1962,15 @@ class MemoryRepository {
       return res?.solicitud || this._hydrateSolicitud(s);
     }
 
+    if (!currentUser.es_equipo_sistemas && (s.estado_aprobacion === 'aprobada' || s.estado_aprobacion === 'rechazada')) {
+      const estadoLabel = s.estado_aprobacion === 'aprobada' ? 'Aprobada' : 'Rechazada';
+      const err = new Error(
+        `Ya determinaste un estado (${estadoLabel}) para esta solicitud. Si necesitás cambiarlo, comunicate con el equipo de Sistemas para reabrir el caso.`
+      );
+      err.statusCode = 409;
+      throw err;
+    }
+
     const before = clone(s);
     s.estado_aprobacion = approved ? 'aprobada' : 'rechazada';
     s.aprobado_por_id = currentUser.id;
@@ -2191,7 +2200,10 @@ class MemoryRepository {
     if (!autRow) return null;
 
     if (autRow.token_usado_en || autRow.estado !== 'pendiente') {
-      const err = new Error('Esta autorización ya fue registrada previamente.');
+      const estadoLabel = autRow.estado === 'aprobada' ? 'Aprobada' : 'Rechazada';
+      const err = new Error(
+        `Ya determinaste un estado (${estadoLabel}) para esta solicitud. Si necesitás cambiarlo, comunicate con el equipo de Sistemas para reabrir el caso.`
+      );
       err.statusCode = 409;
       throw err;
     }
@@ -2204,6 +2216,15 @@ class MemoryRepository {
     const u = this.usuarios.find((item) => item.id === autRow.usuario_id);
     const s = this.solicitudes.find((item) => item.id === autRow.solicitud_id);
     if (!s) return null;
+
+    if (s.estado_aprobacion === 'aprobada' || s.estado_aprobacion === 'rechazada') {
+      const estadoLabel = s.estado_aprobacion === 'aprobada' ? 'Aprobada' : 'Rechazada';
+      const err = new Error(
+        `Esta solicitud ya tiene un estado determinado (${estadoLabel}). Si necesitás modificarlo, comunicate con el equipo de Sistemas para reabrir el caso.`
+      );
+      err.statusCode = 409;
+      throw err;
+    }
 
     autRow.estado = approved ? 'aprobada' : 'rechazada';
     autRow.comentario = comentario || null;

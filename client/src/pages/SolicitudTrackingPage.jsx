@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowLeft, Link2, Download, Check, X } from 'lucide-react';
+import { ArrowLeft, Link2, Download, Check, X, Info } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
@@ -98,6 +98,25 @@ export function SolicitudTrackingPage() {
   const isPendingAutorizador = Boolean(
     sol && (sol.autorizadores || []).some((a) => Number(a.usuario_id) === Number(user?.id) && a.estado === 'pendiente')
   );
+  const myDecidedAutorizador = sol
+    ? (sol.autorizadores || []).find((a) => Number(a.usuario_id) === Number(user?.id) && a.estado !== 'pendiente')
+    : null;
+  const externalAlreadyDecided = Boolean(
+    !isSystemsTeam &&
+    sol &&
+    ['aprobada', 'rechazada'].includes(sol.estado_aprobacion) &&
+    (isLeader || isGerencia || Number(sol.aprobado_por_id) === Number(user?.id) || Boolean(myDecidedAutorizador))
+  );
+  const decidedStateLabel =
+    (myDecidedAutorizador?.estado || sol?.estado_aprobacion) === 'aprobada' ? 'Aprobada' : 'Rechazada';
+
+  const handleAlreadyDecidedAlert = async () => {
+    await showAlert({
+      title: 'Estado ya determinado',
+      message: `Ya determinaste un estado (${decidedStateLabel}) para esta solicitud. Si necesitás cambiar tu decisión, comunicate con el equipo de Sistemas para reabrir el caso.`,
+      variant: 'info'
+    });
+  };
 
   return (
     <div className="tracking-shell" data-testid="tracking-page">
@@ -116,11 +135,30 @@ export function SolicitudTrackingPage() {
               </button>
             </>
           )}
+          {externalAlreadyDecided && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-testid="btn-estado-ya-decidido"
+              onClick={handleAlreadyDecidedAlert}
+            >
+              <Info size={14} /> Cambiar estado
+            </button>
+          )}
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyLink}>
             <Link2 size={14} /> Copiar enlace
           </button>
         </div>
       </div>
+
+      {externalAlreadyDecided && (
+        <div className="alert-box alert-info" data-testid="banner-estado-ya-decidido">
+          <Info size={18} />
+          <span>
+            Ya determinaste un estado (<strong>{decidedStateLabel}</strong>) para esta solicitud. Si necesitás cambiar tu decisión, comunicate con el equipo de Sistemas para reabrir el caso.
+          </span>
+        </div>
+      )}
 
       <div className="card">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>

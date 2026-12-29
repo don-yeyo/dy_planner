@@ -12,7 +12,8 @@ import {
   ArrowLeft,
   CheckCircle2,
   Pencil,
-  RotateCcw
+  RotateCcw,
+  Info
 } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
@@ -303,6 +304,24 @@ export function SolicitudDetailPage() {
   const isAgileItem = ['tarea', 'epica', 'subtarea'].includes(sol.nivel_jerarquia);
   const backPath = isAgileItem ? '/backlog' : '/portal';
   const backLabel = isAgileItem ? 'Volver a Backlog y Sprints' : 'Volver a Solicitudes';
+  const myDecidedAutorizador = (sol.autorizadores || []).find(
+    (a) => Number(a.usuario_id) === Number(user?.id) && a.estado !== 'pendiente'
+  );
+  const externalAlreadyDecided = Boolean(
+    !isSystemsTeam &&
+    ['aprobada', 'rechazada'].includes(sol.estado_aprobacion) &&
+    (isLeader || isGerencia || Number(sol.aprobado_por_id) === Number(user?.id) || Boolean(myDecidedAutorizador))
+  );
+  const decidedStateLabel =
+    (myDecidedAutorizador?.estado || sol.estado_aprobacion) === 'aprobada' ? 'Aprobada' : 'Rechazada';
+
+  const handleAlreadyDecidedAlert = async () => {
+    await showAlert({
+      title: 'Estado ya determinado',
+      message: `Ya determinaste un estado (${decidedStateLabel}) para esta solicitud. Si necesitás cambiar tu decisión, comunicate con el equipo de Sistemas para reabrir el caso.`,
+      variant: 'info'
+    });
+  };
 
   return (
     <div>
@@ -369,6 +388,16 @@ export function SolicitudDetailPage() {
               <X size={15} /> Rechazar
             </button>
           )}
+          {externalAlreadyDecided && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-testid="btn-estado-ya-decidido"
+              onClick={handleAlreadyDecidedAlert}
+            >
+              <Info size={15} /> Cambiar estado
+            </button>
+          )}
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyTrackingLink}>
             <Link2 size={15} /> Copiar enlace tracking
           </button>
@@ -396,6 +425,14 @@ export function SolicitudDetailPage() {
       </div>
 
       <div className="grid-2" style={{ alignItems: 'start' }}>
+        {externalAlreadyDecided && (
+          <div className="alert-box alert-info" style={{ gridColumn: '1 / -1' }} data-testid="banner-estado-ya-decidido">
+            <Info size={18} />
+            <span>
+              Ya determinaste un estado (<strong>{decidedStateLabel}</strong>) para esta solicitud. Si necesitás cambiar tu decisión, comunicate con el equipo de Sistemas para reabrir el caso.
+            </span>
+          </div>
+        )}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="card">
             <h3 style={{ marginTop: 0 }}>Detalle de la Solicitud</h3>

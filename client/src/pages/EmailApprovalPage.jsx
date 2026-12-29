@@ -126,14 +126,14 @@ export function EmailApprovalPage() {
             </div>
 
             {!info.valido ? (
-              <div className="alert-box alert-info">
+              <div className="alert-box alert-info" data-testid="email-already-decided-notice">
                 <AlertTriangle size={18} />
                 <span>
                   {info.usado
-                    ? `Este enlace ya fue utilizado (tu respuesta: ${info.estado_autorizador}).`
+                    ? `Ya determinaste un estado (${info.estado_autorizador === 'aprobada' ? 'Aprobada' : 'Rechazada'}) para esta solicitud. Si cambiaste de opinión y necesitás modificarlo, comunicate con el equipo de Sistemas para reabrir el caso.`
                     : info.expirado
                       ? 'Este enlace de autorización expiró. Solicitá al equipo de Sistemas que reenvíe la notificación.'
-                      : `Esta solicitud ya no está pendiente de aprobación (estado actual: ${info.solicitud?.estado_aprobacion}).`}
+                      : `Esta solicitud ya tiene un estado determinado (${info.solicitud?.estado_aprobacion === 'aprobada' ? 'Aprobada' : info.solicitud?.estado_aprobacion === 'rechazada' ? 'Rechazada' : info.solicitud?.estado_aprobacion}). Si necesitás modificarlo, comunicate con el equipo de Sistemas para reabrir el caso.`}
                 </span>
               </div>
             ) : (
