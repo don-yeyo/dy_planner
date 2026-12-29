@@ -19,6 +19,7 @@ import { useDialog } from '../config/DialogContext';
 import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge, ModalidadBadge } from '../components/Badges';
 import { PrioritySelect } from '../components/PrioritySelect';
 import { SubtareasChecklist } from '../components/SubtareasChecklist';
+import { AutorizadoresPanel } from '../components/AutorizadoresPanel';
 import { AprobarSistemasModal } from '../components/AprobarSistemasModal';
 import { AttachmentUploader } from '../components/AttachmentUploader';
 import { Modal } from '../components/Modal';
@@ -504,6 +505,20 @@ export function SolicitudDetailPage() {
                   Guardar gestión
                 </button>
               </div>
+            </div>
+          )}
+
+          {sol.nivel_jerarquia === 'solicitud' && (
+            <div className="card">
+              <AutorizadoresPanel
+                solicitud={sol}
+                catalogos={catalogos}
+                canEdit={isSystemsTeam}
+                onUpdated={(updatedSol) => {
+                  if (updatedSol) setSol(updatedSol);
+                  loadDetail({ silent: true });
+                }}
+              />
             </div>
           )}
 

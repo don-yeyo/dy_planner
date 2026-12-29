@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const { getPool, withActorConnection, pingDatabase } = require('../config/db');
 const { tbl } = require('../config/tables');
 const {
@@ -533,18 +534,17 @@ class MysqlRepository {
       );
       return Number(row?.cnt || 0);
     }
-    if (!currentUser.es_lider) return 0;
-
     const subIds = await this.getSubordinateIdsForLeader(currentUser.id);
     const scopeClauses = [
-      `EXISTS(SELECT 1 FROM ${tbl('solicitud_seguidores')} ss WHERE ss.solicitud_id = s.id AND ss.usuario_id = ?)`
+      `EXISTS(SELECT 1 FROM ${tbl('solicitud_seguidores')} ss WHERE ss.solicitud_id = s.id AND ss.usuario_id = ?)`,
+      `EXISTS(SELECT 1 FROM ${tbl('solicitud_autorizadores')} sa WHERE sa.solicitud_id = s.id AND sa.usuario_id = ? AND sa.estado = 'pendiente')`
     ];
-    const params = [Number(currentUser.id)];
-    if (subIds.length > 0) {
+    const params = [Number(currentUser.id), Number(currentUser.id)];
+    if (currentUser.es_lider && subIds.length > 0) {
       scopeClauses.push(`s.solicitante_id IN (${subIds.map(() => '?').join(',')})`);
       params.push(...subIds);
     }
-    if (currentUser.area_id) {
+    if (currentUser.es_lider && currentUser.area_id) {
       scopeClauses.push('s.area_id = ?');
       params.push(Number(currentUser.area_id));
     }
@@ -1396,6 +1396,17 @@ class MysqlRepository {
         );
     const [transiciones] = await transQuery;
 
+    const [autorizadores] = await pool.query(
+      `SELECT sa.id, sa.solicitud_id, sa.usuario_id, sa.estado, sa.comentario,
+              sa.token_expira_en, sa.token_usado_en, sa.respondido_en, sa.asignado_por_id, sa.creado_en,
+              u.nombre, u.email, u.es_externo
+       FROM ${tbl('solicitud_autorizadores')} sa
+       INNER JOIN ${tbl('usuarios')} u ON u.id = sa.usuario_id
+       WHERE sa.solicitud_id = ?
+       ORDER BY sa.id ASC`,
+      [hydrated.id]
+    );
+
     return {
       ...hydrated,
       subtareas,
@@ -1403,6 +1414,7 @@ class MysqlRepository {
       novedades: novs.map((n) => ({ ...n, adjuntos: adjuntos.filter((a) => a.novedad_id === n.id) })),
       adjuntos,
       seguidores: segRows,
+      autorizadores: autorizadores.map((a) => ({ ...a, es_externo: Boolean(a.es_externo) })),
       transiciones_permitidas: transiciones
     };
   }
@@ -1549,16 +1561,33 @@ class MysqlRepository {
   }
 
   async approveSolicitud(id, approved, comentario, currentUser) {
+    const pool = getPool();
+    const [[isAssignedAut]] = await pool.query(
+      `SELECT id FROM ${tbl('solicitud_autorizadores')} WHERE solicitud_id = ? AND usuario_id = ? LIMIT 1`,
+      [Number(id), Number(currentUser.id)]
+    );
     const canApprove =
       currentUser.roles.includes('sysadmin') ||
       currentUser.es_gerencia ||
       currentUser.roles.includes('gerencia') ||
       currentUser.es_equipo_sistemas ||
-      currentUser.es_lider;
+      currentUser.es_lider ||
+      Boolean(isAssignedAut);
     if (!canApprove) {
-      const err = new Error('Solo Responsables, Gerencia o equipos de Sistemas pueden aprobar o rechazar solicitudes.');
+      const err = new Error('Solo Responsables, Autorizadores designados, Gerencia o equipos de Sistemas pueden aprobar o rechazar solicitudes.');
       err.statusCode = 403;
       throw err;
+    }
+
+    if (isAssignedAut) {
+      const res = await this.respondAutorizadorDecision({
+        solicitudId: Number(id),
+        usuarioId: Number(currentUser.id),
+        approved,
+        comentario,
+        actorUser: currentUser
+      });
+      return res?.solicitud || this.getSolicitudById(id, currentUser);
     }
 
     await withActorConnection(currentUser.email, async (conn) => {
@@ -1593,6 +1622,221 @@ class MysqlRepository {
 
     const [updated] = await this._fetchHydratedSolicitudes('s.id = ?', [Number(id)]);
     return updated;
+  }
+
+  async setSolicitudAutorizadores(solicitudId, { autorizadores_ids = [], modo_aprobacion = 'cualquiera' }, currentUser) {
+    if (!currentUser?.es_equipo_sistemas) {
+      const err = new Error('Solo el equipo de Sistemas puede asignar autorizadores.');
+      err.statusCode = 403;
+      throw err;
+    }
+    const sid = Number(solicitudId);
+    const uniqueIds = Array.from(new Set(autorizadores_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)));
+    const ttlDays = Math.max(1, Number(process.env.APPROVAL_TOKEN_TTL_DAYS || 7));
+    const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000);
+    const autorizadoresConToken = [];
+
+    await withActorConnection(currentUser.email, async (conn) => {
+      const [[sol]] = await conn.query(`SELECT * FROM ${tbl('solicitudes')} WHERE id = ? LIMIT 1`, [sid]);
+      if (!sol) {
+        const err = new Error('Solicitud no encontrada.');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      await conn.query(`DELETE FROM ${tbl('solicitud_autorizadores')} WHERE solicitud_id = ?`, [sid]);
+
+      if (uniqueIds.length === 0) {
+        const [[currEst]] = await conn.query(`SELECT codigo FROM ${tbl('workflow_estados')} WHERE id = ? LIMIT 1`, [sol.estado_id]);
+        const [[nuevaEst]] = await conn.query(`SELECT id FROM ${tbl('workflow_estados')} WHERE workflow_id = ? AND codigo = 'NUEVA' LIMIT 1`, [sol.workflow_id]);
+        const nextEstId = currEst?.codigo === 'PEND_APROBACION' && nuevaEst ? nuevaEst.id : sol.estado_id;
+        await conn.query(
+          `UPDATE ${tbl('solicitudes')} SET requiere_aprobacion = 0, estado_aprobacion = 'no_requerida', modo_aprobacion = ?, estado_id = ? WHERE id = ?`,
+          [modo_aprobacion, nextEstId, sid]
+        );
+        await conn.query(
+          `INSERT INTO ${tbl('novedades')} (solicitud_id, tipo_novedad, visibilidad, autor_id, contenido, horas_hombre)
+           VALUES (?, 'sistema', 'publica', ?, 'Sistemas eliminó los autorizadores requeridos. La solicitud no requiere autorización externa.', 0)`,
+          [sid, currentUser.id]
+        );
+        return;
+      }
+
+      const [users] = await conn.query(
+        `SELECT id, nombre, email, es_externo FROM ${tbl('usuarios')} WHERE id IN (${uniqueIds.map(() => '?').join(',')}) AND activo = 1`,
+        uniqueIds
+      );
+      for (const u of users) {
+        const rawToken = crypto.randomBytes(32).toString('hex');
+        const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+        await conn.query(
+          `INSERT INTO ${tbl('solicitud_autorizadores')}
+             (solicitud_id, usuario_id, estado, token_hash, token_expira_en, asignado_por_id)
+           VALUES (?, ?, 'pendiente', ?, ?, ?)`,
+          [sid, u.id, tokenHash, expiresAt, currentUser.id]
+        );
+        await conn.query(
+          `INSERT IGNORE INTO ${tbl('solicitud_seguidores')} (solicitud_id, usuario_id, motivo) VALUES (?, ?, 'aprobador')`,
+          [sid, u.id]
+        );
+        autorizadoresConToken.push({
+          usuario_id: u.id,
+          nombre: u.nombre,
+          email: u.email,
+          es_externo: Boolean(u.es_externo),
+          rawToken
+        });
+      }
+
+      const [[currEst]] = await conn.query(`SELECT codigo FROM ${tbl('workflow_estados')} WHERE id = ? LIMIT 1`, [sol.estado_id]);
+      const [[pendEst]] = await conn.query(`SELECT id FROM ${tbl('workflow_estados')} WHERE workflow_id = ? AND codigo = 'PEND_APROBACION' LIMIT 1`, [sol.workflow_id]);
+      const nextEstId = currEst?.codigo === 'NUEVA' && pendEst ? pendEst.id : sol.estado_id;
+      await conn.query(
+        `UPDATE ${tbl('solicitudes')} SET requiere_aprobacion = 1, estado_aprobacion = 'pendiente', modo_aprobacion = ?, estado_id = ? WHERE id = ?`,
+        [modo_aprobacion, nextEstId, sid]
+      );
+      const modoLabel = modo_aprobacion === 'todos' ? 'todos deben aprobar' : 'al menos uno debe aprobar';
+      await conn.query(
+        `INSERT INTO ${tbl('novedades')} (solicitud_id, tipo_novedad, visibilidad, autor_id, contenido, horas_hombre)
+         VALUES (?, 'sistema', 'publica', ?, ?, 0)`,
+        [
+          sid,
+          currentUser.id,
+          `Sistemas asignó autorizadores (${modoLabel}): **${autorizadoresConToken.map((a) => a.nombre).join(', ')}**.`
+        ]
+      );
+    }, { transactional: true });
+
+    const solicitud = await this.getSolicitudById(sid, currentUser);
+    return { solicitud, autorizadoresConToken };
+  }
+
+  async getAutorizadorByToken(rawToken) {
+    const tokenHash = crypto.createHash('sha256').update(String(rawToken || '')).digest('hex');
+    const pool = getPool();
+    const [[row]] = await pool.query(
+      `SELECT sa.*, u.nombre, u.email, u.es_externo
+       FROM ${tbl('solicitud_autorizadores')} sa
+       INNER JOIN ${tbl('usuarios')} u ON u.id = sa.usuario_id
+       WHERE sa.token_hash = ? LIMIT 1`,
+      [tokenHash]
+    );
+    if (!row) return null;
+    const [solicitud] = await this._fetchHydratedSolicitudes('s.id = ?', [row.solicitud_id]);
+    if (!solicitud) return null;
+    return {
+      autorizador: { ...row, es_externo: Boolean(row.es_externo) },
+      solicitud,
+      usado: Boolean(row.token_usado_en) || row.estado !== 'pendiente',
+      expirado: Boolean(row.token_expira_en && new Date(row.token_expira_en).getTime() < Date.now())
+    };
+  }
+
+  async respondAutorizadorDecision({ solicitudId = null, usuarioId = null, token = null, approved, comentario = '', actorUser = null }) {
+    const pool = getPool();
+    let autRow = null;
+    if (token) {
+      const tokenHash = crypto.createHash('sha256').update(String(token)).digest('hex');
+      const [[found]] = await pool.query(
+        `SELECT sa.*, u.nombre, u.email FROM ${tbl('solicitud_autorizadores')} sa
+         INNER JOIN ${tbl('usuarios')} u ON u.id = sa.usuario_id
+         WHERE sa.token_hash = ? LIMIT 1`,
+        [tokenHash]
+      );
+      autRow = found;
+    } else if (solicitudId && usuarioId) {
+      const [[found]] = await pool.query(
+        `SELECT sa.*, u.nombre, u.email FROM ${tbl('solicitud_autorizadores')} sa
+         INNER JOIN ${tbl('usuarios')} u ON u.id = sa.usuario_id
+         WHERE sa.solicitud_id = ? AND sa.usuario_id = ? LIMIT 1`,
+        [Number(solicitudId), Number(usuarioId)]
+      );
+      autRow = found;
+    }
+    if (!autRow) return null;
+
+    if (autRow.token_usado_en || autRow.estado !== 'pendiente') {
+      const err = new Error('Esta autorización ya fue registrada previamente.');
+      err.statusCode = 409;
+      throw err;
+    }
+    if (token && autRow.token_expira_en && new Date(autRow.token_expira_en).getTime() < Date.now()) {
+      const err = new Error('El enlace de autorización ha expirado.');
+      err.statusCode = 410;
+      throw err;
+    }
+
+    const actorEmail = actorUser?.email || autRow.email;
+    const sid = autRow.solicitud_id;
+
+    await withActorConnection(actorEmail, async (conn) => {
+      const [[sol]] = await conn.query(`SELECT * FROM ${tbl('solicitudes')} WHERE id = ? LIMIT 1`, [sid]);
+      if (!sol) return;
+      const decision = approved ? 'aprobada' : 'rechazada';
+      await conn.query(
+        `UPDATE ${tbl('solicitud_autorizadores')}
+         SET estado = ?, comentario = ?, token_usado_en = NOW(), respondido_en = NOW()
+         WHERE id = ?`,
+        [decision, comentario || null, autRow.id]
+      );
+
+      const [allAuts] = await conn.query(
+        `SELECT estado FROM ${tbl('solicitud_autorizadores')} WHERE solicitud_id = ?`,
+        [sid]
+      );
+      const modo = sol.modo_aprobacion || 'cualquiera';
+      let nextSolAprob = 'pendiente';
+      let targetEstadoCodigo = null;
+
+      // Regla confirmada: tanto en 'cualquiera' como en 'todos', 1 solo rechazo rechaza toda la solicitud
+      if (!approved) {
+        nextSolAprob = 'rechazada';
+        targetEstadoCodigo = 'RECHAZADA';
+      } else if (modo === 'cualquiera') {
+        nextSolAprob = 'aprobada';
+        targetEstadoCodigo = sol.nivel_jerarquia === 'solicitud' ? 'NUEVA' : 'ANALISIS';
+      } else {
+        const allApproved = allAuts.length > 0 && allAuts.every((a) => a.estado === 'aprobada');
+        if (allApproved) {
+          nextSolAprob = 'aprobada';
+          targetEstadoCodigo = sol.nivel_jerarquia === 'solicitud' ? 'NUEVA' : 'ANALISIS';
+        }
+      }
+
+      if (nextSolAprob !== 'pendiente') {
+        const [[nextEst]] = await conn.query(
+          `SELECT id FROM ${tbl('workflow_estados')} WHERE workflow_id = ? AND codigo = ? LIMIT 1`,
+          [sol.workflow_id, targetEstadoCodigo]
+        );
+        await conn.query(
+          `UPDATE ${tbl('solicitudes')}
+           SET estado_aprobacion = ?, aprobado_por_id = ?, fecha_aprobacion = NOW(),
+               comentario_aprobacion = ?, estado_id = COALESCE(?, estado_id),
+               cerrado_en = CASE WHEN ? = 'RECHAZADA' THEN NOW() ELSE cerrado_en END
+           WHERE id = ?`,
+          [nextSolAprob, autRow.usuario_id, comentario || null, nextEst?.id || null, targetEstadoCodigo, sid]
+        );
+      }
+
+      const content = approved
+        ? `Autorizada por **${autRow.nombre}**${nextSolAprob === 'aprobada' ? ' (solicitud aprobada)' : ' (pendiente de otros autorizadores)'}.${comentario ? ` Comentario: ${comentario}` : ''}`
+        : `Rechazada por **${autRow.nombre}**.${comentario ? ` Motivo: ${comentario}` : ''}`;
+
+      await conn.query(
+        `INSERT INTO ${tbl('novedades')} (solicitud_id, tipo_novedad, visibilidad, autor_id, contenido, horas_hombre)
+         VALUES (?, 'aprobacion', 'publica', ?, ?, 0)`,
+        [sid, autRow.usuario_id, content]
+      );
+    }, { transactional: true });
+
+    const [solicitud] = await this._fetchHydratedSolicitudes('s.id = ?', [sid]);
+    return {
+      solicitud,
+      autorizador: {
+        ...autRow,
+        estado: approved ? 'aprobada' : 'rechazada'
+      }
+    };
   }
 
   async approveSolicitudBySystems(id, payload, currentUser) {

@@ -82,6 +82,7 @@ class MemoryRepository {
       push: 10,
       auditoria: 100,
       objetivo_novedades: 20,
+      solicitud_autorizadores: 1,
       tipos: 20,
       categorias: 20
     };
@@ -579,6 +580,8 @@ class MemoryRepository {
       { solicitud_id: 4, usuario_id: 7, motivo: 'aprobador', creado_en: tNow }
     ];
 
+    this.solicitud_autorizadores = [];
+
     this.novedades = [
       {
         id: 1,
@@ -1069,15 +1072,15 @@ class MemoryRepository {
     }
     if (currentUser.es_equipo_sistemas) {
       const team = currentUser.equipo_sistemas || resolveUserTeam(currentUser.roles) || 'software';
-      return this.solicitudes.filter((s) => s.estado_aprobacion === 'pendiente' && (s.equipo_sistemas || 'software') === team).length;
+      return this.solicitudes.filter((s) => s.estado_aprobacion === 'pendiente' && ((s.equipo_sistemas || 'software') === team || s.equipo_sistemas === 'sin_clasificar')).length;
     }
-    if (!currentUser.es_lider) return 0;
-    const subIds = await this.getSubordinateIdsForLeader(currentUser.id);
+    const subIds = currentUser.es_lider ? await this.getSubordinateIdsForLeader(currentUser.id) : [];
     return this.solicitudes.filter((s) => {
       if (s.estado_aprobacion !== 'pendiente') return false;
-      if (subIds.includes(s.solicitante_id)) return true;
-      if (currentUser.area_id && Number(s.area_id) === Number(currentUser.area_id)) return true;
-      return this.solicitud_seguidores.some((seg) => seg.solicitud_id === s.id && seg.usuario_id === currentUser.id);
+      if (this.solicitud_autorizadores.some((sa) => sa.solicitud_id === s.id && sa.usuario_id === currentUser.id && sa.estado === 'pendiente')) return true;
+      if (currentUser.es_lider && subIds.includes(s.solicitante_id)) return true;
+      if (currentUser.es_lider && currentUser.area_id && Number(s.area_id) === Number(currentUser.area_id)) return true;
+      return currentUser.es_lider && this.solicitud_seguidores.some((seg) => seg.solicitud_id === s.id && seg.usuario_id === currentUser.id);
     }).length;
   }
 
@@ -1753,6 +1756,18 @@ class MemoryRepository {
         )
       : this.workflow_estados.filter((e) => e.workflow_id === s.workflow_id && e.id !== s.estado_id);
 
+    const autorizadores = this.solicitud_autorizadores
+      .filter((sa) => sa.solicitud_id === s.id)
+      .map((sa) => {
+        const u = this.usuarios.find((item) => item.id === sa.usuario_id);
+        return {
+          ...clone(sa),
+          nombre: u?.nombre || null,
+          email: u?.email || null,
+          es_externo: Boolean(u?.es_externo)
+        };
+      });
+
     return {
       ...hydrated,
       subtareas,
@@ -1760,6 +1775,7 @@ class MemoryRepository {
       novedades,
       adjuntos,
       seguidores,
+      autorizadores,
       transiciones_permitidas
     };
   }
@@ -1911,16 +1927,29 @@ class MemoryRepository {
     const s = this.solicitudes.find((item) => item.id === Number(id));
     if (!s) return null;
 
+    const assignedAut = this.solicitud_autorizadores.find((sa) => sa.solicitud_id === s.id && sa.usuario_id === currentUser.id);
     const canApprove =
       currentUser.roles.includes('sysadmin') ||
       currentUser.es_gerencia ||
       currentUser.roles.includes('gerencia') ||
       currentUser.es_equipo_sistemas ||
-      currentUser.es_lider;
+      currentUser.es_lider ||
+      Boolean(assignedAut);
     if (!canApprove) {
-      const err = new Error('Solo Responsables, Gerencia o equipos de Sistemas pueden aprobar o rechazar solicitudes.');
+      const err = new Error('Solo Responsables, Autorizadores designados, Gerencia o equipos de Sistemas pueden aprobar o rechazar solicitudes.');
       err.statusCode = 403;
       throw err;
+    }
+
+    if (assignedAut) {
+      const res = await this.respondAutorizadorDecision({
+        solicitudId: s.id,
+        usuarioId: currentUser.id,
+        approved,
+        comentario,
+        actorUser: currentUser
+      });
+      return res?.solicitud || this._hydrateSolicitud(s);
     }
 
     const before = clone(s);
@@ -1953,6 +1982,189 @@ class MemoryRepository {
     }, currentUser);
 
     return this._hydrateSolicitud(s);
+  }
+
+  async setSolicitudAutorizadores(solicitudId, { autorizadores_ids = [], modo_aprobacion = 'cualquiera' }, currentUser) {
+    if (!currentUser?.es_equipo_sistemas) {
+      const err = new Error('Solo el equipo de Sistemas puede asignar autorizadores.');
+      err.statusCode = 403;
+      throw err;
+    }
+    const s = this.solicitudes.find((item) => item.id === Number(solicitudId));
+    if (!s) {
+      const err = new Error('Solicitud no encontrada.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const uniqueIds = Array.from(new Set(autorizadores_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)));
+    const ttlDays = Math.max(1, Number(process.env.APPROVAL_TOKEN_TTL_DAYS || 7));
+    const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000).toISOString();
+    this.solicitud_autorizadores = this.solicitud_autorizadores.filter((sa) => sa.solicitud_id !== s.id);
+    const autorizadoresConToken = [];
+
+    if (uniqueIds.length === 0) {
+      const currEst = this.workflow_estados.find((e) => e.id === s.estado_id);
+      if (currEst?.codigo === 'PEND_APROBACION') {
+        const nuevaEst = this.workflow_estados.find((e) => e.workflow_id === s.workflow_id && e.codigo === 'NUEVA');
+        if (nuevaEst) s.estado_id = nuevaEst.id;
+      }
+      s.requiere_aprobacion = false;
+      s.estado_aprobacion = 'no_requerida';
+      s.modo_aprobacion = modo_aprobacion;
+      s.actualizado_en = nowIso();
+      await this.addNovedad(s.id, {
+        tipo_novedad: 'sistema',
+        visibilidad: 'publica',
+        contenido: 'Sistemas eliminó los autorizadores requeridos. La solicitud no requiere autorización externa.',
+        horas_hombre: 0
+      }, currentUser);
+      const solicitud = await this.getSolicitudById(s.id, currentUser);
+      return { solicitud, autorizadoresConToken };
+    }
+
+    for (const uid of uniqueIds) {
+      const u = this.usuarios.find((item) => item.id === uid && item.activo);
+      if (!u) continue;
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+      this.solicitud_autorizadores.push({
+        id: ++this.seq.solicitud_autorizadores,
+        solicitud_id: s.id,
+        usuario_id: u.id,
+        estado: 'pendiente',
+        comentario: null,
+        token_hash: tokenHash,
+        token_expira_en: expiresAt,
+        token_usado_en: null,
+        respondido_en: null,
+        asignado_por_id: currentUser.id,
+        creado_en: nowIso()
+      });
+      if (!this.solicitud_seguidores.some((seg) => seg.solicitud_id === s.id && seg.usuario_id === u.id)) {
+        this.solicitud_seguidores.push({ solicitud_id: s.id, usuario_id: u.id, motivo: 'aprobador', creado_en: nowIso() });
+      }
+      autorizadoresConToken.push({
+        usuario_id: u.id,
+        nombre: u.nombre,
+        email: u.email,
+        es_externo: Boolean(u.es_externo),
+        rawToken
+      });
+    }
+
+    const currEst = this.workflow_estados.find((e) => e.id === s.estado_id);
+    if (currEst?.codigo === 'NUEVA') {
+      const pendEst = this.workflow_estados.find((e) => e.workflow_id === s.workflow_id && e.codigo === 'PEND_APROBACION');
+      if (pendEst) s.estado_id = pendEst.id;
+    }
+    s.requiere_aprobacion = true;
+    s.estado_aprobacion = 'pendiente';
+    s.modo_aprobacion = modo_aprobacion;
+    s.actualizado_en = nowIso();
+
+    const modoLabel = modo_aprobacion === 'todos' ? 'todos deben aprobar' : 'al menos uno debe aprobar';
+    await this.addNovedad(s.id, {
+      tipo_novedad: 'sistema',
+      visibilidad: 'publica',
+      contenido: `Sistemas asignó autorizadores (${modoLabel}): **${autorizadoresConToken.map((a) => a.nombre).join(', ')}**.`,
+      horas_hombre: 0
+    }, currentUser);
+
+    const solicitud = await this.getSolicitudById(s.id, currentUser);
+    return { solicitud, autorizadoresConToken };
+  }
+
+  async getAutorizadorByToken(rawToken) {
+    const tokenHash = crypto.createHash('sha256').update(String(rawToken || '')).digest('hex');
+    const row = this.solicitud_autorizadores.find((sa) => sa.token_hash === tokenHash);
+    if (!row) return null;
+    const u = this.usuarios.find((item) => item.id === row.usuario_id);
+    const s = this.solicitudes.find((item) => item.id === row.solicitud_id);
+    if (!s) return null;
+    return {
+      autorizador: { ...clone(row), nombre: u?.nombre || null, email: u?.email || null, es_externo: Boolean(u?.es_externo) },
+      solicitud: this._hydrateSolicitud(s),
+      usado: Boolean(row.token_usado_en) || row.estado !== 'pendiente',
+      expirado: Boolean(row.token_expira_en && new Date(row.token_expira_en).getTime() < Date.now())
+    };
+  }
+
+  async respondAutorizadorDecision({ solicitudId = null, usuarioId = null, token = null, approved, comentario = '', actorUser = null }) {
+    let autRow = null;
+    if (token) {
+      const tokenHash = crypto.createHash('sha256').update(String(token)).digest('hex');
+      autRow = this.solicitud_autorizadores.find((sa) => sa.token_hash === tokenHash) || null;
+    } else if (solicitudId && usuarioId) {
+      autRow = this.solicitud_autorizadores.find(
+        (sa) => sa.solicitud_id === Number(solicitudId) && sa.usuario_id === Number(usuarioId)
+      ) || null;
+    }
+    if (!autRow) return null;
+
+    if (autRow.token_usado_en || autRow.estado !== 'pendiente') {
+      const err = new Error('Esta autorización ya fue registrada previamente.');
+      err.statusCode = 409;
+      throw err;
+    }
+    if (token && autRow.token_expira_en && new Date(autRow.token_expira_en).getTime() < Date.now()) {
+      const err = new Error('El enlace de autorización ha expirado.');
+      err.statusCode = 410;
+      throw err;
+    }
+
+    const u = this.usuarios.find((item) => item.id === autRow.usuario_id);
+    const s = this.solicitudes.find((item) => item.id === autRow.solicitud_id);
+    if (!s) return null;
+
+    autRow.estado = approved ? 'aprobada' : 'rechazada';
+    autRow.comentario = comentario || null;
+    autRow.token_usado_en = nowIso();
+    autRow.respondido_en = nowIso();
+
+    const allAuts = this.solicitud_autorizadores.filter((sa) => sa.solicitud_id === s.id);
+    const modo = s.modo_aprobacion || 'cualquiera';
+    let nextSolAprob = 'pendiente';
+    let targetEstadoCodigo = null;
+
+    if (!approved) {
+      nextSolAprob = 'rechazada';
+      targetEstadoCodigo = 'RECHAZADA';
+    } else if (modo === 'cualquiera') {
+      nextSolAprob = 'aprobada';
+      targetEstadoCodigo = s.nivel_jerarquia === 'solicitud' ? 'NUEVA' : 'ANALISIS';
+    } else if (allAuts.length > 0 && allAuts.every((a) => a.estado === 'aprobada')) {
+      nextSolAprob = 'aprobada';
+      targetEstadoCodigo = s.nivel_jerarquia === 'solicitud' ? 'NUEVA' : 'ANALISIS';
+    }
+
+    if (nextSolAprob !== 'pendiente') {
+      s.estado_aprobacion = nextSolAprob;
+      s.aprobado_por_id = autRow.usuario_id;
+      s.fecha_aprobacion = nowIso();
+      s.comentario_aprobacion = comentario || null;
+      const nextEst = this.workflow_estados.find((e) => e.workflow_id === s.workflow_id && e.codigo === targetEstadoCodigo);
+      if (nextEst) {
+        s.estado_id = nextEst.id;
+        if (targetEstadoCodigo === 'RECHAZADA') s.cerrado_en = nowIso();
+      }
+    }
+    s.actualizado_en = nowIso();
+
+    const autName = u?.nombre || actorUser?.nombre || 'Autorizador';
+    await this.addNovedad(s.id, {
+      tipo_novedad: 'aprobacion',
+      visibilidad: 'publica',
+      contenido: approved
+        ? `Autorizada por **${autName}**${nextSolAprob === 'aprobada' ? ' (solicitud aprobada)' : ' (pendiente de otros autorizadores)'}.${comentario ? ` Comentario: ${comentario}` : ''}`
+        : `Rechazada por **${autName}**.${comentario ? ` Motivo: ${comentario}` : ''}`,
+      horas_hombre: 0
+    }, actorUser || u || { id: autRow.usuario_id, nombre: autName, email: u?.email });
+
+    return {
+      solicitud: this._hydrateSolicitud(s),
+      autorizador: { ...clone(autRow), nombre: u?.nombre || null, email: u?.email || null }
+    };
   }
 
   async approveSolicitudBySystems(id, payload, currentUser) {

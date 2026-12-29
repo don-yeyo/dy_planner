@@ -7,6 +7,7 @@ const {
   createSolicitudSchema,
   updateSolicitudSchema,
   aprobacionSchema,
+  setAutorizadoresSchema,
   aprobarSistemasSchema,
   deleteSolicitudSchema,
   clonarSchema,
@@ -18,7 +19,8 @@ const { getRepository } = require('../repositories');
 const {
   notifyOnSolicitudCreated,
   notifyOnRespuestaNovedad,
-  notifyOnSolicitudUpdated
+  notifyOnSolicitudUpdated,
+  notifyOnAutorizadoresAssigned
 } = require('../services/notificationOrchestrator');
 const { storeAttachmentBinary, readAttachmentBinary } = require('../services/attachmentService');
 const multer = require('multer');
@@ -128,6 +130,28 @@ router.post('/:id/rechazar', requireAuth, validateBody(aprobacionSchema), async 
     if (!existing) return res.status(404).json({ error: 'Solicitud no encontrada.' });
     const updated = await repo.approveSolicitud(req.params.id, false, req.body.comentario, req.currentUser);
     res.json({ solicitud: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/:id/autorizadores', requireAuth, requireSystemsTeam, validateBody(setAutorizadoresSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const existing = await repo.getSolicitudById(req.params.id, req.currentUser);
+    if (!existing) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+    const result = await repo.setSolicitudAutorizadores(req.params.id, req.body, req.currentUser);
+    const notificaciones = result.autorizadoresConToken.length > 0
+      ? await runNotificationTask(() =>
+          notifyOnAutorizadoresAssigned({
+            repo,
+            solicitud: result.solicitud,
+            autorizadoresConToken: result.autorizadoresConToken,
+            asignadoPor: req.currentUser
+          })
+        )
+      : { notified: false };
+    res.json({ solicitud: result.solicitud, notificaciones });
   } catch (err) {
     next(err);
   }

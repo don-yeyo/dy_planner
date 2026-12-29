@@ -901,6 +901,42 @@ async function migrateUsersExternalColumn(conn, p) {
   }
 }
 
+async function migrateAutorizadoresSchema(conn, p) {
+  const solTable = `${p}solicitudes`;
+  const [cols] = await conn.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'modo_aprobacion' LIMIT 1`,
+    [solTable]
+  );
+  if (cols.length === 0) {
+    await conn.query(
+      `ALTER TABLE \`${solTable}\` ADD COLUMN \`modo_aprobacion\` ENUM('cualquiera','todos') NOT NULL DEFAULT 'cualquiera' AFTER \`estado_aprobacion\``
+    );
+  }
+
+  await conn.query(
+    `CREATE TABLE IF NOT EXISTS \`${p}solicitud_autorizadores\` (
+      \`id\` INT NOT NULL AUTO_INCREMENT,
+      \`solicitud_id\` INT NOT NULL,
+      \`usuario_id\` INT NOT NULL,
+      \`estado\` ENUM('pendiente','aprobada','rechazada') NOT NULL DEFAULT 'pendiente',
+      \`comentario\` TEXT DEFAULT NULL,
+      \`token_hash\` VARCHAR(128) DEFAULT NULL,
+      \`token_expira_en\` DATETIME DEFAULT NULL,
+      \`token_usado_en\` DATETIME DEFAULT NULL,
+      \`respondido_en\` DATETIME DEFAULT NULL,
+      \`asignado_por_id\` INT DEFAULT NULL,
+      \`creado_en\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_${p}sol_aut\` (\`solicitud_id\`, \`usuario_id\`),
+      KEY \`idx_${p}sol_aut_token\` (\`token_hash\`),
+      KEY \`idx_${p}sol_aut_usuario\` (\`usuario_id\`),
+      CONSTRAINT \`fk_${p}sa_solicitud\` FOREIGN KEY (\`solicitud_id\`) REFERENCES \`${p}solicitudes\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`fk_${p}sa_usuario\` FOREIGN KEY (\`usuario_id\`) REFERENCES \`${p}usuarios\` (\`id\`) ON DELETE CASCADE ON UPDATE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+}
+
 async function runInit() {
   const prefix = getTablePrefix();
   const pool = getPool();
@@ -917,6 +953,7 @@ async function runInit() {
     await migrateTeamsAndRolesSchema(conn, prefix);
     await migrateSolicitudClassificationSchema(conn, prefix);
     await migrateUsersExternalColumn(conn, prefix);
+    await migrateAutorizadoresSchema(conn, prefix);
     await conn.query('SET FOREIGN_KEY_CHECKS = 1');
 
     for (const trg of buildTriggers(prefix)) {

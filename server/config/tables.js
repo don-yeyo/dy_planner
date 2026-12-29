@@ -23,6 +23,7 @@ const BASE_TABLES = [
   'objetivo_solicitudes',
   'solicitud_relaciones',
   'solicitud_seguidores',
+  'solicitud_autorizadores',
   'novedades',
   'adjuntos',
   'configuraciones',

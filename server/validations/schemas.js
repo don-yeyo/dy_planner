@@ -107,6 +107,25 @@ const aprobacionSchema = z.object({
   comentario: z.string().trim().max(500).optional().default('')
 });
 
+const setAutorizadoresSchema = z.object({
+  autorizadores_ids: z.array(z.coerce.number().int().positive()).max(20),
+  modo_aprobacion: z.enum(['cualquiera', 'todos']).default('cualquiera')
+});
+
+const emailApprovalRespondSchema = z.object({
+  token: z.string().trim().min(16, 'Token inválido.').max(200),
+  accion: z.enum(['aprobar', 'rechazar']),
+  comentario: z.string().trim().max(1000).optional().default('')
+}).superRefine((val, ctx) => {
+  if (val.accion === 'rechazar' && String(val.comentario || '').trim().length < 3) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['comentario'],
+      message: 'Debés indicar el motivo del rechazo (mínimo 3 caracteres).'
+    });
+  }
+});
+
 const aprobarSistemasSchema = z.object({
   nivel_jerarquia: z.enum(['tarea', 'epica', 'subtarea']).default('tarea'),
   equipo_sistemas: z.enum(EQUIPOS_SISTEMAS).optional(),
@@ -337,6 +356,8 @@ module.exports = {
   createSolicitudSchema,
   updateSolicitudSchema,
   aprobacionSchema,
+  setAutorizadoresSchema,
+  emailApprovalRespondSchema,
   aprobarSistemasSchema,
   deleteSolicitudSchema,
   clonarSchema,

@@ -316,11 +316,169 @@ async function notifyOnSolicitudUpdated({ repo, before, after, autor }) {
   };
 }
 
+function buildEmailApprovalUrl(rawToken, accion) {
+  const base = (process.env.APP_PUBLIC_URL || 'http://localhost:5173').replace(/\/+$/, '');
+  return `${base}/aprobar-email?token=${encodeURIComponent(rawToken)}&accion=${encodeURIComponent(accion)}`;
+}
+
+async function notifyOnAutorizadoresAssigned({ repo, solicitud, autorizadoresConToken = [], asignadoPor }) {
+  if (!solicitud || autorizadoresConToken.length === 0) {
+    return { notified: false };
+  }
+
+  const modoTexto = solicitud.modo_aprobacion === 'todos'
+    ? 'todos los responsables deben aprobar'
+    : 'al menos uno de los responsables debe aprobar';
+  const nombresList = autorizadoresConToken.map((a) => `${a.nombre} (${a.email})`);
+  const portalUrl = buildPortalUrl(solicitud.id);
+
+  // 1. Notificar al solicitante
+  const solEmail = solicitud.solicitante_email ? String(solicitud.solicitante_email).trim().toLowerCase() : null;
+  let solicitanteEmailRes = null;
+  let solicitantePushRes = null;
+  if (solEmail) {
+    const bodySolicitante = `
+      <p>Tu solicitud <strong>${escapeHtml(solicitud.codigo)}</strong> requiere autorización antes de avanzar en su gestión.</p>
+      <p><strong>Modalidad:</strong> ${escapeHtml(modoTexto)}.</p>
+      <p><strong>Responsables asignados:</strong></p>
+      <ul>${nombresList.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>
+      <p style="font-size:13px;color:#475569;">Asignado por ${escapeHtml(asignadoPor?.nombre || asignadoPor?.email || 'Sistemas')}.</p>
+    `;
+    solicitanteEmailRes = await sendEmail({
+      to: [solEmail],
+      subject: `[DY Planner] [${solicitud.codigo}] Tu solicitud requiere autorización`,
+      title: `Autorización requerida · ${solicitud.codigo}`,
+      subtitle: solicitud.titulo,
+      bodyHtml: bodySolicitante,
+      ctaUrl: portalUrl,
+      ctaLabel: 'Ver Seguimiento',
+      solicitudId: solicitud.id,
+      repo
+    });
+    solicitantePushRes = await sendPushToEmails({
+      repo,
+      emails: [solEmail],
+      title: `Autorización requerida · ${solicitud.codigo}`,
+      body: `Deben autorizar: ${autorizadoresConToken.map((a) => a.nombre).join(', ')}`,
+      url: `/tracking/${solicitud.id}`,
+      solicitudId: solicitud.id
+    });
+  }
+
+  // 2. Notificar a cada autorizador con botones Aprobar / Desaprobar en el cuerpo del email
+  const autResults = [];
+  for (const aut of autorizadoresConToken) {
+    if (!aut.email || !aut.rawToken) continue;
+    const approveUrl = buildEmailApprovalUrl(aut.rawToken, 'aprobar');
+    const rejectUrl = buildEmailApprovalUrl(aut.rawToken, 'rechazar');
+
+    const bodyAut = `
+      <p>Hola <strong>${escapeHtml(aut.nombre)}</strong>, fuiste designado/a para autorizar la siguiente solicitud en <strong>DY Planner</strong>:</p>
+      <ul>
+        <li><strong>Código:</strong> ${escapeHtml(solicitud.codigo)}</li>
+        <li><strong>Título:</strong> ${escapeHtml(solicitud.titulo)}</li>
+        <li><strong>Solicitante:</strong> ${escapeHtml(solicitud.solicitante_nombre || solicitud.solicitante_email)}</li>
+        <li><strong>Prioridad solicitante:</strong> ${escapeHtml(capitalizeLabel(solicitud.prioridad_usuario))}</li>
+        <li><strong>Modalidad:</strong> ${escapeHtml(modoTexto)}</li>
+      </ul>
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;padding:12px 14px;border-radius:10px;margin:12px 0;">
+        ${formatRichTextToSafeHtml(solicitud.descripcion).slice(0, 2000)}
+      </div>
+      <div style="margin:22px 0;display:flex;gap:12px;flex-wrap:wrap;">
+        <a href="${escapeHtml(approveUrl)}" style="background:#059669;color:#ffffff;padding:11px 20px;border-radius:999px;text-decoration:none;font-weight:700;display:inline-block;margin-right:10px;">✓ Aprobar solicitud</a>
+        <a href="${escapeHtml(rejectUrl)}" style="background:#dc2626;color:#ffffff;padding:11px 20px;border-radius:999px;text-decoration:none;font-weight:700;display:inline-block;">✕ Desaprobar</a>
+      </div>
+      <p style="font-size:12px;color:#64748b;">Los botones abren una pantalla de confirmación (al desaprobar se solicita motivo obligatorio).</p>
+    `;
+
+    const emailRes = await sendEmail({
+      to: [aut.email],
+      subject: `[DY Planner] [${solicitud.codigo}] Pendiente de tu autorización: ${solicitud.titulo}`,
+      title: `Solicitud pendiente de autorización`,
+      subtitle: `${solicitud.codigo} · ${solicitud.titulo}`,
+      bodyHtml: bodyAut,
+      ctaUrl: aut.es_externo ? null : portalUrl,
+      ctaLabel: aut.es_externo ? null : 'Abrir ficha en DY Planner',
+      solicitudId: solicitud.id,
+      repo
+    });
+
+    const pushRes = await sendPushToEmails({
+      repo,
+      emails: [aut.email],
+      title: `Pendiente de tu aprobación · ${solicitud.codigo}`,
+      body: solicitud.titulo,
+      url: `/tracking/${solicitud.id}`,
+      solicitudId: solicitud.id
+    });
+
+    autResults.push({ email: aut.email, emailSent: Boolean(emailRes?.sent), pushSent: Boolean(pushRes?.sent) });
+  }
+
+  return {
+    notified: true,
+    solicitante: { email: solicitanteEmailRes, push: solicitantePushRes },
+    autorizadores: autResults
+  };
+}
+
+async function notifyOnAutorizadorDecision({ repo, solicitud, autorizadorNombre, approved, comentario }) {
+  if (!solicitud) return { notified: false };
+  const recipientList = await resolveStakeholderEmails(repo, solicitud);
+  if (solicitud.asignado_email && !recipientList.includes(solicitud.asignado_email.toLowerCase())) {
+    recipientList.push(solicitud.asignado_email.toLowerCase());
+  }
+  const portalUrl = buildPortalUrl(solicitud.id);
+  const verbo = approved ? 'aprobó' : 'rechazó';
+  const estadoFinal = solicitud.estado_aprobacion === 'aprobada'
+    ? 'Aprobada'
+    : solicitud.estado_aprobacion === 'rechazada'
+      ? 'Rechazada'
+      : 'Pendiente de otros autorizadores';
+
+  const bodyHtml = `
+    <p><strong>${escapeHtml(autorizadorNombre)}</strong> ${verbo} la solicitud <strong>${escapeHtml(solicitud.codigo)}</strong>.</p>
+    <ul>
+      <li><strong>Resultado actual de aprobación:</strong> ${escapeHtml(estadoFinal)}</li>
+      ${comentario ? `<li><strong>${approved ? 'Comentario' : 'Motivo'}:</strong> ${escapeHtml(comentario)}</li>` : ''}
+    </ul>
+  `;
+
+  const email = recipientList.length > 0
+    ? await sendEmail({
+        to: recipientList,
+        subject: `[DY Planner] [${solicitud.codigo}] ${autorizadorNombre} ${verbo} la solicitud`,
+        title: `Decisión de autorización · ${solicitud.codigo}`,
+        subtitle: solicitud.titulo,
+        bodyHtml,
+        ctaUrl: portalUrl,
+        ctaLabel: 'Ver Seguimiento',
+        solicitudId: solicitud.id,
+        repo
+      })
+    : null;
+
+  const push = recipientList.length > 0
+    ? await sendPushToEmails({
+        repo,
+        emails: recipientList,
+        title: `${solicitud.codigo}: ${autorizadorNombre} ${verbo}`,
+        body: estadoFinal,
+        url: `/tracking/${solicitud.id}`,
+        solicitudId: solicitud.id
+      })
+    : null;
+
+  return { notified: true, recipients: recipientList, email, push };
+}
+
 module.exports = {
   buildPortalUrl,
   formatRichTextToSafeHtml,
   resolveStakeholderEmails,
   notifyOnSolicitudCreated,
   notifyOnRespuestaNovedad,
-  notifyOnSolicitudUpdated
+  notifyOnSolicitudUpdated,
+  notifyOnAutorizadoresAssigned,
+  notifyOnAutorizadorDecision
 };

@@ -8,6 +8,7 @@ import { Modal } from './Modal';
 import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge, ModalidadBadge } from './Badges';
 import { PrioritySelect } from './PrioritySelect';
 import { SubtareasChecklist } from './SubtareasChecklist';
+import { AutorizadoresPanel } from './AutorizadoresPanel';
 import { UserAvatar } from './UserAvatar';
 import { RichTextContent } from './RichTextContent';
 import { formatHumanDateTime } from '../utils/dates';
@@ -327,6 +328,20 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
                 </button>
               </div>
             </form>
+          )}
+
+          {sol.nivel_jerarquia === 'solicitud' && (
+            <div style={{ border: '1px solid var(--border)', borderRadius: 12, padding: 12, marginBottom: 14 }}>
+              <AutorizadoresPanel
+                solicitud={sol}
+                catalogos={catalogos}
+                canEdit={isSystemsTeam}
+                onUpdated={(updatedSol) => {
+                  if (updatedSol) setSol(updatedSol);
+                  onUpdated?.();
+                }}
+              />
+            </div>
           )}
 
           {sol.nivel_jerarquia === 'tarea' && (

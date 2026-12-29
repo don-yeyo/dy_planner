@@ -9,11 +9,12 @@ import { UserAvatar } from '../components/UserAvatar';
 import { CommentThread } from '../components/CommentThread';
 import { formatHumanDateTime } from '../utils/dates';
 import { RichTextContent } from '../components/RichTextContent';
+import { AutorizadoresPanel } from '../components/AutorizadoresPanel';
 
 export function SolicitudTrackingPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { isSystemsTeam, isGerencia, isLeader, refreshProfile } = useAuth();
+  const { user, isSystemsTeam, isGerencia, isLeader, refreshProfile } = useAuth();
   const { showAlert, showPrompt } = useDialog();
 
   const [sol, setSol] = useState(null);
@@ -94,6 +95,10 @@ export function SolicitudTrackingPage() {
 
   const initialAttachments = (sol.adjuntos || []).filter((a) => !a.novedad_id);
 
+  const isPendingAutorizador = Boolean(
+    sol && (sol.autorizadores || []).some((a) => Number(a.usuario_id) === Number(user?.id) && a.estado === 'pendiente')
+  );
+
   return (
     <div className="tracking-shell" data-testid="tracking-page">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -101,7 +106,7 @@ export function SolicitudTrackingPage() {
           <ArrowLeft size={14} /> Volver
         </Link>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {sol.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam || isGerencia) && (
+          {sol.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam || isGerencia || isPendingAutorizador) && (
             <>
               <button type="button" className="btn btn-success btn-sm" onClick={() => handleAprobar(true)}>
                 <Check size={14} /> Aprobar
@@ -155,6 +160,12 @@ export function SolicitudTrackingPage() {
             <span>{formatHumanDateTime(sol.actualizado_en)}</span>
           </div>
         </div>
+
+        {(sol.autorizadores || []).length > 0 && (
+          <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed var(--border)' }}>
+            <AutorizadoresPanel solicitud={sol} canEdit={false} />
+          </div>
+        )}
 
         {initialAttachments.length > 0 && (
           <div style={{ marginTop: 14 }}>

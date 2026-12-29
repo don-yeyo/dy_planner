@@ -283,6 +283,7 @@ CREATE TABLE `pl_solicitudes` (
   `justificacion_prioridad` TEXT DEFAULT NULL,
   `requiere_aprobacion` TINYINT(1) NOT NULL DEFAULT 0,
   `estado_aprobacion` ENUM('no_requerida','pendiente','aprobada','rechazada') NOT NULL DEFAULT 'no_requerida',
+  `modo_aprobacion` ENUM('cualquiera','todos') NOT NULL DEFAULT 'cualquiera',
   `aprobado_por_id` INT DEFAULT NULL,
   `fecha_aprobacion` DATETIME DEFAULT NULL,
   `comentario_aprobacion` VARCHAR(500) DEFAULT NULL,
@@ -322,6 +323,26 @@ CREATE TABLE `pl_solicitudes` (
   CONSTRAINT `fk_pl_sol_objetivo` FOREIGN KEY (`objetivo_id`) REFERENCES `pl_objetivos` (`id`) ON DELETE SET NULL ON UPDATE CASCADE,
   CONSTRAINT `fk_pl_sol_workflow` FOREIGN KEY (`workflow_id`) REFERENCES `pl_workflows` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT `fk_pl_sol_estado` FOREIGN KEY (`estado_id`) REFERENCES `pl_workflow_estados` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `pl_solicitud_autorizadores` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `solicitud_id` INT NOT NULL,
+  `usuario_id` INT NOT NULL,
+  `estado` ENUM('pendiente','aprobada','rechazada') NOT NULL DEFAULT 'pendiente',
+  `comentario` TEXT DEFAULT NULL,
+  `token_hash` VARCHAR(128) DEFAULT NULL,
+  `token_expira_en` DATETIME DEFAULT NULL,
+  `token_usado_en` DATETIME DEFAULT NULL,
+  `respondido_en` DATETIME DEFAULT NULL,
+  `asignado_por_id` INT DEFAULT NULL,
+  `creado_en` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_pl_sol_aut` (`solicitud_id`, `usuario_id`),
+  KEY `idx_pl_sol_aut_token` (`token_hash`),
+  KEY `idx_pl_sol_aut_usuario` (`usuario_id`),
+  CONSTRAINT `fk_pl_sa_solicitud` FOREIGN KEY (`solicitud_id`) REFERENCES `pl_solicitudes` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_pl_sa_usuario` FOREIGN KEY (`usuario_id`) REFERENCES `pl_usuarios` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `pl_objetivo_solicitudes` (

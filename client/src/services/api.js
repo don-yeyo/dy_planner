@@ -66,6 +66,11 @@ export const plannerApi = {
   aprobarSolicitud: (id, comentario) => api.post(`/solicitudes/${id}/aprobar`, { comentario }).then((r) => r.data.solicitud),
   aprobarSistemas: (id, payload) => api.post(`/solicitudes/${id}/aprobar-sistemas`, payload).then((r) => r.data.solicitud),
   rechazarSolicitud: (id, comentario) => api.post(`/solicitudes/${id}/rechazar`, { comentario }).then((r) => r.data.solicitud),
+  setSolicitudAutorizadores: (id, payload) => api.put(`/solicitudes/${id}/autorizadores`, payload).then((r) => r.data),
+  verifyEmailApproval: (token) =>
+    axios.get(`${baseURL}/aprobaciones-email/verificar`, { params: { token }, timeout: 25000 }).then((r) => r.data),
+  respondEmailApproval: (payload) =>
+    axios.post(`${baseURL}/aprobaciones-email/responder`, payload, { timeout: 25000 }).then((r) => r.data),
   getSolicitudDeleteInfo: (id) => api.get(`/solicitudes/${id}/delete-info`).then((r) => r.data),
   deleteSolicitud: (id, { confirm_subtareas = false } = {}) =>
     api.delete(`/solicitudes/${id}`, {

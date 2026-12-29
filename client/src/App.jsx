@@ -14,6 +14,7 @@ import { PortalPage } from './pages/PortalPage';
 import { NuevaSolicitudPage } from './pages/NuevaSolicitudPage';
 import { SolicitudDetailPage } from './pages/SolicitudDetailPage';
 import { SolicitudTrackingPage } from './pages/SolicitudTrackingPage';
+import { EmailApprovalPage } from './pages/EmailApprovalPage';
 import { KanbanPage } from './pages/KanbanPage';
 import { BacklogPage } from './pages/BacklogPage';
 import { ObjetivosPage } from './pages/ObjetivosPage';
@@ -43,6 +44,7 @@ export function App() {
               <UpdatePrompt />
               <Routes>
                 <Route path="/login" element={<LoginPage />} />
+                <Route path="/aprobar-email" element={<EmailApprovalPage />} />
                 <Route path="/" element={<ProtectedRoute><HomeRoute /></ProtectedRoute>} />
                 <Route path="/portal" element={<ProtectedRoute><PortalPage /></ProtectedRoute>} />
                 <Route path="/nueva-solicitud" element={<ProtectedRoute><NuevaSolicitudPage /></ProtectedRoute>} />
