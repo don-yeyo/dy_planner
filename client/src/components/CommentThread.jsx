@@ -1,12 +1,14 @@
 import { useMemo, useRef, useState } from 'react';
-import { Bold, Underline, Paperclip, Send, Lock, Download, X, History, Pencil, Check } from 'lucide-react';
+import { Paperclip, Send, Lock, Download, X, History, Pencil, Check } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
 import { formatHumanDateTime } from '../utils/dates';
 import { RichTextContent } from './RichTextContent';
+import { RichTextEditor } from './RichTextEditor';
 import { InlineAttachmentImage } from './InlineAttachmentImage';
-import { extractClipboardImages, compressClipboardImage } from '../utils/clipboardImage';
+import { uploadAndReplaceInlineImagesForNovedad } from '../utils/clipboardImage';
+import { hasRichContent, stripHtmlToText } from '../utils/richHtml';
 import { beginLoading, updateLoading, endLoading } from '../services/loadingTracker';
 import { buildAuthorColorMap, getCommentBorderColor } from '../utils/authorColors';
 
@@ -28,29 +30,6 @@ function isCommentEdited(nov) {
   return new Date(nov.actualizado_en).getTime() - new Date(nov.creado_en).getTime() > 1500;
 }
 
-function wrapSelection(textarea, marker, currentValue, onChange) {
-  if (!textarea) {
-    onChange(`${currentValue}${marker}texto${marker}`);
-    return;
-  }
-  const start = textarea.selectionStart ?? currentValue.length;
-  const end = textarea.selectionEnd ?? currentValue.length;
-  const selected = currentValue.slice(start, end);
-  const replacement = selected
-    ? `${marker}${selected}${marker}`
-    : `${marker}${marker}`;
-  const next = `${currentValue.slice(0, start)}${replacement}${currentValue.slice(end)}`;
-  onChange(next);
-
-  requestAnimationFrame(() => {
-    textarea.focus();
-    const cursorPos = selected
-      ? start + replacement.length
-      : start + marker.length;
-    textarea.setSelectionRange(cursorPos, cursorPos);
-  });
-}
-
 export function CommentThread({
   solicitudId,
   novedades = [],
@@ -64,35 +43,52 @@ export function CommentThread({
 }) {
   const { user } = useAuth();
   const { showAlert } = useDialog();
-  const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
-  const editTextareaRef = useRef(null);
 
   const [text, setText] = useState('');
+  const [inlineImages, setInlineImages] = useState([]);
   const [tipoNovedad, setTipoNovedad] = useState(isSystemsTeam ? 'respuesta_sistemas' : 'mensaje_usuario');
   const [files, setFiles] = useState([]);
   const [sending, setSending] = useState(false);
 
   const [editingNovId, setEditingNovId] = useState(null);
   const [editingText, setEditingText] = useState('');
+  const [editingInlineImages, setEditingInlineImages] = useState([]);
   const [savingEdit, setSavingEdit] = useState(false);
 
   const handleSaveEdit = async (novId) => {
-    const clean = editingText.trim();
-    if (!clean) return;
+    const hasText = hasRichContent(editingText);
+    const hasImgs = editingInlineImages.length > 0 && /data-inline-key="/i.test(editingText);
+    if (!hasText && !hasImgs) return;
     setSavingEdit(true);
+    const loaderId = beginLoading('Actualizando comentario...', { immediate: true });
     try {
-      await plannerApi.updateNovedad(solicitudId, novId, { contenido: clean });
+      const initial = stripHtmlToText(editingText).length > 0 ? editingText.trim() : '<p>Captura adjunta.</p>';
+      await plannerApi.updateNovedad(solicitudId, novId, { contenido: initial });
+      if (hasImgs) {
+        updateLoading(loaderId, { message: 'Subiendo capturas...' });
+        await uploadAndReplaceInlineImagesForNovedad({
+          solicitudId,
+          novedadId: novId,
+          html: editingText,
+          inlineImages: editingInlineImages,
+          api: plannerApi
+        });
+      }
       setEditingNovId(null);
       setEditingText('');
+      setEditingInlineImages([]);
+      endLoading(loaderId);
       await onCommentAdded?.();
     } catch (err) {
+      endLoading(loaderId);
       await showAlert({
         title: 'No se pudo editar el comentario',
         message: err?.response?.data?.error || err.message,
         variant: 'warning'
       });
     } finally {
+      endLoading(loaderId);
       setSavingEdit(false);
     }
   };
@@ -122,30 +118,30 @@ export function CommentThread({
     e.target.value = '';
   };
 
-  const handlePaste = async (e) => {
-    const pastedImages = extractClipboardImages(e.clipboardData);
-    if (pastedImages.length === 0) return;
-    e.preventDefault();
-    const compressed = [];
-    for (const imgFile of pastedImages) {
-      compressed.push(await compressClipboardImage(imgFile));
-    }
-    setFiles((prev) => [...prev, ...compressed].slice(0, 5));
-  };
-
   const handleRemoveFile = (idx) => {
     setFiles((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const hasComposerContent =
+    hasRichContent(text) ||
+    (inlineImages.length > 0 && /data-inline-key="/i.test(text)) ||
+    files.length > 0;
+
   const handleSubmit = async (e) => {
     if (e) e.preventDefault();
-    const clean = text.trim();
-    if (!clean && files.length === 0) return;
+    if (!hasComposerContent || sending) return;
+
+    const hasText = stripHtmlToText(text).length > 0 || /<table\b/i.test(text);
+    const hasImgs = inlineImages.length > 0 && /data-inline-key="/i.test(text);
 
     setSending(true);
     const loaderId = beginLoading('Enviando comentario...', { immediate: true });
     try {
-      const contenido = clean || `(Archivo adjunto: ${files.map((f) => f.name).join(', ')})`;
+      const contenido = hasText
+        ? text.trim()
+        : hasImgs
+          ? '<p>Captura adjunta.</p>'
+          : `(Archivo adjunto: ${files.map((f) => f.name).join(', ')})`;
       const effectiveTipo = isSystemsTeam ? tipoNovedad : 'mensaje_usuario';
       const { novedad } = await plannerApi.addNovedad(solicitudId, {
         tipo_novedad: effectiveTipo,
@@ -154,7 +150,18 @@ export function CommentThread({
         horas_hombre: 0
       });
 
-      if (files.length > 0) {
+      if (hasImgs && novedad?.id) {
+        updateLoading(loaderId, { message: 'Subiendo capturas de pantalla...' });
+        await uploadAndReplaceInlineImagesForNovedad({
+          solicitudId,
+          novedadId: novedad.id,
+          html: text,
+          inlineImages,
+          api: plannerApi
+        });
+      }
+
+      if (files.length > 0 && novedad?.id) {
         updateLoading(loaderId, { message: 'Subiendo archivos adjuntos...' });
         const fd = new FormData();
         fd.append('novedad_id', String(novedad.id));
@@ -163,6 +170,7 @@ export function CommentThread({
       }
 
       setText('');
+      setInlineImages([]);
       setFiles([]);
       endLoading(loaderId);
       await onCommentAdded?.();
@@ -176,19 +184,6 @@ export function CommentThread({
     } finally {
       endLoading(loaderId);
       setSending(false);
-    }
-  };
-
-  const handleKeyDown = (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
-      e.preventDefault();
-      wrapSelection(textareaRef.current, '**', text, setText);
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'u') {
-      e.preventDefault();
-      wrapSelection(textareaRef.current, '__', text, setText);
-    } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault();
-      handleSubmit();
     }
   };
 
@@ -217,116 +212,120 @@ export function CommentThread({
         <div className="comment-list">
           {novedades.map((nov) => {
             const borderColor = getCommentBorderColor(nov, authorColorMap);
+            const visibleAdjuntos = (nov.adjuntos || []).filter((a) => !a.es_inline);
             return (
-            <div
-              key={nov.id}
-              className={`comment-item ${nov.visibilidad === 'interna' ? 'internal' : ''}`}
-              style={borderColor ? { borderLeftColor: borderColor } : undefined}
-              data-testid={`comment-item-${nov.id}`}
-            >
-              <div className="comment-item-header">
-                <span className="comment-author">
-                  {nov.autor_nombre}
-                  {nov.visibilidad === 'interna' && (
-                    <span className="badge badge-alta" style={{ marginLeft: 6, fontSize: '0.68rem', padding: '1px 6px' }}>
-                      <Lock size={10} /> Privada
-                    </span>
-                  )}
-                </span>
-                <span className="comment-date" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <span>
-                    {formatHumanDateTime(nov.creado_en)}
-                    {isCommentEdited(nov) && <span className="comment-edited-tag">(editado)</span>}
+              <div
+                key={nov.id}
+                className={`comment-item ${nov.visibilidad === 'interna' ? 'internal' : ''}`}
+                style={borderColor ? { borderLeftColor: borderColor } : undefined}
+                data-testid={`comment-item-${nov.id}`}
+              >
+                <div className="comment-item-header">
+                  <span className="comment-author">
+                    {nov.autor_nombre}
+                    {nov.visibilidad === 'interna' && (
+                      <span className="badge badge-alta" style={{ marginLeft: 6, fontSize: '0.68rem', padding: '1px 6px' }}>
+                        <Lock size={10} /> Privada
+                      </span>
+                    )}
                   </span>
-                  {canEditComment(nov, user?.id) && editingNovId !== nov.id && (
-                    <button
-                      type="button"
-                      className="comment-edit-btn"
-                      data-testid={`edit-comment-${nov.id}`}
-                      onClick={() => {
-                        setEditingNovId(nov.id);
-                        setEditingText(nov.contenido || '');
-                      }}
-                      title="Editar comentario (disponible hasta 6 hs)"
-                    >
-                      <Pencil size={11} /> Editar
-                    </button>
-                  )}
-                </span>
-              </div>
+                  <span className="comment-date" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <span>
+                      {formatHumanDateTime(nov.creado_en)}
+                      {isCommentEdited(nov) && <span className="comment-edited-tag">(editado)</span>}
+                    </span>
+                    {canEditComment(nov, user?.id) && editingNovId !== nov.id && (
+                      <button
+                        type="button"
+                        className="comment-edit-btn"
+                        data-testid={`edit-comment-${nov.id}`}
+                        onClick={() => {
+                          setEditingNovId(nov.id);
+                          setEditingText(nov.contenido || '');
+                          setEditingInlineImages([]);
+                        }}
+                        title="Editar comentario (disponible hasta 6 hs)"
+                      >
+                        <Pencil size={11} /> Editar
+                      </button>
+                    )}
+                  </span>
+                </div>
 
-              {editingNovId === nov.id ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-                  <textarea
-                    ref={editTextareaRef}
-                    className="form-control"
-                    rows={2}
-                    value={editingText}
-                    onChange={(e) => setEditingText(e.target.value)}
-                    aria-label="Editar comentario"
-                  />
-                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>
-                    <button
-                      type="button"
-                      className="comment-tool-btn"
-                      title="Negrita"
-                      onClick={() => wrapSelection(editTextareaRef.current, '**', editingText, setEditingText)}
-                    >
-                      <Bold size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="comment-tool-btn"
-                      title="Subrayado"
-                      onClick={() => wrapSelection(editTextareaRef.current, '__', editingText, setEditingText)}
-                    >
-                      <Underline size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => setEditingNovId(null)}
-                      disabled={savingEdit}
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      data-testid={`save-edit-comment-${nov.id}`}
-                      onClick={() => handleSaveEdit(nov.id)}
-                      disabled={savingEdit || !editingText.trim()}
-                    >
-                      <Check size={13} /> {savingEdit ? 'Guardando...' : 'Guardar'}
-                    </button>
+                {editingNovId === nov.id ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                    <RichTextEditor
+                      id={`edit-comment-rte-${nov.id}`}
+                      compact
+                      enableImagePaste
+                      minHeight={72}
+                      ariaLabel="Editar comentario"
+                      value={editingText}
+                      onChange={setEditingText}
+                      onInlineImagesChange={setEditingInlineImages}
+                      onCtrlEnter={() => handleSaveEdit(nov.id)}
+                    />
+                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setEditingNovId(null);
+                          setEditingInlineImages([]);
+                        }}
+                        disabled={savingEdit}
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        data-testid={`save-edit-comment-${nov.id}`}
+                        onClick={() => handleSaveEdit(nov.id)}
+                        disabled={savingEdit || !hasRichContent(editingText)}
+                      >
+                        <Check size={13} /> {savingEdit ? 'Guardando...' : 'Guardar'}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <div className="comment-body">
-                  <RichTextContent text={nov.contenido} />
-                </div>
-              )}
+                ) : (
+                  <div className="comment-body">
+                    <RichTextContent text={nov.contenido} />
+                  </div>
+                )}
 
-              {nov.url_referencia && (
-                <div style={{ marginTop: 4, fontSize: '0.78rem' }}>
-                  <a href={nov.url_referencia} target="_blank" rel="noreferrer" style={{ color: '#2563eb' }}>
-                    {nov.url_referencia}
-                  </a>
-                </div>
-              )}
+                {nov.url_referencia && (
+                  <div style={{ marginTop: 4, fontSize: '0.78rem' }}>
+                    <a href={nov.url_referencia} target="_blank" rel="noreferrer" style={{ color: '#2563eb' }}>
+                      {nov.url_referencia}
+                    </a>
+                  </div>
+                )}
 
-              {Array.isArray(nov.adjuntos) && nov.adjuntos.length > 0 && (
-                <div className="comment-attachments">
-                  {nov.adjuntos.map((adj) => {
-                    const isImg = String(adj.mime_type || '').startsWith('image/');
-                    return isImg ? (
-                      <div key={adj.id} className="comment-attachment-image-wrap">
-                        <InlineAttachmentImage
-                          adjuntoId={adj.id}
-                          alt={adj.nombre_original}
-                          compact
-                        />
+                {visibleAdjuntos.length > 0 && (
+                  <div className="comment-attachments">
+                    {visibleAdjuntos.map((adj) => {
+                      const isImg = String(adj.mime_type || '').startsWith('image/');
+                      return isImg ? (
+                        <div key={adj.id} className="comment-attachment-image-wrap">
+                          <InlineAttachmentImage
+                            adjuntoId={adj.id}
+                            alt={adj.nombre_original}
+                            compact
+                          />
+                          <button
+                            type="button"
+                            className="comment-attachment-chip"
+                            onClick={() => handleDownload(adj)}
+                            title={`Descargar ${adj.nombre_original}`}
+                          >
+                            <Download size={12} />
+                            <span>{adj.nombre_original}</span>
+                          </button>
+                        </div>
+                      ) : (
                         <button
+                          key={adj.id}
                           type="button"
                           className="comment-attachment-chip"
                           onClick={() => handleDownload(adj)}
@@ -335,23 +334,11 @@ export function CommentThread({
                           <Download size={12} />
                           <span>{adj.nombre_original}</span>
                         </button>
-                      </div>
-                    ) : (
-                      <button
-                        key={adj.id}
-                        type="button"
-                        className="comment-attachment-chip"
-                        onClick={() => handleDownload(adj)}
-                        title={`Descargar ${adj.nombre_original}`}
-                      >
-                        <Download size={12} />
-                        <span>{adj.nombre_original}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>
@@ -377,39 +364,21 @@ export function CommentThread({
           </div>
         )}
 
-        <textarea
-          ref={textareaRef}
-          className="comment-chat-input"
-          rows={compact ? 1 : 2}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
+        <RichTextEditor
+          id={`comment-editor-${solicitudId}`}
+          compact
+          enableImagePaste
+          minHeight={compact ? 68 : 96}
+          ariaLabel="Escribir comentario"
           placeholder="Escribí un comentario o pegá una captura (Ctrl+V)..."
-          aria-label="Escribir comentario"
-          disabled={sending}
+          value={text}
+          onChange={setText}
+          onInlineImagesChange={setInlineImages}
+          onCtrlEnter={() => handleSubmit()}
         />
 
         <div className="comment-chat-toolbar">
           <div className="comment-chat-tools">
-            <button
-              type="button"
-              className="comment-tool-btn"
-              title="Negrita (Ctrl+B)"
-              aria-label="Negrita"
-              onClick={() => wrapSelection(textareaRef.current, '**', text, setText)}
-            >
-              <Bold size={14} />
-            </button>
-            <button
-              type="button"
-              className="comment-tool-btn"
-              title="Subrayado (Ctrl+U)"
-              aria-label="Subrayado"
-              onClick={() => wrapSelection(textareaRef.current, '__', text, setText)}
-            >
-              <Underline size={14} />
-            </button>
             <button
               type="button"
               className="comment-tool-btn"
@@ -444,7 +413,7 @@ export function CommentThread({
           <button
             type="submit"
             className="btn btn-primary btn-sm"
-            disabled={sending || (!text.trim() && files.length === 0)}
+            disabled={sending || !hasComposerContent}
             data-testid={`send-comment-${solicitudId}`}
           >
             <Send size={13} />

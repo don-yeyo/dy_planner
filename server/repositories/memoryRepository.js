@@ -2690,7 +2690,7 @@ class MemoryRepository {
       tipo_novedad: data.tipo_novedad,
       visibilidad,
       autor_id: currentUser.id,
-      contenido: data.contenido,
+      contenido: sanitizeRichHtml(data.contenido),
       horas_hombre: horas,
       url_referencia: data.url_referencia || null,
       notificar_email: Boolean(data.notificar_email || data.tipo_novedad === 'respuesta_sistemas'),
@@ -2738,7 +2738,7 @@ class MemoryRepository {
     }
 
     const before = clone(nov);
-    nov.contenido = data.contenido;
+    nov.contenido = sanitizeRichHtml(data.contenido);
     nov.actualizado_en = nowIso();
     this._audit('novedades', nov.id, 'UPDATE', currentUser.email, before, nov);
 

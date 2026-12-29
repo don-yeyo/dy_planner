@@ -28,6 +28,9 @@ import { ReabrirSolicitudModal } from '../components/ReabrirSolicitudModal';
 import { AttachmentUploader } from '../components/AttachmentUploader';
 import { Modal } from '../components/Modal';
 import { RichTextContent } from '../components/RichTextContent';
+import { RichTextEditor } from '../components/RichTextEditor';
+import { hasRichContent, stripHtmlToText } from '../utils/richHtml';
+import { uploadAndReplaceInlineImagesForNovedad } from '../utils/clipboardImage';
 import { formatHumanDateTime } from '../utils/dates';
 import { confirmAndDeleteSolicitud } from '../utils/deleteSolicitudFlow';
 import { beginLoading, updateLoading, endLoading } from '../services/loadingTracker';
@@ -47,6 +50,7 @@ export function SolicitudDetailPage() {
   // Novedad form
   const [tipoNovedad, setTipoNovedad] = useState(isSystemsTeam ? 'respuesta_sistemas' : 'mensaje_usuario');
   const [contenidoNov, setContenidoNov] = useState('');
+  const [inlineImagesNov, setInlineImagesNov] = useState([]);
   const [horasNov, setHorasNov] = useState('0');
   const [urlNov, setUrlNov] = useState('');
   const [extEmailsNov, setExtEmailsNov] = useState('');
@@ -72,6 +76,7 @@ export function SolicitudDetailPage() {
   // Edición de comentarios (<= 6hs)
   const [editingNovId, setEditingNovId] = useState(null);
   const [editingNovText, setEditingNovText] = useState('');
+  const [editingNovInlineImages, setEditingNovInlineImages] = useState([]);
   const [savingNovEdit, setSavingNovEdit] = useState(false);
 
   const authorColorMap = useMemo(() => buildAuthorColorMap(sol?.novedades || []), [sol?.novedades]);
@@ -184,17 +189,34 @@ export function SolicitudDetailPage() {
   };
 
   const handleSaveNovEdit = async (novId) => {
-    const clean = editingNovText.trim();
-    if (!clean) return;
+    const hasText = hasRichContent(editingNovText);
+    const hasImgs = editingNovInlineImages.length > 0 && /data-inline-key="/i.test(editingNovText);
+    if (!hasText && !hasImgs) return;
     setSavingNovEdit(true);
+    const loaderId = beginLoading('Actualizando comentario...', { immediate: true });
     try {
-      await plannerApi.updateNovedad(sol.id, novId, { contenido: clean });
+      const initial = stripHtmlToText(editingNovText).length > 0 ? editingNovText.trim() : '<p>Captura adjunta.</p>';
+      await plannerApi.updateNovedad(sol.id, novId, { contenido: initial });
+      if (hasImgs) {
+        updateLoading(loaderId, { message: 'Subiendo capturas...' });
+        await uploadAndReplaceInlineImagesForNovedad({
+          solicitudId: sol.id,
+          novedadId: novId,
+          html: editingNovText,
+          inlineImages: editingNovInlineImages,
+          api: plannerApi
+        });
+      }
       setEditingNovId(null);
       setEditingNovText('');
+      setEditingNovInlineImages([]);
+      endLoading(loaderId);
       await loadDetail({ silent: true });
     } catch (err) {
+      endLoading(loaderId);
       await showAlert({ title: 'No se pudo editar', message: err?.response?.data?.error || err.message, variant: 'warning' });
     } finally {
+      endLoading(loaderId);
       setSavingNovEdit(false);
     }
   };
@@ -222,21 +244,44 @@ export function SolicitudDetailPage() {
 
   const handleAddNovedad = async (e) => {
     e.preventDefault();
+    const hasText = stripHtmlToText(contenidoNov).length > 0 || /<table\b/i.test(contenidoNov);
+    const hasImgs = inlineImagesNov.length > 0 && /data-inline-key="/i.test(contenidoNov);
+    if (!hasText && !hasImgs && filesNov.length === 0) {
+      await showAlert({ title: 'Contenido requerido', message: 'Escribí la novedad, pegá una captura o adjuntá un archivo.', variant: 'warning' });
+      return;
+    }
+
     const loaderId = beginLoading('Enviando comentario...', { immediate: true });
     try {
       const extList = isSystemsTeam
         ? extEmailsNov.split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter((s) => s.includes('@'))
         : [];
+      const initialContent = hasText
+        ? contenidoNov.trim()
+        : hasImgs
+          ? '<p>Captura adjunta.</p>'
+          : `(Archivo adjunto: ${filesNov.map((f) => f.name).join(', ')})`;
       const { novedad } = await plannerApi.addNovedad(sol.id, {
         tipo_novedad: tipoNovedad,
         visibilidad: tipoNovedad === 'nota_interna' ? 'interna' : 'publica',
-        contenido: contenidoNov,
+        contenido: initialContent,
         horas_hombre: Number(horasNov || 0),
         url_referencia: urlNov || null,
         ...(extList.length > 0 ? { destinatarios_externos: extList } : {})
       });
 
-      if (filesNov.length > 0) {
+      if (hasImgs && novedad?.id) {
+        updateLoading(loaderId, { message: 'Subiendo capturas de pantalla...' });
+        await uploadAndReplaceInlineImagesForNovedad({
+          solicitudId: sol.id,
+          novedadId: novedad.id,
+          html: contenidoNov,
+          inlineImages: inlineImagesNov,
+          api: plannerApi
+        });
+      }
+
+      if (filesNov.length > 0 && novedad?.id) {
         updateLoading(loaderId, { message: 'Subiendo archivos adjuntos...' });
         const fd = new FormData();
         fd.append('novedad_id', String(novedad.id));
@@ -245,6 +290,7 @@ export function SolicitudDetailPage() {
       }
 
       setContenidoNov('');
+      setInlineImagesNov([]);
       setHorasNov('0');
       setUrlNov('');
       setExtEmailsNov('');
@@ -742,21 +788,35 @@ export function SolicitudDetailPage() {
                   </div>
                   {editingNovId === nov.id ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
-                      <textarea
-                        className="form-control"
-                        rows={2}
+                      <RichTextEditor
+                        id={`detail-edit-nov-${nov.id}`}
+                        compact
+                        enableImagePaste
+                        minHeight={90}
+                        ariaLabel="Editar novedad"
                         value={editingNovText}
-                        onChange={(e) => setEditingNovText(e.target.value)}
+                        onChange={setEditingNovText}
+                        onInlineImagesChange={setEditingNovInlineImages}
+                        onCtrlEnter={() => handleSaveNovEdit(nov.id)}
                       />
                       <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingNovId(null)}>Cancelar</button>
-                        <button type="button" className="btn btn-primary btn-sm" disabled={savingNovEdit || !editingNovText.trim()} onClick={() => handleSaveNovEdit(nov.id)}>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setEditingNovId(null); setEditingNovInlineImages([]); }}>Cancelar</button>
+                        <button type="button" className="btn btn-primary btn-sm" disabled={savingNovEdit || !hasRichContent(editingNovText)} onClick={() => handleSaveNovEdit(nov.id)}>
                           {savingNovEdit ? 'Guardando...' : 'Guardar'}
                         </button>
                       </div>
                     </div>
                   ) : (
                     <div style={{ fontSize: '0.88rem' }}><RichTextContent text={nov.contenido} /></div>
+                  )}
+                  {(nov.adjuntos || []).some((a) => !a.es_inline) && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                      {nov.adjuntos.filter((a) => !a.es_inline).map((adj) => (
+                        <button key={adj.id} type="button" className="comment-attachment-chip" onClick={() => handleDownload(adj)}>
+                          <Download size={12} /> {adj.nombre_original}
+                        </button>
+                      ))}
+                    </div>
                   )}
                   {nov.url_referencia && (
                     <div style={{ marginTop: 4, fontSize: '0.8rem' }}>
@@ -803,13 +863,17 @@ export function SolicitudDetailPage() {
               )}
             </div>
             <div className="form-field" style={{ marginBottom: 10 }}>
-              <textarea
-                className="form-control"
-                rows={3}
+              <RichTextEditor
+                id="detail-novedad-editor"
+                compact
+                enableImagePaste
+                minHeight={120}
+                ariaLabel="Registrar nueva novedad"
                 value={contenidoNov}
-                onChange={(e) => setContenidoNov(e.target.value)}
-                placeholder="Escribí la respuesta, avance o nota interna..."
-                required
+                onChange={setContenidoNov}
+                onInlineImagesChange={setInlineImagesNov}
+                placeholder="Escribí la respuesta, avance o nota interna, o pegá una captura (Ctrl+V)..."
+                onCtrlEnter={() => handleAddNovedad({ preventDefault: () => {} })}
               />
             </div>
             <div className="form-field" style={{ marginBottom: 10 }}>

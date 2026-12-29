@@ -2390,7 +2390,7 @@ class MysqlRepository {
           data.tipo_novedad,
           visibilidad,
           currentUser.id,
-          data.contenido,
+          sanitizeRichHtml(data.contenido),
           horas,
           data.url_referencia || null,
           data.notificar_email || data.tipo_novedad === 'respuesta_sistemas' ? 1 : 0
@@ -2437,7 +2437,7 @@ class MysqlRepository {
     await withActorConnection(currentUser.email, async (conn) => {
       await conn.query(
         `UPDATE ${tbl('novedades')} SET contenido = ?, actualizado_en = NOW() WHERE id = ?`,
-        [data.contenido, Number(novedadId)]
+        [sanitizeRichHtml(data.contenido), Number(novedadId)]
       );
     }, { transactional: true });
 

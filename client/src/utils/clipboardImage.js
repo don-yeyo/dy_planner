@@ -169,3 +169,56 @@ export async function uploadAndReplaceInlineImages({ solicitudId, html, inlineIm
 
   return { html: finalHtml, uploaded };
 }
+
+/**
+ * Sube las capturas pegadas pendientes asociadas a una novedad/comentario (es_inline=1 + novedad_id),
+ * reemplaza data-inline-key por data-adjunto-id y actualiza el contenido de la novedad.
+ */
+export async function uploadAndReplaceInlineImagesForNovedad({
+  solicitudId,
+  novedadId,
+  html,
+  inlineImages = [],
+  api
+}) {
+  const rawHtml = String(html || '');
+  const active = (inlineImages || []).filter((item) => item?.key && item?.file && rawHtml.includes(`data-inline-key="${item.key}"`));
+  if (active.length === 0) {
+    return { html: rawHtml, uploaded: [] };
+  }
+
+  const uploaded = [];
+  const mapping = new Map();
+  const batchSize = 5;
+
+  for (let i = 0; i < active.length; i += batchSize) {
+    const chunk = active.slice(i, i + batchSize);
+    const fd = new FormData();
+    fd.append('es_inline', '1');
+    fd.append('novedad_id', String(novedadId));
+    chunk.forEach((item) => fd.append('files', item.file));
+    const saved = await api.uploadAdjuntos(solicitudId, fd);
+    const list = Array.isArray(saved) ? saved : [];
+    chunk.forEach((item, idx) => {
+      const adj = list[idx];
+      if (adj?.id) {
+        mapping.set(item.key, { id: adj.id, alt: item.alt || item.file.name || 'Captura adjunta' });
+        uploaded.push(adj);
+      }
+    });
+  }
+
+  const finalHtml = rawHtml.replace(/<img\b[^>]*>/gi, (tag) => {
+    const keyMatch = tag.match(/data-inline-key="([^"]+)"/i);
+    if (!keyMatch) return tag;
+    const mapped = mapping.get(keyMatch[1]);
+    if (!mapped) return '';
+    return `<img data-adjunto-id="${mapped.id}" alt="${escapeAttr(mapped.alt)}" />`;
+  });
+
+  if (uploaded.length > 0) {
+    await api.updateNovedad(solicitudId, novedadId, { contenido: finalHtml });
+  }
+
+  return { html: finalHtml, uploaded };
+}

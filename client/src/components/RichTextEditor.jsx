@@ -31,7 +31,9 @@ export function RichTextEditor({
   required = false,
   enableImagePaste = false,
   onInlineImagesChange = null,
-  maxInlineImages = 8
+  maxInlineImages = 8,
+  compact = false,
+  onCtrlEnter = null
 }) {
   const editorRef = useRef(null);
   const imageInputRef = useRef(null);
@@ -166,10 +168,17 @@ export function RichTextEditor({
     }
   };
 
+  const handleKeyDown = (e) => {
+    if (onCtrlEnter && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      onCtrlEnter();
+    }
+  };
+
   const isEmpty = !hasRichContent(value) && stripHtmlToText(value).length === 0;
 
   return (
-    <div className="rte-wrapper" data-testid={id ? `${id}-rte` : 'rich-text-editor'}>
+    <div className={`rte-wrapper ${compact ? 'rte-compact' : ''}`} data-testid={id ? `${id}-rte` : 'rich-text-editor'}>
       <div className="rte-toolbar" role="toolbar" aria-label="Formato de texto">
         <div className="rte-group">
           <button
@@ -306,9 +315,10 @@ export function RichTextEditor({
         onInput={emitChange}
         onBlur={emitChange}
         onPaste={handlePaste}
+        onKeyDown={handleKeyDown}
       />
 
-      {enableImagePaste && (
+      {enableImagePaste && !compact && (
         <div className="rte-paste-hint">
           Tip: podés pegar capturas de pantalla directamente con Ctrl+V.
         </div>
