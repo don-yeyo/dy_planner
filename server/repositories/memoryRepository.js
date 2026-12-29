@@ -1994,6 +1994,84 @@ class MemoryRepository {
     return this._hydrateSolicitud(s);
   }
 
+  async reabrirSolicitud(id, { comentario = '', solicitar_nueva_aprobacion = false } = {}, currentUser) {
+    if (!currentUser?.es_equipo_sistemas) {
+      const err = new Error('Solo integrantes del equipo de Sistemas pueden reabrir solicitudes rechazadas.');
+      err.statusCode = 403;
+      throw err;
+    }
+    const s = this.solicitudes.find((item) => item.id === Number(id));
+    if (!s) return null;
+
+    const currEst = this.workflow_estados.find((e) => e.id === s.estado_id);
+    if (s.estado_aprobacion !== 'rechazada' && currEst?.codigo !== 'RECHAZADA') {
+      const err = new Error('Solo se pueden reabrir solicitudes que se encuentren rechazadas.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const before = clone(s);
+    const autRows = this.solicitud_autorizadores.filter((sa) => sa.solicitud_id === s.id);
+    const shouldReRequest = Boolean(solicitar_nueva_aprobacion && autRows.length > 0);
+    const autorizadoresConToken = [];
+
+    s.cerrado_en = null;
+    s.aprobado_por_id = null;
+    s.fecha_aprobacion = null;
+    s.comentario_aprobacion = null;
+
+    if (shouldReRequest) {
+      const ttlDays = Math.max(1, Number(process.env.APPROVAL_TOKEN_TTL_DAYS || 7));
+      const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000).toISOString();
+      for (const row of autRows) {
+        const u = this.usuarios.find((item) => item.id === row.usuario_id && item.activo);
+        const rawToken = crypto.randomBytes(32).toString('hex');
+        row.estado = 'pendiente';
+        row.comentario = null;
+        row.token_hash = crypto.createHash('sha256').update(rawToken).digest('hex');
+        row.token_expira_en = expiresAt;
+        row.token_usado_en = null;
+        row.respondido_en = null;
+        if (u) {
+          autorizadoresConToken.push({
+            usuario_id: u.id,
+            nombre: u.nombre,
+            email: u.email,
+            es_externo: Boolean(u.es_externo),
+            rawToken
+          });
+        }
+      }
+      s.requiere_aprobacion = true;
+      s.estado_aprobacion = 'pendiente';
+      const pendEst = this.workflow_estados.find((e) => e.workflow_id === s.workflow_id && e.codigo === 'PEND_APROBACION')
+        || this.workflow_estados.find((e) => e.workflow_id === s.workflow_id && e.codigo === 'NUEVA');
+      if (pendEst) s.estado_id = pendEst.id;
+    } else {
+      s.requiere_aprobacion = false;
+      s.estado_aprobacion = 'no_requerida';
+      const targetCode = s.nivel_jerarquia === 'solicitud' ? 'NUEVA' : 'ANALISIS';
+      const openEst = this.workflow_estados.find((e) => e.workflow_id === s.workflow_id && e.codigo === targetCode)
+        || this.workflow_estados.find((e) => e.workflow_id === s.workflow_id && !e.es_final);
+      if (openEst) s.estado_id = openEst.id;
+    }
+    s.actualizado_en = nowIso();
+
+    this._audit('solicitudes', s.id, 'UPDATE', currentUser.email, before, s);
+
+    await this.addNovedad(s.id, {
+      tipo_novedad: 'sistema',
+      visibilidad: 'publica',
+      contenido: `Solicitud **reabierta** por ${currentUser.nombre}${shouldReRequest ? ' (se volvió a solicitar aprobación a los autorizadores).' : ' (habilitada directamente para gestión de Sistemas).'}${comentario ? ` Motivo: ${comentario}` : ''}`,
+      horas_hombre: 0
+    }, currentUser);
+
+    return {
+      solicitud: await this.getSolicitudById(s.id, currentUser),
+      autorizadoresConToken
+    };
+  }
+
   async setSolicitudAutorizadores(solicitudId, { autorizadores_ids = [], modo_aprobacion = 'cualquiera' }, currentUser) {
     if (!currentUser?.es_equipo_sistemas) {
       const err = new Error('Solo el equipo de Sistemas puede asignar autorizadores.');

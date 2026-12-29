@@ -7,6 +7,7 @@ const {
   createSolicitudSchema,
   updateSolicitudSchema,
   aprobacionSchema,
+  reabrirSolicitudSchema,
   setAutorizadoresSchema,
   aprobarSistemasSchema,
   deleteSolicitudSchema,
@@ -20,7 +21,8 @@ const {
   notifyOnSolicitudCreated,
   notifyOnRespuestaNovedad,
   notifyOnSolicitudUpdated,
-  notifyOnAutorizadoresAssigned
+  notifyOnAutorizadoresAssigned,
+  notifyOnSolicitudReopened
 } = require('../services/notificationOrchestrator');
 const { storeAttachmentBinary, readAttachmentBinary } = require('../services/attachmentService');
 const { runNotificationTask } = require('../utils/notificationRunner');
@@ -112,6 +114,39 @@ router.post('/:id/rechazar', requireAuth, validateBody(aprobacionSchema), async 
     if (!existing) return res.status(404).json({ error: 'Solicitud no encontrada.' });
     const updated = await repo.approveSolicitud(req.params.id, false, req.body.comentario, req.currentUser);
     res.json({ solicitud: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/reabrir', requireAuth, requireSystemsTeam, validateBody(reabrirSolicitudSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const existing = await repo.getSolicitudById(req.params.id, req.currentUser);
+    if (!existing) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+    const result = await repo.reabrirSolicitud(req.params.id, req.body, req.currentUser);
+    if (!result) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+
+    const notificaciones = await runNotificationTask(async () => {
+      const notifAut = result.autorizadoresConToken?.length > 0
+        ? await notifyOnAutorizadoresAssigned({
+            repo,
+            solicitud: result.solicitud,
+            autorizadoresConToken: result.autorizadoresConToken,
+            asignadoPor: req.currentUser
+          })
+        : null;
+      const notifReopen = await notifyOnSolicitudReopened({
+        repo,
+        solicitud: result.solicitud,
+        autor: req.currentUser,
+        comentario: req.body.comentario || '',
+        solicitarNuevaAprobacion: Boolean(req.body.solicitar_nueva_aprobacion && result.autorizadoresConToken?.length > 0)
+      });
+      return { reopen: notifReopen, autorizadores: notifAut };
+    });
+
+    res.json({ solicitud: result.solicitud, notificaciones });
   } catch (err) {
     next(err);
   }

@@ -66,6 +66,7 @@ export const plannerApi = {
   aprobarSolicitud: (id, comentario) => api.post(`/solicitudes/${id}/aprobar`, { comentario }).then((r) => r.data.solicitud),
   aprobarSistemas: (id, payload) => api.post(`/solicitudes/${id}/aprobar-sistemas`, payload).then((r) => r.data.solicitud),
   rechazarSolicitud: (id, comentario) => api.post(`/solicitudes/${id}/rechazar`, { comentario }).then((r) => r.data.solicitud),
+  reabrirSolicitud: (id, payload = {}) => api.post(`/solicitudes/${id}/reabrir`, payload).then((r) => r.data.solicitud),
   setSolicitudAutorizadores: (id, payload) => api.put(`/solicitudes/${id}/autorizadores`, payload).then((r) => r.data),
   verifyEmailApproval: (token) =>
     axios.get(`${baseURL}/aprobaciones-email/verificar`, { params: { token }, timeout: 25000 }).then((r) => r.data),

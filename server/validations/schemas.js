@@ -107,6 +107,11 @@ const aprobacionSchema = z.object({
   comentario: z.string().trim().max(500).optional().default('')
 });
 
+const reabrirSolicitudSchema = z.object({
+  comentario: z.string().trim().max(1000).optional().default(''),
+  solicitar_nueva_aprobacion: z.boolean().optional().default(false)
+});
+
 const setAutorizadoresSchema = z.object({
   autorizadores_ids: z.array(z.coerce.number().int().positive()).max(20),
   modo_aprobacion: z.enum(['cualquiera', 'todos']).default('cualquiera')
@@ -373,6 +378,7 @@ module.exports = {
   createSolicitudSchema,
   updateSolicitudSchema,
   aprobacionSchema,
+  reabrirSolicitudSchema,
   setAutorizadoresSchema,
   emailApprovalRespondSchema,
   aprobarSistemasSchema,

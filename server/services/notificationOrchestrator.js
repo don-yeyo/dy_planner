@@ -498,6 +498,64 @@ async function notifyOnAutorizadorDecision({ repo, solicitud, autorizadorNombre,
   return { notified: true, recipients: recipientList, email, push };
 }
 
+async function notifyOnSolicitudReopened({ repo, solicitud, autor, comentario = '', solicitarNuevaAprobacion = false }) {
+  if (!solicitud) return { notified: false };
+  const recipientList = await resolveStakeholderEmails(repo, solicitud);
+  if (solicitud.asignado_email && !recipientList.includes(solicitud.asignado_email.toLowerCase())) {
+    recipientList.push(solicitud.asignado_email.toLowerCase());
+  }
+  const portalUrl = buildPortalUrl(solicitud.id);
+  const bodyHtml = `
+    <p>El equipo de Sistemas (<strong>${escapeHtml(autor?.nombre || autor?.email || 'Sistemas')}</strong>) reabrió la solicitud <strong>${escapeHtml(solicitud.codigo)}</strong>.</p>
+    <ul>
+      <li><strong>Nuevo estado:</strong> ${escapeHtml(solicitud.estado_nombre)}</li>
+      ${solicitarNuevaAprobacion ? '<li><strong>Aprobación:</strong> Se volvió a solicitar autorización a los responsables asignados.</li>' : ''}
+      ${comentario ? `<li><strong>Motivo / nota:</strong> ${escapeHtml(comentario)}</li>` : ''}
+    </ul>
+  `;
+
+  const email = recipientList.length > 0
+    ? await sendEmail({
+        to: recipientList,
+        subject: `[DY Planner] [${solicitud.codigo}] Solicitud reabierta`,
+        title: `Solicitud reabierta · ${solicitud.codigo}`,
+        subtitle: solicitud.titulo,
+        bodyHtml,
+        ctaUrl: portalUrl,
+        ctaLabel: 'Ver Seguimiento',
+        solicitudId: solicitud.id,
+        repo
+      })
+    : null;
+
+  const push = recipientList.length > 0
+    ? await sendPushToEmails({
+        repo,
+        emails: recipientList,
+        title: `Solicitud reabierta: ${solicitud.codigo}`,
+        body: comentario ? comentario.slice(0, 140) : solicitud.titulo,
+        url: `/tracking/${solicitud.id}`,
+        solicitudId: solicitud.id
+      })
+    : null;
+
+  const teams = await sendTeamsMessage({
+    title: `Solicitud reabierta · ${solicitud.codigo}`,
+    subtitle: solicitud.titulo,
+    facts: [
+      { title: 'Reabierta por', value: autor?.nombre || autor?.email },
+      { title: 'Nuevo estado', value: solicitud.estado_nombre },
+      ...(solicitarNuevaAprobacion ? [{ title: 'Aprobación', value: 'Se solicitó nueva autorización' }] : [])
+    ],
+    summaryText: comentario || 'El caso vuelve a estar abierto para su gestión.',
+    actionUrl: portalUrl,
+    solicitudId: solicitud.id,
+    repo
+  });
+
+  return { notified: true, recipients: recipientList, email, push, teams };
+}
+
 module.exports = {
   buildPortalUrl,
   formatRichTextToSafeHtml,
@@ -506,5 +564,6 @@ module.exports = {
   notifyOnRespuestaNovedad,
   notifyOnSolicitudUpdated,
   notifyOnAutorizadoresAssigned,
-  notifyOnAutorizadorDecision
+  notifyOnAutorizadorDecision,
+  notifyOnSolicitudReopened
 };

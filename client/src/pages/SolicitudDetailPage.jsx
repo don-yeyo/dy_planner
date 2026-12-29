@@ -11,7 +11,8 @@ import {
   Trash2,
   ArrowLeft,
   CheckCircle2,
-  Pencil
+  Pencil,
+  RotateCcw
 } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
@@ -21,6 +22,7 @@ import { PrioritySelect } from '../components/PrioritySelect';
 import { SubtareasChecklist } from '../components/SubtareasChecklist';
 import { AutorizadoresPanel } from '../components/AutorizadoresPanel';
 import { AprobarSistemasModal } from '../components/AprobarSistemasModal';
+import { ReabrirSolicitudModal } from '../components/ReabrirSolicitudModal';
 import { AttachmentUploader } from '../components/AttachmentUploader';
 import { Modal } from '../components/Modal';
 import { RichTextContent } from '../components/RichTextContent';
@@ -61,6 +63,7 @@ export function SolicitudDetailPage() {
   const [equipoDestino, setEquipoDestino] = useState('sin_clasificar');
   const [modalidad, setModalidad] = useState('');
   const [triageOpen, setTriageOpen] = useState(false);
+  const [reabrirOpen, setReabrirOpen] = useState(false);
 
   // Edición de comentarios (<= 6hs)
   const [editingNovId, setEditingNovId] = useState(null);
@@ -344,6 +347,16 @@ export function SolicitudDetailPage() {
           {isSystemsTeam && sol.nivel_jerarquia === 'solicitud' && !sol.estado_es_final && ['NUEVA', 'PEND_APROBACION'].includes(sol.estado_codigo) && (
             <button type="button" className="btn btn-success btn-sm" onClick={() => setTriageOpen(true)}>
               <CheckCircle2 size={15} /> Aprobar e incorporar
+            </button>
+          )}
+          {isSystemsTeam && (sol.estado_aprobacion === 'rechazada' || sol.estado_codigo === 'RECHAZADA') && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              data-testid="btn-reabrir-solicitud"
+              onClick={() => setReabrirOpen(true)}
+            >
+              <RotateCcw size={15} /> Reabrir solicitud
             </button>
           )}
           {sol.estado_aprobacion === 'pendiente' && (isLeader || isGerencia) && (
@@ -795,6 +808,15 @@ export function SolicitudDetailPage() {
         onClose={() => setTriageOpen(false)}
         onApproved={async () => {
           setTriageOpen(false);
+          await Promise.all([loadDetail(), refreshProfile?.()]);
+        }}
+      />
+
+      <ReabrirSolicitudModal
+        solicitud={sol}
+        isOpen={reabrirOpen}
+        onClose={() => setReabrirOpen(false)}
+        onReopened={async () => {
           await Promise.all([loadDetail(), refreshProfile?.()]);
         }}
       />

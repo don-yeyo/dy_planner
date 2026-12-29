@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { PlusCircle, Check, X, Link2, CheckCircle2 } from 'lucide-react';
+import { PlusCircle, Check, X, Link2, CheckCircle2, RotateCcw } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
@@ -8,6 +8,7 @@ import { ResponsiveTable } from '../components/ResponsiveTable';
 import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge, ModalidadBadge } from '../components/Badges';
 import { PrioritySelect } from '../components/PrioritySelect';
 import { AprobarSistemasModal } from '../components/AprobarSistemasModal';
+import { ReabrirSolicitudModal } from '../components/ReabrirSolicitudModal';
 import { UserAvatar } from '../components/UserAvatar';
 import { CommentThread } from '../components/CommentThread';
 import { formatHumanDateTime, formatCompactDateTime } from '../utils/dates';
@@ -37,6 +38,7 @@ export function PortalPage() {
   const [editingCell, setEditingCell] = useState(null);
   const [editingTitleVal, setEditingTitleVal] = useState('');
   const [triageSolicitud, setTriageSolicitud] = useState(null);
+  const [reabrirSolicitud, setReabrirSolicitud] = useState(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -280,9 +282,10 @@ export function PortalPage() {
           ['NUEVA', 'PEND_APROBACION'].includes(r.estado_codigo);
         const canAreaApprove = r.estado_aprobacion === 'pendiente' && !canTriaje && (isLeader || isGerencia);
         const canRejectPending = r.estado_aprobacion === 'pendiente' && (isLeader || isSystemsTeam || isGerencia);
+        const canReopen = isSystemsTeam && (r.estado_aprobacion === 'rechazada' || r.estado_codigo === 'RECHAZADA');
         const showInlineApproval =
           showAprobacionCol &&
-          ((r.estado_aprobacion && r.estado_aprobacion !== 'no_requerida') || canTriaje || canAreaApprove || canRejectPending);
+          ((r.estado_aprobacion && r.estado_aprobacion !== 'no_requerida') || canTriaje || canAreaApprove || canRejectPending || canReopen);
 
         return (
           <div style={{ minWidth: 165 }}>
@@ -381,6 +384,21 @@ export function PortalPage() {
                     title="Rechazar"
                   >
                     <X size={12} />
+                  </button>
+                )}
+                {canReopen && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ padding: '2px 7px', minHeight: 22, fontSize: '0.71rem' }}
+                    data-testid={`btn-reabrir-${r.id}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setReabrirSolicitud(r);
+                    }}
+                    title="Reabrir solicitud rechazada"
+                  >
+                    <RotateCcw size={12} /> Reabrir
                   </button>
                 )}
               </div>
@@ -667,6 +685,16 @@ export function PortalPage() {
         onClose={() => setTriageSolicitud(null)}
         onApproved={async () => {
           setTriageSolicitud(null);
+          await Promise.all([loadData(), refreshProfile?.()]);
+        }}
+      />
+
+      <ReabrirSolicitudModal
+        solicitud={reabrirSolicitud}
+        isOpen={Boolean(reabrirSolicitud)}
+        onClose={() => setReabrirSolicitud(null)}
+        onReopened={async () => {
+          setReabrirSolicitud(null);
           await Promise.all([loadData(), refreshProfile?.()]);
         }}
       />

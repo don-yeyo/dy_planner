@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { ExternalLink, Send, Download, Lock, Save, Trash2, X, Pencil } from 'lucide-react';
+import { ExternalLink, Send, Download, Lock, Save, Trash2, X, Pencil, RotateCcw } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
@@ -9,6 +9,7 @@ import { EstadoBadge, PriorityBadge, NivelBadge, AprobacionBadge, TeamBadge, Mod
 import { PrioritySelect } from './PrioritySelect';
 import { SubtareasChecklist } from './SubtareasChecklist';
 import { AutorizadoresPanel } from './AutorizadoresPanel';
+import { ReabrirSolicitudModal } from './ReabrirSolicitudModal';
 import { UserAvatar } from './UserAvatar';
 import { RichTextContent } from './RichTextContent';
 import { formatHumanDateTime } from '../utils/dates';
@@ -41,6 +42,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
 
   const [editingNovId, setEditingNovId] = useState(null);
   const [editingNovText, setEditingNovText] = useState('');
+  const [reabrirOpen, setReabrirOpen] = useState(false);
 
   const loadDetail = useCallback(async ({ silent = false } = {}) => {
     if (!solicitudId) return;
@@ -213,9 +215,21 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
                 </span>
               )}
             </div>
-            <Link to={`/solicitudes/${sol.id}`} className="btn btn-secondary btn-sm" onClick={onClose}>
-              <ExternalLink size={14} /> Abrir vista completa
-            </Link>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {isSystemsTeam && (sol.estado_aprobacion === 'rechazada' || sol.estado_codigo === 'RECHAZADA') && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  data-testid="btn-reabrir-solicitud"
+                  onClick={() => setReabrirOpen(true)}
+                >
+                  <RotateCcw size={14} /> Reabrir solicitud
+                </button>
+              )}
+              <Link to={`/solicitudes/${sol.id}`} className="btn btn-secondary btn-sm" onClick={onClose}>
+                <ExternalLink size={14} /> Abrir vista completa
+              </Link>
+            </div>
           </div>
 
           <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: 10, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }} data-testid="modal-summary-bar">
@@ -499,6 +513,15 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
           </div>
         </div>
       )}
+      <ReabrirSolicitudModal
+        solicitud={sol}
+        isOpen={reabrirOpen}
+        onClose={() => setReabrirOpen(false)}
+        onReopened={async () => {
+          await loadDetail({ silent: true });
+          onUpdated?.();
+        }}
+      />
     </Modal>
   );
 }
