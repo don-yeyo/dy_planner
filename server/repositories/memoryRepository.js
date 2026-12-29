@@ -3419,6 +3419,152 @@ class MemoryRepository {
     }
     return clone(items.slice(0, 200));
   }
+
+  async getOperationalResetSummary() {
+    const solicitudes = this.solicitudes.filter((s) => s.nivel_jerarquia === 'solicitud').length;
+    const items_agiles = this.solicitudes.filter((s) => ['epica', 'tarea', 'subtarea'].includes(s.nivel_jerarquia)).length;
+    return {
+      solicitudes,
+      items_agiles,
+      sprints: this.sprints.length,
+      objetivos: this.objetivos.length,
+      notificaciones_log: this.notificaciones_log.length,
+      auditoria: this.auditoria.length
+    };
+  }
+
+  async resetOperationalData(options = {}, currentUser = null) {
+    const isSysadmin = Boolean(currentUser?.es_sysadmin || currentUser?.roles?.includes('sysadmin'));
+    if (!isSysadmin) {
+      const err = new Error('Solo usuarios Sysadmin pueden reiniciar los datos operativos.');
+      err.statusCode = 403;
+      throw err;
+    }
+    if (String(options.confirmacion || '').trim().toLowerCase() !== 'vaciar') {
+      const err = new Error('Debés escribir exactamente "vaciar" para confirmar el reinicio.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const incSol = Boolean(options.incluir_solicitudes);
+    const incAgiles = Boolean(options.incluir_items_agiles);
+    const incSprints = Boolean(options.incluir_sprints);
+    const incObjetivos = Boolean(options.incluir_objetivos);
+    const incNotifLog = Boolean(options.incluir_notificaciones_log);
+
+    if (!incSol && !incAgiles && !incSprints && !incObjetivos && !incNotifLog) {
+      const err = new Error('Seleccioná al menos un bloque de datos para vaciar.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if ((incObjetivos || incNotifLog) && !incAgiles) {
+      const err = new Error('Para eliminar objetivos o el historial de informes/notificaciones debés seleccionar también Tareas, Épicas y Subtareas.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const eliminados = {
+      solicitudes: 0,
+      items_agiles: 0,
+      novedades: 0,
+      adjuntos: 0,
+      sprints: 0,
+      objetivos: 0,
+      notificaciones_log: 0
+    };
+
+    const nivelesABorrar = new Set();
+    if (incSol) nivelesABorrar.add('solicitud');
+    if (incAgiles) {
+      nivelesABorrar.add('subtarea');
+      nivelesABorrar.add('tarea');
+      nivelesABorrar.add('epica');
+    }
+
+    if (nivelesABorrar.size > 0) {
+      const idsToDelete = new Set();
+      for (const s of this.solicitudes) {
+        if (nivelesABorrar.has(s.nivel_jerarquia)) {
+          idsToDelete.add(s.id);
+          if (s.nivel_jerarquia === 'solicitud') eliminados.solicitudes += 1;
+          else eliminados.items_agiles += 1;
+        }
+      }
+
+      if (idsToDelete.size > 0) {
+        for (const s of this.solicitudes) {
+          if (idsToDelete.has(s.padre_id)) s.padre_id = null;
+          if (idsToDelete.has(s.epica_id)) s.epica_id = null;
+          if (idsToDelete.has(s.clonada_desde_id)) s.clonada_desde_id = null;
+        }
+        const beforeAdj = this.adjuntos.length;
+        this.adjuntos = this.adjuntos.filter((a) => !idsToDelete.has(a.solicitud_id));
+        eliminados.adjuntos = beforeAdj - this.adjuntos.length;
+
+        const beforeNov = this.novedades.length;
+        this.novedades = this.novedades.filter((n) => !idsToDelete.has(n.solicitud_id));
+        eliminados.novedades = beforeNov - this.novedades.length;
+
+        this.solicitud_autorizadores = this.solicitud_autorizadores.filter((sa) => !idsToDelete.has(sa.solicitud_id));
+        this.solicitud_seguidores = this.solicitud_seguidores.filter((ss) => !idsToDelete.has(ss.solicitud_id));
+        this.solicitud_relaciones = this.solicitud_relaciones.filter(
+          (sr) => !idsToDelete.has(sr.solicitud_origen_id) && !idsToDelete.has(sr.solicitud_destino_id)
+        );
+        this.objetivo_solicitudes = this.objetivo_solicitudes.filter((os) => !idsToDelete.has(os.solicitud_id));
+        this.solicitudes = this.solicitudes.filter((s) => !idsToDelete.has(s.id));
+      }
+    }
+
+    if (incSprints) {
+      eliminados.sprints = this.sprints.length;
+      for (const s of this.solicitudes) {
+        if (s.sprint_id !== null) s.sprint_id = null;
+      }
+      this.sprints = [];
+    }
+
+    if (incObjetivos) {
+      eliminados.objetivos = this.objetivos.length;
+      for (const s of this.solicitudes) {
+        if (s.objetivo_id !== null) s.objetivo_id = null;
+      }
+      this.objetivo_solicitudes = [];
+      this.objetivo_novedades = [];
+      this.objetivo_propietarios = [];
+      this.objetivos = [];
+    }
+
+    if (incNotifLog) {
+      eliminados.notificaciones_log = this.notificaciones_log.length;
+      this.notificaciones_log = [];
+    }
+
+    // La tabla auditoria NUNCA se vacía y registra explícitamente el reinicio
+    this._audit(
+      'sistema_mantenimiento',
+      'reset_operativo',
+      'DELETE',
+      currentUser.email,
+      {
+        opciones: {
+          incluir_solicitudes: incSol,
+          incluir_items_agiles: incAgiles,
+          incluir_sprints: incSprints,
+          incluir_objetivos: incObjetivos,
+          incluir_notificaciones_log: incNotifLog
+        },
+        eliminados
+      },
+      {
+        accion: 'reinicio_operativo_selectivo',
+        auditoria_preservada: true,
+        maestros_preservados: true
+      }
+    );
+
+    const resumen_actual = await this.getOperationalResetSummary();
+    return { ok: true, eliminados, resumen_actual };
+  }
 }
 
 module.exports = { MemoryRepository };

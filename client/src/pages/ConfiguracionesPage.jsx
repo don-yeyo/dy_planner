@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Save, Mail, MessageSquare, Plus, Trash2, Bell, Pencil, Check, X, UserPlus, UserX, UserCheck } from 'lucide-react';
+import { Save, Mail, MessageSquare, Plus, Trash2, Bell, Pencil, Check, X, UserPlus, UserX, UserCheck, AlertTriangle } from 'lucide-react';
 import { plannerApi } from '../services/api';
 import { useAuth } from '../config/AuthContext';
 import { useDialog } from '../config/DialogContext';
@@ -65,19 +65,35 @@ export function ConfiguracionesPage() {
   const [usrSysadmin, setUsrSysadmin] = useState(false);
   const [savingUser, setSavingUser] = useState(false);
 
+  // Zona de Peligro (Danger Area) — solo sysadmin
+  const isSysadmin = Boolean(currentUser?.es_sysadmin || currentUser?.roles?.includes('sysadmin'));
+  const [resetSummary, setResetSummary] = useState(null);
+  const [dangerOpts, setDangerOpts] = useState({
+    incluir_solicitudes: false,
+    incluir_items_agiles: false,
+    incluir_sprints: false,
+    incluir_objetivos: false,
+    incluir_notificaciones_log: false
+  });
+  const [dangerModalOpen, setDangerModalOpen] = useState(false);
+  const [dangerConfirmText, setDangerConfirmText] = useState('');
+  const [executingDangerReset, setExecutingDangerReset] = useState(false);
+
   const loadAll = useCallback(async () => {
-    const [cfgData, cats, usrs, notifs, rules] = await Promise.all([
+    const [cfgData, cats, usrs, notifs, rules, rSum] = await Promise.all([
       plannerApi.getConfiguraciones(),
       plannerApi.getCatalogos(),
       plannerApi.listUsuarios(),
       plannerApi.listNotificadores(),
-      plannerApi.listReglasAprobacion()
+      plannerApi.listReglasAprobacion(),
+      isSysadmin ? plannerApi.getResetSummary().catch(() => null) : Promise.resolve(null)
     ]);
 
     setCatalogos(cats);
     setUsuarios(usrs);
     setNotificadores(notifs);
     setReglas(rules);
+    if (rSum) setResetSummary(rSum);
 
     const map = Object.fromEntries((cfgData.configs || []).map((c) => [c.clave, c.valor_json]));
     setEmailsPeriodicos((map['informes.emails_destinatarios_periodicos'] || []).join(', '));
@@ -99,7 +115,63 @@ export function ConfiguracionesPage() {
       );
       setSelectedTipoListId(String((firstWithSelect || cats.tipos_solicitud[0]).id));
     }
-  }, [notUserId, selectedTipoListId]);
+  }, [notUserId, selectedTipoListId, isSysadmin]);
+
+  const anyDangerSelected =
+    dangerOpts.incluir_solicitudes ||
+    dangerOpts.incluir_items_agiles ||
+    dangerOpts.incluir_sprints ||
+    dangerOpts.incluir_objetivos ||
+    dangerOpts.incluir_notificaciones_log;
+
+  const toggleDangerOpt = (key, checked) => {
+    setDangerOpts((prev) => {
+      const next = { ...prev, [key]: checked };
+      // Objetivos e historial de informes/notificaciones solo se habilitan cuando se borran ítems ágiles
+      if (key === 'incluir_items_agiles' && !checked) {
+        next.incluir_objetivos = false;
+        next.incluir_notificaciones_log = false;
+      }
+      return next;
+    });
+  };
+
+  const handleConfirmDangerReset = async (e) => {
+    e.preventDefault();
+    if (dangerConfirmText.trim().toLowerCase() !== 'vaciar') return;
+    setExecutingDangerReset(true);
+    try {
+      const res = await plannerApi.resetOperationalData({
+        ...dangerOpts,
+        confirmacion: dangerConfirmText.trim()
+      });
+      setDangerModalOpen(false);
+      setDangerConfirmText('');
+      setDangerOpts({
+        incluir_solicitudes: false,
+        incluir_items_agiles: false,
+        incluir_sprints: false,
+        incluir_objetivos: false,
+        incluir_notificaciones_log: false
+      });
+      if (res?.resumen_actual) setResetSummary(res.resumen_actual);
+      const del = res?.eliminados || {};
+      await showAlert({
+        title: 'Reinicio operativo completado',
+        message: `Datos vaciados correctamente:\n• Solicitudes: ${del.solicitudes ?? 0}\n• Tareas/Épicas/Subtareas: ${del.items_agiles ?? 0}\n• Novedades: ${del.novedades ?? 0}\n• Adjuntos: ${del.adjuntos ?? 0}\n• Sprints: ${del.sprints ?? 0}\n• Objetivos: ${del.objetivos ?? 0}\n• Historial de informes/notificaciones: ${del.notificaciones_log ?? 0}\n\nLas tablas maestras, usuarios, configuraciones y la auditoría se mantuvieron intactos.`,
+        variant: 'success'
+      });
+      await loadAll();
+    } catch (err) {
+      await showAlert({
+        title: 'No se pudo reiniciar',
+        message: err?.response?.data?.error || err.message,
+        variant: 'error'
+      });
+    } finally {
+      setExecutingDangerReset(false);
+    }
+  };
 
   useEffect(() => {
     loadAll();
@@ -435,6 +507,16 @@ export function ConfiguracionesPage() {
         <button type="button" className={`tab-btn ${tab === 'catalogos' ? 'active' : ''}`} onClick={() => setTab('catalogos')}>
           Catálogos y Listas
         </button>
+        {isSysadmin && (
+          <button
+            type="button"
+            className={`tab-btn danger-tab-btn ${tab === 'peligro' ? 'active' : ''}`}
+            onClick={() => setTab('peligro')}
+            data-testid="tab-danger-area"
+          >
+            <AlertTriangle size={14} /> Zona de Peligro
+          </button>
+        )}
       </div>
 
       {tab === 'general' && (
@@ -1101,6 +1183,185 @@ export function ConfiguracionesPage() {
             <button type="button" className="btn btn-secondary" onClick={() => setUserModalOpen(false)}>Cancelar</button>
             <button type="submit" className="btn btn-primary" disabled={savingUser}>
               {savingUser ? 'Guardando...' : editingUser ? 'Guardar cambios' : 'Crear usuario'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {isSysadmin && tab === 'peligro' && (
+        <div className="card danger-zone-card" data-testid="danger-area-panel">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+            <AlertTriangle size={22} color="#dc2626" />
+            <div>
+              <h3 style={{ margin: 0, color: '#dc2626' }}>Zona de Peligro · Reinicio Operativo</h3>
+              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                Acción irreversible exclusiva de Sysadmin. Permite vaciar datos operativos seleccionados.
+              </div>
+            </div>
+          </div>
+
+          <div className="alert-box alert-warning" style={{ marginBottom: 16 }}>
+            <AlertTriangle size={18} />
+            <span>
+              <strong>NO se eliminarán:</strong> usuarios, roles, áreas, tipos de solicitud, listas desplegables, reglas de aprobación, notificadores, configuraciones ni <strong>Auditoría</strong> ({resetSummary?.auditoria ?? '—'} registros). La tabla de auditoría <strong>nunca se vacía</strong> y dejará constancia de este reinicio.
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
+            <label className="danger-option-row">
+              <input
+                type="checkbox"
+                checked={dangerOpts.incluir_solicitudes}
+                onChange={(e) => toggleDangerOpt('incluir_solicitudes', e.target.checked)}
+                data-testid="danger-opt-solicitudes"
+              />
+              <div style={{ flex: 1 }}>
+                <strong>Solicitudes</strong>
+                <div className="danger-option-desc">Ingresos pendientes y en seguimiento, junto con sus comentarios, autorizadores y adjuntos.</div>
+              </div>
+              <span className="badge badge-muted">{resetSummary?.solicitudes ?? 0} reg.</span>
+            </label>
+
+            <label className="danger-option-row">
+              <input
+                type="checkbox"
+                checked={dangerOpts.incluir_items_agiles}
+                onChange={(e) => toggleDangerOpt('incluir_items_agiles', e.target.checked)}
+                data-testid="danger-opt-agiles"
+              />
+              <div style={{ flex: 1 }}>
+                <strong>Tareas, Épicas y Subtareas</strong>
+                <div className="danger-option-desc">Elementos del Backlog y Tablero, junto con sus comentarios, relaciones y adjuntos.</div>
+              </div>
+              <span className="badge badge-muted">{resetSummary?.items_agiles ?? 0} reg.</span>
+            </label>
+
+            <label className="danger-option-row">
+              <input
+                type="checkbox"
+                checked={dangerOpts.incluir_sprints}
+                onChange={(e) => toggleDangerOpt('incluir_sprints', e.target.checked)}
+                data-testid="danger-opt-sprints"
+              />
+              <div style={{ flex: 1 }}>
+                <strong>Sprints</strong>
+                <div className="danger-option-desc">Elimina todos los sprints (si no se borran las tareas, se desvinculan del sprint automáticamente).</div>
+              </div>
+              <span className="badge badge-muted">{resetSummary?.sprints ?? 0} reg.</span>
+            </label>
+
+            <label className={`danger-option-row ${!dangerOpts.incluir_items_agiles ? 'disabled' : ''}`}>
+              <input
+                type="checkbox"
+                checked={dangerOpts.incluir_objetivos}
+                disabled={!dangerOpts.incluir_items_agiles}
+                onChange={(e) => toggleDangerOpt('incluir_objetivos', e.target.checked)}
+                data-testid="danger-opt-objetivos"
+              />
+              <div style={{ flex: 1 }}>
+                <strong>Objetivos</strong>
+                <div className="danger-option-desc">
+                  Elimina objetivos, propietarios, novedades y vínculos.
+                  {!dangerOpts.incluir_items_agiles && ' (Requiere seleccionar Tareas, Épicas y Subtareas)'}
+                </div>
+              </div>
+              <span className="badge badge-muted">{resetSummary?.objetivos ?? 0} reg.</span>
+            </label>
+
+            <label className={`danger-option-row ${!dangerOpts.incluir_items_agiles ? 'disabled' : ''}`}>
+              <input
+                type="checkbox"
+                checked={dangerOpts.incluir_notificaciones_log}
+                disabled={!dangerOpts.incluir_items_agiles}
+                onChange={(e) => toggleDangerOpt('incluir_notificaciones_log', e.target.checked)}
+                data-testid="danger-opt-informes"
+              />
+              <div style={{ flex: 1 }}>
+                <strong>Historial de informes y notificaciones</strong>
+                <div className="danger-option-desc">
+                  Vacía el registro de envíos de informes, emails, Teams y Push (los reportes dinámicos se recalculan según los datos vigentes).
+                  {!dangerOpts.incluir_items_agiles && ' (Requiere seleccionar Tareas, Épicas y Subtareas)'}
+                </div>
+              </div>
+              <span className="badge badge-muted">{resetSummary?.notificaciones_log ?? 0} reg.</span>
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={!anyDangerSelected}
+              onClick={() => {
+                setDangerConfirmText('');
+                setDangerModalOpen(true);
+              }}
+              data-testid="danger-open-modal-btn"
+            >
+              <Trash2 size={15} /> Vaciar datos seleccionados...
+            </button>
+          </div>
+        </div>
+      )}
+
+      <Modal
+        isOpen={dangerModalOpen}
+        onClose={() => !executingDangerReset && setDangerModalOpen(false)}
+        title="Confirmar reinicio operativo"
+        loading={executingDangerReset}
+      >
+        <form onSubmit={handleConfirmDangerReset} data-testid="danger-reset-modal">
+          <div className="alert-box alert-danger" style={{ marginBottom: 12 }}>
+            <AlertTriangle size={18} />
+            <span>
+              Esta acción es <strong>irreversible</strong> y quedará registrada en la Auditoría a nombre de <strong>{currentUser?.email}</strong>.
+            </span>
+          </div>
+
+          <p style={{ fontSize: '0.88rem', marginTop: 0 }}>
+            Se eliminarán los siguientes bloques de datos:
+          </p>
+          <ul style={{ fontSize: '0.85rem', marginTop: 0, marginBottom: 14 }}>
+            {dangerOpts.incluir_solicitudes && <li><strong>Solicitudes</strong> ({resetSummary?.solicitudes ?? 0} registros + sus novedades y adjuntos)</li>}
+            {dangerOpts.incluir_items_agiles && <li><strong>Tareas, Épicas y Subtareas</strong> ({resetSummary?.items_agiles ?? 0} registros + sus novedades y adjuntos)</li>}
+            {dangerOpts.incluir_sprints && <li><strong>Sprints</strong> ({resetSummary?.sprints ?? 0} registros)</li>}
+            {dangerOpts.incluir_objetivos && <li><strong>Objetivos</strong> ({resetSummary?.objetivos ?? 0} registros + novedades y vínculos)</li>}
+            {dangerOpts.incluir_notificaciones_log && <li><strong>Historial de informes y notificaciones</strong> ({resetSummary?.notificaciones_log ?? 0} registros)</li>}
+          </ul>
+
+          <div className="form-field" style={{ marginBottom: 16 }}>
+            <label className="form-label" htmlFor="danger-confirm-input">
+              Para confirmar, escribí exactamente <strong>vaciar</strong>:
+            </label>
+            <input
+              id="danger-confirm-input"
+              data-testid="danger-confirm-input"
+              type="text"
+              className="form-control"
+              value={dangerConfirmText}
+              onChange={(e) => setDangerConfirmText(e.target.value)}
+              placeholder="vaciar"
+              autoComplete="off"
+              autoFocus
+            />
+          </div>
+
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setDangerModalOpen(false)}
+              disabled={executingDangerReset}
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="btn btn-danger"
+              disabled={executingDangerReset || dangerConfirmText.trim().toLowerCase() !== 'vaciar'}
+              data-testid="danger-confirm-submit"
+            >
+              <Trash2 size={14} /> {executingDangerReset ? 'Vaciando...' : 'Confirmar vaciado'}
             </button>
           </div>
         </form>

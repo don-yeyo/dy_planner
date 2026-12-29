@@ -341,3 +341,68 @@ test('Reapertura de solicitud rechazada por Sistemas (directa y con nueva aproba
     server.close();
   }
 });
+
+test('Zona de Peligro (reset-operativo): solo sysadmin, exige "vaciar", dependencias de objetivos/informes, preserva maestros y auditoría', async () => {
+  const repo = new MemoryRepository();
+  setRepositoryForTests(repo);
+
+  const gab = { ...(await repo.findUserByEmail('gabriel@donyeyo.com.ar')), roles: ['software', 'sysadmin'], es_sysadmin: true, es_gerencia: false, es_equipo_sistemas: true, equipo_sistemas: 'software', rol_base: 'software' };
+  const dev = { ...(await repo.findUserByEmail('dev@donyeyo.com.ar')), roles: ['software'], es_sysadmin: false, es_gerencia: false, es_equipo_sistemas: true, equipo_sistemas: 'software', rol_base: 'software' };
+
+  const usuariosAntes = repo.usuarios.length;
+  const areasAntes = repo.areas.length;
+  const tiposAntes = repo.tipos_solicitud.length;
+  const auditoriaAntes = repo.auditoria.length;
+
+  // No-sysadmin bloqueado con 403
+  await assert.rejects(
+    () => repo.resetOperationalData({ confirmacion: 'vaciar', incluir_solicitudes: true }, dev),
+    (err) => err.statusCode === 403
+  );
+
+  // Confirmación incorrecta bloqueada con 400
+  await assert.rejects(
+    () => repo.resetOperationalData({ confirmacion: 'borrar', incluir_solicitudes: true }, gab),
+    (err) => err.statusCode === 400
+  );
+
+  // Objetivos o historial de informes sin ítems ágiles bloqueado con 400
+  await assert.rejects(
+    () => repo.resetOperationalData({ confirmacion: 'vaciar', incluir_objetivos: true }, gab),
+    (err) => err.statusCode === 400
+  );
+  await assert.rejects(
+    () => repo.resetOperationalData({ confirmacion: 'vaciar', incluir_notificaciones_log: true }, gab),
+    (err) => err.statusCode === 400
+  );
+
+  // Vaciado selectivo completo con confirmación "vaciar"
+  const res = await repo.resetOperationalData({
+    confirmacion: 'vaciar',
+    incluir_solicitudes: true,
+    incluir_items_agiles: true,
+    incluir_sprints: true,
+    incluir_objetivos: true,
+    incluir_notificaciones_log: true
+  }, gab);
+
+  assert.equal(res.ok, true);
+  assert.equal(res.resumen_actual.solicitudes, 0);
+  assert.equal(res.resumen_actual.items_agiles, 0);
+  assert.equal(res.resumen_actual.sprints, 0);
+  assert.equal(res.resumen_actual.objetivos, 0);
+  assert.equal(res.resumen_actual.notificaciones_log, 0);
+
+  // Maestros intactos
+  assert.equal(repo.usuarios.length, usuariosAntes);
+  assert.equal(repo.areas.length, areasAntes);
+  assert.equal(repo.tipos_solicitud.length, tiposAntes);
+
+  // Auditoría NUNCA se vacía y registra explícitamente el reinicio
+  assert.ok(repo.auditoria.length >= auditoriaAntes + 1);
+  const resetAudit = repo.auditoria.find((a) => a.tabla_nombre === 'sistema_mantenimiento' && a.registro_id === 'reset_operativo');
+  assert.ok(resetAudit);
+  assert.equal(resetAudit.operacion, 'DELETE');
+  assert.equal(resetAudit.usuario_actor, gab.email);
+  assert.equal(resetAudit.datos_nuevos_json?.auditoria_preservada, true);
+});

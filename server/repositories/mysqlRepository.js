@@ -3168,6 +3168,168 @@ class MysqlRepository {
 
     return parsed.slice(0, 200);
   }
+
+  async getOperationalResetSummary() {
+    const pool = getPool();
+    const [[[solRow]], [[agiRow]], [[spRow]], [[objRow]], [[notifRow]], [[audRow]]] = await Promise.all([
+      pool.query(`SELECT COUNT(*) AS cnt FROM ${tbl('solicitudes')} WHERE nivel_jerarquia = 'solicitud'`),
+      pool.query(`SELECT COUNT(*) AS cnt FROM ${tbl('solicitudes')} WHERE nivel_jerarquia IN ('epica','tarea','subtarea')`),
+      pool.query(`SELECT COUNT(*) AS cnt FROM ${tbl('sprints')}`),
+      pool.query(`SELECT COUNT(*) AS cnt FROM ${tbl('objetivos')}`),
+      pool.query(`SELECT COUNT(*) AS cnt FROM ${tbl('notificaciones_log')}`),
+      pool.query(`SELECT COUNT(*) AS cnt FROM ${tbl('auditoria')}`)
+    ]);
+    return {
+      solicitudes: Number(solRow?.cnt || 0),
+      items_agiles: Number(agiRow?.cnt || 0),
+      sprints: Number(spRow?.cnt || 0),
+      objetivos: Number(objRow?.cnt || 0),
+      notificaciones_log: Number(notifRow?.cnt || 0),
+      auditoria: Number(audRow?.cnt || 0)
+    };
+  }
+
+  async resetOperationalData(options = {}, currentUser = null) {
+    const isSysadmin = Boolean(currentUser?.es_sysadmin || currentUser?.roles?.includes('sysadmin'));
+    if (!isSysadmin) {
+      const err = new Error('Solo usuarios Sysadmin pueden reiniciar los datos operativos.');
+      err.statusCode = 403;
+      throw err;
+    }
+    if (String(options.confirmacion || '').trim().toLowerCase() !== 'vaciar') {
+      const err = new Error('Debés escribir exactamente "vaciar" para confirmar el reinicio.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const incSol = Boolean(options.incluir_solicitudes);
+    const incAgiles = Boolean(options.incluir_items_agiles);
+    const incSprints = Boolean(options.incluir_sprints);
+    const incObjetivos = Boolean(options.incluir_objetivos);
+    const incNotifLog = Boolean(options.incluir_notificaciones_log);
+
+    if (!incSol && !incAgiles && !incSprints && !incObjetivos && !incNotifLog) {
+      const err = new Error('Seleccioná al menos un bloque de datos para vaciar.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if ((incObjetivos || incNotifLog) && !incAgiles) {
+      const err = new Error('Para eliminar objetivos o el historial de informes/notificaciones debés seleccionar también Tareas, Épicas y Subtareas.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const eliminados = {
+      solicitudes: 0,
+      items_agiles: 0,
+      novedades: 0,
+      adjuntos: 0,
+      sprints: 0,
+      objetivos: 0,
+      notificaciones_log: 0
+    };
+
+    await withActorConnection(currentUser.email, async (conn) => {
+      const niveles = [];
+      if (incSol) niveles.push('solicitud');
+      if (incAgiles) niveles.push('subtarea', 'tarea', 'epica');
+
+      if (niveles.length > 0) {
+        const levelPh = niveles.map(() => '?').join(',');
+        const [rows] = await conn.query(
+          `SELECT id, nivel_jerarquia FROM ${tbl('solicitudes')} WHERE nivel_jerarquia IN (${levelPh})`,
+          niveles
+        );
+        const ids = rows.map((r) => r.id);
+        for (const r of rows) {
+          if (r.nivel_jerarquia === 'solicitud') eliminados.solicitudes += 1;
+          else eliminados.items_agiles += 1;
+        }
+
+        if (ids.length > 0) {
+          const idPh = ids.map(() => '?').join(',');
+          await conn.query(
+            `UPDATE ${tbl('solicitudes')} SET padre_id = NULL WHERE padre_id IN (${idPh})`,
+            ids
+          );
+          await conn.query(
+            `UPDATE ${tbl('solicitudes')} SET epica_id = NULL WHERE epica_id IN (${idPh})`,
+            ids
+          );
+          await conn.query(
+            `UPDATE ${tbl('solicitudes')} SET clonada_desde_id = NULL WHERE clonada_desde_id IN (${idPh})`,
+            ids
+          );
+
+          const [adjDel] = await conn.query(`DELETE FROM ${tbl('adjuntos')} WHERE solicitud_id IN (${idPh})`, ids);
+          eliminados.adjuntos = Number(adjDel?.affectedRows || 0);
+
+          const [novDel] = await conn.query(`DELETE FROM ${tbl('novedades')} WHERE solicitud_id IN (${idPh})`, ids);
+          eliminados.novedades = Number(novDel?.affectedRows || 0);
+
+          await conn.query(`DELETE FROM ${tbl('solicitud_autorizadores')} WHERE solicitud_id IN (${idPh})`, ids);
+          await conn.query(`DELETE FROM ${tbl('solicitud_seguidores')} WHERE solicitud_id IN (${idPh})`, ids);
+          await conn.query(
+            `DELETE FROM ${tbl('solicitud_relaciones')} WHERE solicitud_origen_id IN (${idPh}) OR solicitud_destino_id IN (${idPh})`,
+            [...ids, ...ids]
+          );
+          await conn.query(`DELETE FROM ${tbl('objetivo_solicitudes')} WHERE solicitud_id IN (${idPh})`, ids);
+          await conn.query(`DELETE FROM ${tbl('solicitudes')} WHERE id IN (${idPh})`, ids);
+        }
+
+        if (incAgiles) {
+          await conn.query(`DELETE FROM ${tbl('epica_cierre_pendiente')}`);
+        }
+      }
+
+      if (incSprints) {
+        await conn.query(`UPDATE ${tbl('solicitudes')} SET sprint_id = NULL WHERE sprint_id IS NOT NULL`);
+        const [spDel] = await conn.query(`DELETE FROM ${tbl('sprints')}`);
+        eliminados.sprints = Number(spDel?.affectedRows || 0);
+      }
+
+      if (incObjetivos) {
+        await conn.query(`UPDATE ${tbl('solicitudes')} SET objetivo_id = NULL WHERE objetivo_id IS NOT NULL`);
+        await conn.query(`DELETE FROM ${tbl('objetivo_solicitudes')}`);
+        await conn.query(`DELETE FROM ${tbl('objetivo_novedades')}`);
+        await conn.query(`DELETE FROM ${tbl('objetivo_propietarios')}`);
+        const [objDel] = await conn.query(`DELETE FROM ${tbl('objetivos')}`);
+        eliminados.objetivos = Number(objDel?.affectedRows || 0);
+      }
+
+      if (incNotifLog) {
+        const [notifDel] = await conn.query(`DELETE FROM ${tbl('notificaciones_log')}`);
+        eliminados.notificaciones_log = Number(notifDel?.affectedRows || 0);
+      }
+
+      // La tabla auditoria NUNCA se vacía y registra explícitamente el reinicio
+      await conn.query(
+        `INSERT INTO ${tbl('auditoria')} (tabla_nombre, registro_id, operacion, usuario_actor, datos_anteriores_json, datos_nuevos_json)
+         VALUES ('sistema_mantenimiento', 'reset_operativo', 'DELETE', ?, ?, ?)`,
+        [
+          currentUser.email,
+          JSON.stringify({
+            opciones: {
+              incluir_solicitudes: incSol,
+              incluir_items_agiles: incAgiles,
+              incluir_sprints: incSprints,
+              incluir_objetivos: incObjetivos,
+              incluir_notificaciones_log: incNotifLog
+            },
+            eliminados
+          }),
+          JSON.stringify({
+            accion: 'reinicio_operativo_selectivo',
+            auditoria_preservada: true,
+            maestros_preservados: true
+          })
+        ]
+      );
+    }, { transactional: true });
+
+    const resumen_actual = await this.getOperationalResetSummary();
+    return { ok: true, eliminados, resumen_actual };
+  }
 }
 
 module.exports = { MysqlRepository };

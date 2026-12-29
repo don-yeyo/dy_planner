@@ -455,4 +455,45 @@ test.describe('DY Planner E2E — Desktop y Mobile', () => {
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('DY-0099');
   });
+
+  test('Zona de Peligro (solo sysadmin): dependencias de checkboxes y confirmación escribiendo "vaciar"', async ({ page }) => {
+    await setupMockApi(page, { userRoleMode: 'systems' });
+    await page.goto('/configuraciones');
+
+    await page.getByTestId('tab-danger-area').click();
+    await expect(page.getByTestId('danger-area-panel')).toBeVisible();
+
+    // Objetivos e historial de informes deshabilitados sin ítems ágiles
+    await expect(page.getByTestId('danger-opt-objetivos')).toBeDisabled();
+    await expect(page.getByTestId('danger-opt-informes')).toBeDisabled();
+    await expect(page.getByTestId('danger-open-modal-btn')).toBeDisabled();
+
+    // Al marcar Tareas/Épicas/Subtareas se habilitan Objetivos e Informes
+    await page.getByTestId('danger-opt-agiles').check();
+    await expect(page.getByTestId('danger-opt-objetivos')).toBeEnabled();
+    await expect(page.getByTestId('danger-opt-informes')).toBeEnabled();
+    await page.getByTestId('danger-opt-objetivos').check();
+    await expect(page.getByTestId('danger-open-modal-btn')).toBeEnabled();
+
+    // Al desmarcar ítems ágiles, se desmarca y deshabilita Objetivos automáticamente
+    await page.getByTestId('danger-opt-agiles').uncheck();
+    await expect(page.getByTestId('danger-opt-objetivos')).not.toBeChecked();
+    await expect(page.getByTestId('danger-opt-objetivos')).toBeDisabled();
+
+    // Seleccionar ítems ágiles + objetivos, abrir modal y validar palabra "vaciar"
+    await page.getByTestId('danger-opt-agiles').check();
+    await page.getByTestId('danger-opt-objetivos').check();
+    await page.getByTestId('danger-open-modal-btn').click();
+    await expect(page.getByTestId('danger-reset-modal')).toBeVisible();
+    await expect(page.getByTestId('danger-confirm-submit')).toBeDisabled();
+
+    await page.getByTestId('danger-confirm-input').fill('borrar');
+    await expect(page.getByTestId('danger-confirm-submit')).toBeDisabled();
+
+    await page.getByTestId('danger-confirm-input').fill('vaciar');
+    await expect(page.getByTestId('danger-confirm-submit')).toBeEnabled();
+    await page.getByTestId('danger-confirm-submit').click();
+
+    await expect(page.getByRole('dialog')).toContainText('Reinicio operativo completado');
+  });
 });

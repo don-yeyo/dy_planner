@@ -362,6 +362,39 @@ const deleteDropdownOptionSchema = z.object({
   value: z.string().trim().min(1, 'El valor a eliminar es obligatorio.').max(160)
 });
 
+const resetOperativoSchema = z.object({
+  confirmacion: z.string().trim().refine(
+    (v) => v.toLowerCase() === 'vaciar',
+    { message: 'Debés escribir exactamente "vaciar" para confirmar el reinicio.' }
+  ),
+  incluir_solicitudes: z.boolean().optional().default(false),
+  incluir_items_agiles: z.boolean().optional().default(false),
+  incluir_sprints: z.boolean().optional().default(false),
+  incluir_objetivos: z.boolean().optional().default(false),
+  incluir_notificaciones_log: z.boolean().optional().default(false)
+}).superRefine((val, ctx) => {
+  const anySelected =
+    val.incluir_solicitudes ||
+    val.incluir_items_agiles ||
+    val.incluir_sprints ||
+    val.incluir_objetivos ||
+    val.incluir_notificaciones_log;
+  if (!anySelected) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['incluir_solicitudes'],
+      message: 'Seleccioná al menos un bloque de datos para vaciar.'
+    });
+  }
+  if ((val.incluir_objetivos || val.incluir_notificaciones_log) && !val.incluir_items_agiles) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['incluir_items_agiles'],
+      message: 'Para eliminar objetivos o el historial de informes/notificaciones debés seleccionar también Tareas, Épicas y Subtareas.'
+    });
+  }
+});
+
 const enviarInformeSchema = z.object({
   tipo: z.enum(['avances', 'gerencial']),
   desde: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -406,5 +439,6 @@ module.exports = {
   createDropdownOptionSchema,
   updateDropdownOptionSchema,
   deleteDropdownOptionSchema,
+  resetOperativoSchema,
   enviarInformeSchema
 };

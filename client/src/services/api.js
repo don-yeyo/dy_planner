@@ -162,6 +162,9 @@ export const plannerApi = {
   testEmailConfig: (to) => api.post('/configuraciones/test-email', { to }).then((r) => r.data),
   testTeamsConfig: (webhook_url) => api.post('/configuraciones/test-teams', { webhook_url }).then((r) => r.data),
   testPush: () => api.post('/notifications/test-push').then((r) => r.data),
+  getResetSummary: () => api.get('/configuraciones/reset-summary').then((r) => r.data.summary),
+  resetOperationalData: (payload) =>
+    api.post('/configuraciones/reset-operativo', payload).then((r) => { invalidateCatalogosCache(); return r.data; }),
 
   listUsuarios: () => api.get('/usuarios').then((r) => r.data.items),
   createUsuario: (payload) => api.post('/usuarios', payload).then((r) => { invalidateCatalogosCache(); return r.data.usuario; }),

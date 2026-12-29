@@ -2901,6 +2901,87 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   color: var(--text-muted);
 }
 
+/* Zona de Peligro (Danger Area) */
+.danger-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #dc2626;
+}
+
+.danger-tab-btn.active {
+  background: rgba(220, 38, 38, 0.12);
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, 0.45);
+}
+
+.dark-theme .danger-tab-btn {
+  color: #f87171;
+}
+
+.dark-theme .danger-tab-btn.active {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.danger-zone-card {
+  border: 1.5px solid rgba(220, 38, 38, 0.45);
+  background: linear-gradient(180deg, rgba(254, 242, 242, 0.45) 0%, var(--surface) 140px);
+}
+
+.dark-theme .danger-zone-card {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: linear-gradient(180deg, rgba(127, 29, 29, 0.22) 0%, var(--surface) 140px);
+}
+
+.danger-option-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.danger-option-row:hover:not(.disabled) {
+  border-color: rgba(220, 38, 38, 0.5);
+  background: var(--surface-hover);
+}
+
+.danger-option-row.disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.danger-option-row input[type="checkbox"] {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: #dc2626;
+}
+
+.danger-option-desc {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.alert-danger {
+  background: rgba(220, 38, 38, 0.1);
+  border-color: rgba(220, 38, 38, 0.35);
+  color: #991b1b;
+}
+
+.dark-theme .alert-danger {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.4);
+  color: #fca5a5;
+}
+
 /* Grilla alineada de Usuarios en Configuraciones */
 .user-row-card {
   display: grid;

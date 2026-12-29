@@ -12,7 +12,8 @@ const {
   updateConfigSchema,
   createDropdownOptionSchema,
   updateDropdownOptionSchema,
-  deleteDropdownOptionSchema
+  deleteDropdownOptionSchema,
+  resetOperativoSchema
 } = require('../validations/schemas');
 const { getRepository } = require('../repositories');
 const { sendEmail } = require('../services/mailerService');
@@ -81,6 +82,25 @@ router.post('/configuraciones/test-teams', requireAuth, requireSysadmin, async (
       repo: getRepository(),
       webhookOverride: req.body?.webhook_url || null
     });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Zona de Peligro (Danger Area) — solo Sysadmin
+router.get('/configuraciones/reset-summary', requireAuth, requireSysadmin, async (_req, res, next) => {
+  try {
+    const summary = await getRepository().getOperationalResetSummary();
+    res.json({ summary });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/configuraciones/reset-operativo', requireAuth, requireSysadmin, validateBody(resetOperativoSchema), async (req, res, next) => {
+  try {
+    const result = await getRepository().resetOperationalData(req.body, req.currentUser);
     res.json(result);
   } catch (err) {
     next(err);

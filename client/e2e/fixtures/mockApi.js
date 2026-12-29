@@ -17,6 +17,40 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
       pendientes_aprobacion_count: 0,
       activo: true
     },
+    responsable: {
+      id: 4,
+      email: 'jefe.produccion@donyeyo.com.ar',
+      nombre: 'Carlos Pereyra',
+      area_id: 2,
+      area_nombre: 'Producción y Planta',
+      roles: ['responsable'],
+      rol: 'responsable',
+      rol_base: 'responsable',
+      equipo_sistemas: null,
+      es_equipo_sistemas: false,
+      es_sysadmin: false,
+      es_gerencia: false,
+      es_lider: true,
+      pendientes_aprobacion_count: 1,
+      activo: true
+    },
+    software: {
+      id: 2,
+      email: 'dev@donyeyo.com.ar',
+      nombre: 'Martín Gómez',
+      area_id: 1,
+      area_nombre: 'Sistemas y Tecnología',
+      roles: ['software'],
+      rol: 'software',
+      rol_base: 'software',
+      equipo_sistemas: 'software',
+      es_equipo_sistemas: true,
+      es_sysadmin: false,
+      es_gerencia: false,
+      es_lider: false,
+      pendientes_aprobacion_count: 1,
+      activo: true
+    },
     gerencia: {
       id: 8,
       email: 'gerencia@donyeyo.com.ar',
@@ -661,6 +695,48 @@ export async function setupMockApi(page, { userRoleMode = 'systems' } = {}) {
           kpis: { ingresadas: 1, resueltas: 0, activas: 1, sla_vencidas: 0, horas_periodo: 2, promedio_objetivos: 65, soporte_count: 0, proyecto_count: 1 },
           por_area: [{ area: 'Sistemas y Tecnología', total: 1, activas: 1 }],
           objetivos_equipo: objetivos
+        }
+      });
+    }
+    if (path === '/configuraciones/reset-summary') {
+      return route.fulfill({
+        json: {
+          summary: {
+            solicitudes: solicitudes.filter((s) => s.nivel_jerarquia === 'solicitud').length,
+            items_agiles: solicitudes.filter((s) => ['epica', 'tarea', 'subtarea'].includes(s.nivel_jerarquia)).length,
+            sprints: catalogos.sprints.length,
+            objetivos: 1,
+            notificaciones_log: 6,
+            auditoria: 24
+          }
+        }
+      });
+    }
+    if (path === '/configuraciones/reset-operativo' && method === 'POST') {
+      const body = req.postDataJSON() || {};
+      if (String(body.confirmacion || '').trim().toLowerCase() !== 'vaciar') {
+        return route.fulfill({ status: 400, json: { error: 'Debés escribir exactamente "vaciar" para confirmar el reinicio.' } });
+      }
+      return route.fulfill({
+        json: {
+          ok: true,
+          eliminados: {
+            solicitudes: body.incluir_solicitudes ? 1 : 0,
+            items_agiles: body.incluir_items_agiles ? 2 : 0,
+            novedades: body.incluir_solicitudes || body.incluir_items_agiles ? 3 : 0,
+            adjuntos: 0,
+            sprints: body.incluir_sprints ? 1 : 0,
+            objetivos: body.incluir_objetivos ? 1 : 0,
+            notificaciones_log: body.incluir_notificaciones_log ? 6 : 0
+          },
+          resumen_actual: {
+            solicitudes: body.incluir_solicitudes ? 0 : 1,
+            items_agiles: body.incluir_items_agiles ? 0 : 2,
+            sprints: body.incluir_sprints ? 0 : 1,
+            objetivos: body.incluir_objetivos ? 0 : 1,
+            notificaciones_log: body.incluir_notificaciones_log ? 0 : 6,
+            auditoria: 25
+          }
         }
       });
     }
