@@ -6,6 +6,7 @@ const { validateBody } = require('../middleware/validate');
 const {
   createUserAdminSchema,
   updateUserAdminSchema,
+  quickAutorizadorSchema,
   notificadorSchema,
   reglaAprobacionSchema,
   updateConfigSchema,
@@ -96,14 +97,70 @@ router.get('/usuarios', requireAuth, requireManagementViewer, async (_req, res, 
   }
 });
 
+function computeIsExternalEmail(emailClean) {
+  const allowedDomain = String(process.env.ALLOWED_EMAIL_DOMAIN || '').trim().toLowerCase();
+  if (!allowedDomain) return false;
+  return !emailClean.endsWith(`@${allowedDomain}`);
+}
+
+function validateExternalUserRoles(esExterno, roles = []) {
+  if (!esExterno) return;
+  const restricted = roles.filter((r) => !['solicitante', 'responsable'].includes(String(r).toLowerCase()));
+  if (restricted.length > 0) {
+    const err = new Error('Los usuarios externos solo pueden tener rol Solicitante o Responsable.');
+    err.statusCode = 400;
+    throw err;
+  }
+}
+
+router.post('/usuarios/autorizador-rapido', requireAuth, requireSystemsTeam, validateBody(quickAutorizadorSchema), async (req, res, next) => {
+  try {
+    const repo = getRepository();
+    const emailClean = String(req.body.email || '').trim().toLowerCase();
+    const existing = await repo.findUserByEmail(emailClean);
+    if (existing) {
+      if (!existing.activo) {
+        return res.status(409).json({ error: `El usuario ${emailClean} ya existe pero está inactivo.` });
+      }
+      const hasOnlySolicitante =
+        Array.isArray(existing.roles) &&
+        existing.roles.length === 1 &&
+        existing.roles[0] === 'solicitante';
+      if (hasOnlySolicitante) {
+        const promoted = await repo.updateUser(existing.id, { roles: ['responsable'] }, req.currentUser.email);
+        return res.json({ usuario: promoted, creado: false, promovido: true });
+      }
+      return res.json({ usuario: existing, creado: false, promovido: false });
+    }
+
+    const esExterno = computeIsExternalEmail(emailClean);
+    const usuario = await repo.createUser(
+      {
+        nombre: req.body.nombre.trim(),
+        email: emailClean,
+        area_id: req.body.area_id || null,
+        cargo: esExterno ? 'Autorizador externo' : 'Autorizador',
+        es_externo: esExterno,
+        roles: ['responsable'],
+        activo: true
+      },
+      req.currentUser.email
+    );
+    return res.status(201).json({ usuario, creado: true, promovido: false });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 router.post('/usuarios', requireAuth, requireSysadmin, validateBody(createUserAdminSchema), async (req, res, next) => {
   try {
-    const allowedDomain = String(process.env.ALLOWED_EMAIL_DOMAIN || '').trim().toLowerCase();
     const emailClean = String(req.body.email || '').trim().toLowerCase();
-    if (allowedDomain && !emailClean.endsWith(`@${allowedDomain}`)) {
-      return res.status(400).json({ error: `El email debe pertenecer al dominio corporativo @${allowedDomain}.` });
-    }
-    const usuario = await getRepository().createUser({ ...req.body, email: emailClean }, req.currentUser.email);
+    const esExterno = computeIsExternalEmail(emailClean);
+    validateExternalUserRoles(esExterno, req.body.roles || []);
+    const usuario = await getRepository().createUser(
+      { ...req.body, email: emailClean, es_externo: esExterno },
+      req.currentUser.email
+    );
     res.status(201).json({ usuario });
   } catch (err) {
     next(err);
@@ -112,16 +169,24 @@ router.post('/usuarios', requireAuth, requireSysadmin, validateBody(createUserAd
 
 router.patch('/usuarios/:id', requireAuth, requireSysadmin, validateBody(updateUserAdminSchema), async (req, res, next) => {
   try {
+    const repo = getRepository();
+    const prev = await repo.findUserById(req.params.id);
+    if (!prev) return res.status(404).json({ error: 'Usuario no encontrado.' });
+
     const payload = { ...req.body };
+    const effectiveEmail = payload.email !== undefined
+      ? String(payload.email).trim().toLowerCase()
+      : String(prev.email || '').trim().toLowerCase();
+    const esExterno = computeIsExternalEmail(effectiveEmail);
+    const effectiveRoles = Array.isArray(payload.roles) && payload.roles.length > 0 ? payload.roles : prev.roles;
+
+    validateExternalUserRoles(esExterno, effectiveRoles);
     if (payload.email !== undefined) {
-      const allowedDomain = String(process.env.ALLOWED_EMAIL_DOMAIN || '').trim().toLowerCase();
-      const emailClean = String(payload.email).trim().toLowerCase();
-      if (allowedDomain && !emailClean.endsWith(`@${allowedDomain}`)) {
-        return res.status(400).json({ error: `El email debe pertenecer al dominio corporativo @${allowedDomain}.` });
-      }
-      payload.email = emailClean;
+      payload.email = effectiveEmail;
     }
-    const user = await getRepository().updateUser(req.params.id, payload, req.currentUser.email);
+    payload.es_externo = esExterno;
+
+    const user = await repo.updateUser(req.params.id, payload, req.currentUser.email);
     if (!user) return res.status(404).json({ error: 'Usuario no encontrado.' });
     res.json({ usuario: user });
   } catch (err) {

@@ -279,6 +279,12 @@ const updateUserAdminSchema = z.object({
     .optional()
 });
 
+const quickAutorizadorSchema = z.object({
+  nombre: z.string().trim().min(2, 'Ingresá nombre y apellido.').max(160),
+  email: z.string().trim().toLowerCase().email('Ingresá un email válido.').max(160),
+  area_id: optionalNullableInt
+});
+
 const notificadorSchema = z.object({
   usuario_id: z.coerce.number().int().positive(),
   notificado_usuario_id: z.coerce.number().int().positive(),
@@ -348,6 +354,7 @@ module.exports = {
   vincularObjetivoSchema,
   createUserAdminSchema,
   updateUserAdminSchema,
+  quickAutorizadorSchema,
   notificadorSchema,
   reglaAprobacionSchema,
   updateConfigSchema,

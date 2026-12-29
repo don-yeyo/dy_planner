@@ -887,6 +887,20 @@ async function migrateTiposAndTriggers(conn, p) {
   await conn.query(`UPDATE \`${p}tipos_solicitud\` SET activo = 0 WHERE codigo = 'SUBTAREA'`);
 }
 
+async function migrateUsersExternalColumn(conn, p) {
+  const tableName = `${p}usuarios`;
+  const [cols] = await conn.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'es_externo' LIMIT 1`,
+    [tableName]
+  );
+  if (cols.length === 0) {
+    await conn.query(
+      `ALTER TABLE \`${tableName}\` ADD COLUMN \`es_externo\` TINYINT(1) NOT NULL DEFAULT 0 AFTER \`teams_user_id\``
+    );
+  }
+}
+
 async function runInit() {
   const prefix = getTablePrefix();
   const pool = getPool();
@@ -902,6 +916,7 @@ async function runInit() {
     await migrateSolicitudesOrderColumn(conn, prefix);
     await migrateTeamsAndRolesSchema(conn, prefix);
     await migrateSolicitudClassificationSchema(conn, prefix);
+    await migrateUsersExternalColumn(conn, prefix);
     await conn.query('SET FOREIGN_KEY_CHECKS = 1');
 
     for (const trg of buildTriggers(prefix)) {

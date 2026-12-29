@@ -546,6 +546,7 @@ export function ConfiguracionesPage() {
                 <div className="user-row-identity">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <strong>{u.nombre}</strong>
+                    {u.es_externo && <span className="badge badge-media">Externo</span>}
                     {u.activo === false && <span className="badge badge-muted">Inactivo</span>}
                   </div>
                   <div className="user-row-email">{u.email}</div>
@@ -576,9 +577,9 @@ export function ConfiguracionesPage() {
                       >
                         <option value="solicitante">Solicitante</option>
                         <option value="responsable">Responsable</option>
-                        <option value="hardware">Hardware, Redes e Infraestructura (Técnico)</option>
-                        <option value="software">Software y Consultoría (Desarrollo)</option>
-                        <option value="gerencia">Gerencia</option>
+                        <option value="hardware" disabled={Boolean(u.es_externo)}>Hardware, Redes e Infraestructura (Técnico)</option>
+                        <option value="software" disabled={Boolean(u.es_externo)}>Software y Consultoría (Desarrollo)</option>
+                        <option value="gerencia" disabled={Boolean(u.es_externo)}>Gerencia</option>
                       </select>
                       {baseRole === 'software' && (
                         <label className="user-row-sysadmin-check">
@@ -1009,16 +1010,37 @@ export function ConfiguracionesPage() {
             />
           </div>
           <div className="form-field" style={{ marginBottom: 12 }}>
-            <label className="form-label" htmlFor="usr-email">Email corporativo *</label>
+            <label className="form-label" htmlFor="usr-email">Email corporativo o externo *</label>
             <input
               id="usr-email"
               type="email"
               className="form-control"
               value={usrEmail}
-              onChange={(e) => setUsrEmail(e.target.value)}
-              placeholder="jperez@donyeyo.com.ar"
+              onChange={(e) => {
+                const nextEmail = e.target.value;
+                setUsrEmail(nextEmail);
+                const corpDomain = (currentUser?.email || '').split('@')[1]?.toLowerCase();
+                const typedDomain = nextEmail.trim().toLowerCase().split('@')[1];
+                if (corpDomain && typedDomain && typedDomain !== corpDomain && !['solicitante', 'responsable'].includes(usrRolBase)) {
+                  setUsrRolBase('responsable');
+                  setUsrSysadmin(false);
+                }
+              }}
+              placeholder="jperez@donyeyo.com.ar o contacto@empresa.com"
               required
             />
+            {(() => {
+              const corpDomain = (currentUser?.email || '').split('@')[1]?.toLowerCase();
+              const typedDomain = usrEmail.trim().toLowerCase().split('@')[1];
+              if (corpDomain && typedDomain && typedDomain !== corpDomain) {
+                return (
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: 4 }}>
+                    Usuario externo: solo podrá tener rol <strong>Solicitante</strong> o <strong>Responsable</strong>.
+                  </div>
+                );
+              }
+              return null;
+            })()}
           </div>
           <div className="form-grid" style={{ marginBottom: 12 }}>
             <div className="form-field">
@@ -1050,9 +1072,18 @@ export function ConfiguracionesPage() {
               >
                 <option value="solicitante">Solicitante</option>
                 <option value="responsable">Responsable</option>
-                <option value="hardware">Hardware, Redes e Infraestructura (Técnico)</option>
-                <option value="software">Software y Consultoría (Desarrollo)</option>
-                <option value="gerencia">Gerencia</option>
+                {(() => {
+                  const corpDomain = (currentUser?.email || '').split('@')[1]?.toLowerCase();
+                  const typedDomain = usrEmail.trim().toLowerCase().split('@')[1];
+                  const isExt = Boolean(corpDomain && typedDomain && typedDomain !== corpDomain);
+                  return (
+                    <>
+                      <option value="hardware" disabled={isExt}>Hardware, Redes e Infraestructura (Técnico)</option>
+                      <option value="software" disabled={isExt}>Software y Consultoría (Desarrollo)</option>
+                      <option value="gerencia" disabled={isExt}>Gerencia</option>
+                    </>
+                  );
+                })()}
               </select>
             </div>
           </div>

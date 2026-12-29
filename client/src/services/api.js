@@ -116,6 +116,7 @@ export const plannerApi = {
 
   listUsuarios: () => api.get('/usuarios').then((r) => r.data.items),
   createUsuario: (payload) => api.post('/usuarios', payload).then((r) => { invalidateCatalogosCache(); return r.data.usuario; }),
+  createQuickAutorizador: (payload) => api.post('/usuarios/autorizador-rapido', payload).then((r) => { invalidateCatalogosCache(); return r.data; }),
   updateUsuario: (id, payload) => api.patch(`/usuarios/${id}`, payload).then((r) => { invalidateCatalogosCache(); return r.data.usuario; }),
   deleteUsuario: (id) => api.delete(`/usuarios/${id}`).then((r) => { invalidateCatalogosCache(); return r.data; }),
   listNotificadores: () => api.get('/notificadores').then((r) => r.data.items),

@@ -148,12 +148,31 @@ test('Autenticación y RBAC: rechaza sin Bearer, ignora X-User-Email y restringe
     const prevDomain = process.env.ALLOWED_EMAIL_DOMAIN;
     process.env.ALLOWED_EMAIL_DOMAIN = 'donyeyo.com.ar';
     try {
-      const badDomain = await request(server, 'POST', '/api/usuarios', gabAuth, {
+      const badExtRole = await request(server, 'POST', '/api/usuarios', gabAuth, {
         nombre: 'Usuario Externo',
         email: 'externo@otro.com',
-        roles: ['solicitante']
+        roles: ['software']
       });
-      assert.equal(badDomain.status, 400);
+      assert.equal(badExtRole.status, 400);
+
+      const okExternal = await request(server, 'POST', '/api/usuarios', gabAuth, {
+        nombre: 'Autorizador Externo',
+        email: 'externo@otro.com',
+        roles: ['responsable']
+      });
+      assert.equal(okExternal.status, 201);
+      assert.equal(okExternal.body.usuario.es_externo, true);
+      await request(server, 'DELETE', `/api/usuarios/${okExternal.body.usuario.id}`, gabAuth);
+
+      const quickRes = await request(server, 'POST', '/api/usuarios/autorizador-rapido', gabAuth, {
+        nombre: 'Autorizador Rápido',
+        email: 'rapido@externo.com'
+      });
+      assert.equal(quickRes.status, 201);
+      assert.equal(quickRes.body.creado, true);
+      assert.equal(quickRes.body.usuario.es_externo, true);
+      assert.deepEqual(quickRes.body.usuario.roles, ['responsable']);
+      await request(server, 'DELETE', `/api/usuarios/${quickRes.body.usuario.id}`, gabAuth);
 
       const createdUsr = await request(server, 'POST', '/api/usuarios', gabAuth, {
         nombre: 'Nuevo Colaborador',

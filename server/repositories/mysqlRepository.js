@@ -104,6 +104,7 @@ class MysqlRepository {
       return {
         ...u,
         activo: Boolean(u.activo),
+        es_externo: Boolean(u.es_externo),
         roles,
         es_lider: roles.includes('responsable') || leaderSet.has(u.id)
       };
@@ -161,14 +162,15 @@ class MysqlRepository {
 
     const createdId = await withActorConnection(actorEmail, async (conn) => {
       const [res] = await conn.query(
-        `INSERT INTO ${tbl('usuarios')} (email, nombre, area_id, cargo, teams_user_id, activo)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO ${tbl('usuarios')} (email, nombre, area_id, cargo, teams_user_id, es_externo, activo)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [
           cleanEmail,
           String(data.nombre || '').trim(),
           data.area_id || null,
           data.cargo || null,
           data.teams_user_id || null,
+          data.es_externo ? 1 : 0,
           data.activo === false ? 0 : 1
         ]
       );
@@ -216,6 +218,7 @@ class MysqlRepository {
       if (patch.nombre !== undefined) { fields.push('nombre = ?'); values.push(patch.nombre); }
       if (patch.area_id !== undefined) { fields.push('area_id = ?'); values.push(patch.area_id); }
       if (patch.cargo !== undefined) { fields.push('cargo = ?'); values.push(patch.cargo); }
+      if (patch.es_externo !== undefined) { fields.push('es_externo = ?'); values.push(patch.es_externo ? 1 : 0); }
       if (patch.activo !== undefined) { fields.push('activo = ?'); values.push(patch.activo ? 1 : 0); }
 
       if (fields.length > 0) {

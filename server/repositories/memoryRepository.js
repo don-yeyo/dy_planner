@@ -677,6 +677,7 @@ class MemoryRepository {
     const es_lider = u.roles.includes('responsable') || this.usuario_notificadores.some((n) => n.notificado_usuario_id === u.id && n.activo);
     return {
       ...clone(u),
+      es_externo: Boolean(u.es_externo),
       area_nombre: area ? area.nombre : null,
       es_lider
     };
@@ -771,6 +772,7 @@ class MemoryRepository {
       area_id: data.area_id || null,
       cargo: data.cargo || null,
       teams_user_id: data.teams_user_id || null,
+      es_externo: Boolean(data.es_externo),
       activo: data.activo !== false,
       roles
     };
@@ -799,6 +801,7 @@ class MemoryRepository {
     if (patch.nombre !== undefined) current.nombre = patch.nombre;
     if (patch.area_id !== undefined) current.area_id = patch.area_id;
     if (patch.cargo !== undefined) current.cargo = patch.cargo;
+    if (patch.es_externo !== undefined) current.es_externo = Boolean(patch.es_externo);
     if (patch.activo !== undefined) current.activo = patch.activo;
     if (Array.isArray(patch.roles) && patch.roles.length > 0) {
       current.roles = normalizeAndValidateUserRoles(patch.roles);
