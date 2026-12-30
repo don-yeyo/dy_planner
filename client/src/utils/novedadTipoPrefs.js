@@ -4,8 +4,8 @@ export const SYSTEMS_NOVEDAD_TYPES = ['respuesta_sistemas', 'avance', 'nota_inte
 export const PUBLIC_SYSTEMS_NOVEDAD_TYPES = new Set(['respuesta_sistemas', 'avance']);
 
 const PUBLIC_TYPE_LABELS = {
-  respuesta_sistemas: 'Respuesta al usuario (notifica)',
-  avance: 'Avance visible para el usuario'
+  respuesta_sistemas: 'Respuesta (notifica)',
+  avance: 'Avance (notifica)'
 };
 
 export function getStoredSystemsNovedadTipo(fallback = 'respuesta_sistemas') {

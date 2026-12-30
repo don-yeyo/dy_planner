@@ -588,9 +588,9 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
                 >
                   {isSystemsTeam ? (
                     <>
-                      <option value="avance">Avance</option>
-                      <option value="respuesta_sistemas">Respuesta al usuario (envía Email)</option>
-                      <option value="nota_interna">Nota privada del equipo</option>
+                      <option value="avance">Avance (notifica)</option>
+                      <option value="respuesta_sistemas">Respuesta (notifica)</option>
+                      <option value="nota_interna">Nota privada</option>
                     </>
                   ) : (
                     <option value="mensaje_usuario">Mensaje / Consulta</option>
@@ -629,7 +629,7 @@ export function SolicitudDetailModal({ solicitudId, onClose, onUpdated }) {
                 onChange={setNovContenido}
                 onInlineImagesChange={setNovInlineImages}
                 placeholder="Escribí una novedad o pegá una captura (Ctrl+V)..."
-                onCtrlEnter={() => handleAddNovedad({ preventDefault: () => {} })}
+                onCtrlEnter={() => handleAddNovedad({ preventDefault: () => { } })}
               />
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <button

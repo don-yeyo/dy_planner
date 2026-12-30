@@ -792,83 +792,83 @@ export function SolicitudDetailPage() {
               {sol.novedades.map((nov) => {
                 const borderColor = getCommentBorderColor(nov, authorColorMap);
                 return (
-                <div
-                  key={nov.id}
-                  className={`timeline-item ${nov.visibilidad === 'interna' ? 'internal' : ''}`}
-                  style={borderColor ? { borderLeftColor: borderColor } : undefined}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
-                    <span style={{ fontWeight: 700, fontSize: '0.84rem' }}>
-                      {nov.autor_nombre} · {nov.tipo_novedad.replace(/_/g, ' ')}
-                    </span>
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                      {nov.visibilidad === 'interna' && (
-                        <span className="badge badge-alta"><Lock size={11} /> Privada IT</span>
-                      )}
-                      {Number(nov.horas_hombre) > 0 && (
-                        <span className="badge badge-muted">{nov.horas_hombre} hs</span>
-                      )}
-                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        {formatHumanDateTime(nov.creado_en)}
-                        {nov.actualizado_en && new Date(nov.actualizado_en).getTime() - new Date(nov.creado_en).getTime() > 1500 && (
-                          <span className="comment-edited-tag">(editado)</span>
-                        )}
+                  <div
+                    key={nov.id}
+                    className={`timeline-item ${nov.visibilidad === 'interna' ? 'internal' : ''}`}
+                    style={borderColor ? { borderLeftColor: borderColor } : undefined}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.84rem' }}>
+                        {nov.autor_nombre} · {nov.tipo_novedad.replace(/_/g, ' ')}
                       </span>
-                      {canEditNov(nov) && editingNovId !== nov.id && (
-                        <button
-                          type="button"
-                          className="comment-edit-btn"
-                          onClick={() => {
-                            setEditingNovId(nov.id);
-                            setEditingNovText(nov.contenido || '');
-                          }}
-                          title="Editar comentario (hasta 6 hs)"
-                        >
-                          <Pencil size={11} /> Editar
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {editingNovId === nov.id ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
-                      <RichTextEditor
-                        id={`detail-edit-nov-${nov.id}`}
-                        compact
-                        enableImagePaste
-                        minHeight={90}
-                        ariaLabel="Editar novedad"
-                        value={editingNovText}
-                        onChange={setEditingNovText}
-                        onInlineImagesChange={setEditingNovInlineImages}
-                        onCtrlEnter={() => handleSaveNovEdit(nov.id)}
-                      />
-                      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setEditingNovId(null); setEditingNovInlineImages([]); }}>Cancelar</button>
-                        <button type="button" className="btn btn-primary btn-sm" disabled={savingNovEdit || !hasRichContent(editingNovText)} onClick={() => handleSaveNovEdit(nov.id)}>
-                          {savingNovEdit ? 'Guardando...' : 'Guardar'}
-                        </button>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        {nov.visibilidad === 'interna' && (
+                          <span className="badge badge-alta"><Lock size={11} /> Privada IT</span>
+                        )}
+                        {Number(nov.horas_hombre) > 0 && (
+                          <span className="badge badge-muted">{nov.horas_hombre} hs</span>
+                        )}
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                          {formatHumanDateTime(nov.creado_en)}
+                          {nov.actualizado_en && new Date(nov.actualizado_en).getTime() - new Date(nov.creado_en).getTime() > 1500 && (
+                            <span className="comment-edited-tag">(editado)</span>
+                          )}
+                        </span>
+                        {canEditNov(nov) && editingNovId !== nov.id && (
+                          <button
+                            type="button"
+                            className="comment-edit-btn"
+                            onClick={() => {
+                              setEditingNovId(nov.id);
+                              setEditingNovText(nov.contenido || '');
+                            }}
+                            title="Editar comentario (hasta 6 hs)"
+                          >
+                            <Pencil size={11} /> Editar
+                          </button>
+                        )}
                       </div>
                     </div>
-                  ) : (
-                    <div style={{ fontSize: '0.88rem' }}><RichTextContent text={nov.contenido} /></div>
-                  )}
-                  {(nov.adjuntos || []).some((a) => !a.es_inline) && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                      {nov.adjuntos.filter((a) => !a.es_inline).map((adj) => (
-                        <button key={adj.id} type="button" className="comment-attachment-chip" onClick={() => handleDownload(adj)}>
-                          <Download size={12} /> {adj.nombre_original}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {nov.url_referencia && (
-                    <div style={{ marginTop: 4, fontSize: '0.8rem' }}>
-                      <a href={nov.url_referencia} target="_blank" rel="noreferrer" style={{ color: '#2563eb' }}>
-                        {nov.url_referencia}
-                      </a>
-                    </div>
-                  )}
-                </div>
+                    {editingNovId === nov.id ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                        <RichTextEditor
+                          id={`detail-edit-nov-${nov.id}`}
+                          compact
+                          enableImagePaste
+                          minHeight={90}
+                          ariaLabel="Editar novedad"
+                          value={editingNovText}
+                          onChange={setEditingNovText}
+                          onInlineImagesChange={setEditingNovInlineImages}
+                          onCtrlEnter={() => handleSaveNovEdit(nov.id)}
+                        />
+                        <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setEditingNovId(null); setEditingNovInlineImages([]); }}>Cancelar</button>
+                          <button type="button" className="btn btn-primary btn-sm" disabled={savingNovEdit || !hasRichContent(editingNovText)} onClick={() => handleSaveNovEdit(nov.id)}>
+                            {savingNovEdit ? 'Guardando...' : 'Guardar'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: '0.88rem' }}><RichTextContent text={nov.contenido} /></div>
+                    )}
+                    {(nov.adjuntos || []).some((a) => !a.es_inline) && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                        {nov.adjuntos.filter((a) => !a.es_inline).map((adj) => (
+                          <button key={adj.id} type="button" className="comment-attachment-chip" onClick={() => handleDownload(adj)}>
+                            <Download size={12} /> {adj.nombre_original}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {nov.url_referencia && (
+                      <div style={{ marginTop: 4, fontSize: '0.8rem' }}>
+                        <a href={nov.url_referencia} target="_blank" rel="noreferrer" style={{ color: '#2563eb' }}>
+                          {nov.url_referencia}
+                        </a>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -890,9 +890,9 @@ export function SolicitudDetailPage() {
                 >
                   {isSystemsTeam ? (
                     <>
-                      <option value="respuesta_sistemas">Respuesta al usuario (envía Email)</option>
-                      <option value="avance">Avance operativo</option>
-                      <option value="nota_interna">Nota privada del equipo</option>
+                      <option value="respuesta_sistemas">Respuesta (notifica)</option>
+                      <option value="avance">Avance (notifica)</option>
+                      <option value="nota_interna">Nota privada</option>
                     </>
                   ) : (
                     <option value="mensaje_usuario">Mensaje / Consulta del solicitante</option>
@@ -924,7 +924,7 @@ export function SolicitudDetailPage() {
                 onChange={setContenidoNov}
                 onInlineImagesChange={setInlineImagesNov}
                 placeholder="Escribí la respuesta, avance o nota interna, o pegá una captura (Ctrl+V)..."
-                onCtrlEnter={() => handleAddNovedad({ preventDefault: () => {} })}
+                onCtrlEnter={() => handleAddNovedad({ preventDefault: () => { } })}
               />
             </div>
             <div className="form-field" style={{ marginBottom: 10 }}>
