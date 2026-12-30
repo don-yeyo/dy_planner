@@ -24,9 +24,21 @@ const {
 } = require('../config/roles');
 
 const DEV_SIM_PREFIX = 'dev-sim.';
-const DEV_SIM_TTL_MS = 12 * 60 * 60 * 1000;
 const IMP_SIM_PREFIX = 'imp-sim.';
-const IMP_SIM_TTL_MS = 4 * 60 * 60 * 1000;
+
+function parsePositiveHoursToMs(rawValue, fallbackHours) {
+  const n = Number(rawValue);
+  const hours = Number.isFinite(n) && n > 0 ? n : fallbackHours;
+  return Math.round(hours * 60 * 60 * 1000);
+}
+
+function getDevSimTtlMs() {
+  return parsePositiveHoursToMs(process.env.DEV_SIM_TTL_HOURS, 12);
+}
+
+function getImpSimTtlMs() {
+  return parsePositiveHoursToMs(process.env.IMP_SIM_TTL_HOURS, 4);
+}
 
 function isLoopbackHost(value = '') {
   const clean = String(value || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -94,7 +106,7 @@ function signDevImpersonateToken(email) {
   if (!cleanEmail) throw new Error('Email requerido para simulación dev.');
   const payload = {
     email: cleanEmail,
-    exp: Date.now() + DEV_SIM_TTL_MS
+    exp: Date.now() + getDevSimTtlMs()
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sigHex = computePrefixedHmac(DEV_SIM_PREFIX, payloadB64);
@@ -138,7 +150,7 @@ function signSysadminImpersonateToken(targetEmail, actorEmail) {
   const payload = {
     email: cleanTarget,
     actor: cleanActor,
-    exp: Date.now() + IMP_SIM_TTL_MS
+    exp: Date.now() + getImpSimTtlMs()
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sigHex = computePrefixedHmac(IMP_SIM_PREFIX, payloadB64);

@@ -8,6 +8,9 @@ export const isMsalConfigured = Boolean(
   !clientId.startsWith('00000000')
 );
 
+const rawCacheLocation = String(import.meta.env.VITE_MSAL_CACHE_LOCATION || 'sessionStorage').trim();
+const cacheLocation = rawCacheLocation === 'localStorage' ? 'localStorage' : 'sessionStorage';
+
 export const msalConfig = {
   auth: {
     clientId: clientId || '00000000-0000-0000-0000-000000000000',
@@ -15,7 +18,7 @@ export const msalConfig = {
     redirectUri
   },
   cache: {
-    cacheLocation: 'sessionStorage',
+    cacheLocation,
     storeAuthStateInCookie: false
   }
 };

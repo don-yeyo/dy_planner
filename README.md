@@ -12,7 +12,7 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 
 ## Características Principales
 
-- **Autenticación Corporativa Microsoft 365 (Entra ID)**: SSO mediante `@azure/msal-react` en frontend y validación criptográfica JWKS RS256 en backend usando `@don-yeyo/security-kit`.
+- **Autenticación Corporativa Microsoft 365 (Entra ID)**: SSO mediante `@azure/msal-react` en frontend y validación criptográfica JWKS RS256 en backend usando `@don-yeyo/security-kit`. Incluye **renovación proactiva del `idToken`** cuando falta menos de `VITE_TOKEN_REFRESH_MARGIN_SECONDS` (default 5 min), chequeo silencioso al volver a la pestaña (`visibilitychange`) y **reintento automático 1 vez ante `401`** con `forceRefresh: true` sin perder los borradores en pantalla.
 - **Roles Exclusivos y Equipos Independientes**: Cada usuario posee un único rol base (`solicitante`, `responsable`, `hardware`, `software`, `gerencia`). El permiso `sysadmin` solo puede activarse como modificador sobre `software` (`Software y Consultoría`). Los dos equipos de Sistemas operan con tableros, sprints activos, backlog, objetivos, informes y auditoría independientes:
   - **Software y Consultoría** (nombre corto: *Desarrollo*)
   - **Hardware, Redes e Infraestructura** (nombre corto: *Técnico*)
@@ -156,6 +156,8 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 | `EMAIL_INBOUND_WEBHOOK_SECRET` | Secreto de la cabecera `X-Webhook-Secret` para `POST /api/webhooks/email-reply` | *(secreto)* |
 | `ALLOW_SYSADMIN_IMPERSONATION` | Habilita simulación autenticada temporal en producción (requiere JWT real M365) | `false` |
 | `IMPERSONATION_ALLOWED_EMAILS` | Lista blanca CSV de emails autorizados a simular (vacío = solo rol `sysadmin`) | *(opcional)* |
+| `DEV_SIM_TTL_HOURS` | Duración en horas del token firmado de simulación dev local | `12` |
+| `IMP_SIM_TTL_HOURS` | Duración en horas del token firmado de simulación en producción | `4` |
 
 ### Frontend (`client/.env` — Solo variables públicas `VITE_*`)
 
@@ -178,6 +180,8 @@ Sistema corporativo integral de **Don Yeyo S.A.** para la gestión de solicitude
 | `VITE_UPLOAD_MAX_SIZE_MB` | Tamaño máximo por archivo adjunto en el selector del cliente (MB) | `10` |
 | `VITE_UPLOAD_CHUNK_THRESHOLD_MB` | Umbral (MB) a partir del cual se activa la subida por bloques | `3` |
 | `VITE_UPLOAD_CHUNK_SIZE_MB` | Tamaño de cada bloque (MB) en subidas grandes (para Netlify Functions) | `2.5` |
+| `VITE_MSAL_CACHE_LOCATION` | Caché de sesión MSAL en el navegador (`sessionStorage` \| `localStorage`) | `sessionStorage` |
+| `VITE_TOKEN_REFRESH_MARGIN_SECONDS` | Margen en segundos antes del vencimiento del `idToken` para refrescarlo silenciosamente | `300` |
 
 ---
 

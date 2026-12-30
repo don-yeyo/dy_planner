@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useMsal } from '@azure/msal-react';
 import { createMsalTokenGetter, attachBearerInterceptor } from '@don-yeyo/security-kit/client';
 import { api, plannerApi, invalidateCatalogosCache } from '../services/api';
 import { loginRequest, isMsalConfigured } from './msalConfig';
+import { isJwtExpiringSoon } from '../utils/tokenExpiry';
 
 const AuthContext = createContext(null);
 
@@ -108,6 +109,8 @@ export function AuthProvider({ children }) {
   );
   const [selectedTeam, setSelectedTeam] = useState(() => readStoredTeam());
 
+  const refreshInFlightRef = useRef(null);
+
   const msalTokenGetter = useMemo(
     () =>
       createMsalTokenGetter({
@@ -118,6 +121,38 @@ export function AuthProvider({ children }) {
       }),
     [instance, accounts, allowDevBypass]
   );
+
+  const getFreshMsalToken = useCallback(async ({ forceRefresh = false } = {}) => {
+    if (!instance || accounts.length === 0) {
+      return msalTokenGetter();
+    }
+
+    if (!forceRefresh) {
+      const cachedToken = await msalTokenGetter();
+      if (cachedToken && !isJwtExpiringSoon(cachedToken)) {
+        return cachedToken;
+      }
+    }
+
+    if (!refreshInFlightRef.current) {
+      refreshInFlightRef.current = instance
+        .acquireTokenSilent({
+          ...loginRequest,
+          account: accounts[0],
+          forceRefresh: true
+        })
+        .then((res) => res?.idToken || null)
+        .catch((err) => {
+          console.warn('[MSAL] Error al refrescar idToken silenciosamente:', err?.message || err);
+          return null;
+        })
+        .finally(() => {
+          refreshInFlightRef.current = null;
+        });
+    }
+
+    return refreshInFlightRef.current;
+  }, [instance, accounts, msalTokenGetter]);
 
   const loadProfile = useCallback(async ({ allowRetryAfterClearingSim = true } = {}) => {
     try {
@@ -173,7 +208,7 @@ export function AuthProvider({ children }) {
         return () => { active = false; };
       }
 
-      msalTokenGetter()
+      getFreshMsalToken()
         .then((realToken) => {
           if (!realToken) throw new Error('Sin token real');
           return plannerApi.listImpersonateUsers(realToken);
@@ -194,7 +229,7 @@ export function AuthProvider({ children }) {
     }
 
     return () => { active = false; };
-  }, [canTryDevImpersonation, canTryProdImpersonation, accounts.length, inProgress, msalTokenGetter]);
+  }, [canTryDevImpersonation, canTryProdImpersonation, accounts.length, inProgress, getFreshMsalToken]);
 
   useEffect(() => {
     const tokenGetter = async () => {
@@ -206,14 +241,56 @@ export function AuthProvider({ children }) {
         const prodSimToken = readProdSimToken();
         if (prodSimToken) return prodSimToken;
       }
-      return msalTokenGetter();
+      return getFreshMsalToken();
     };
 
     const detach = attachBearerInterceptor(api, tokenGetter);
+    const respInterceptorId = api.interceptors.response.use(
+      (response) => response,
+      async (error) => {
+        const config = error?.config;
+        const status = error?.response?.status;
+        if (status !== 401 || !config || config._authRetried || accounts.length === 0) {
+          return Promise.reject(error);
+        }
+
+        const prevAuth = String(config.headers?.Authorization || config.headers?.authorization || '');
+        if (prevAuth.startsWith('Bearer dev-sim.') || prevAuth.startsWith('Bearer imp-sim.')) {
+          return Promise.reject(error);
+        }
+
+        config._authRetried = true;
+        const freshToken = await getFreshMsalToken({ forceRefresh: true });
+        if (!freshToken) {
+          return Promise.reject(error);
+        }
+
+        config.headers = {
+          ...(config.headers || {}),
+          Authorization: `Bearer ${freshToken}`
+        };
+        return api.request(config);
+      }
+    );
+
     return () => {
       if (typeof detach === 'function') detach();
+      api.interceptors.response.eject(respInterceptorId);
     };
-  }, [msalTokenGetter, accounts.length, canTryDevImpersonation, canTryProdImpersonation]);
+  }, [getFreshMsalToken, accounts.length, canTryDevImpersonation, canTryProdImpersonation]);
+
+  useEffect(() => {
+    if (accounts.length === 0 || isImpersonating || typeof document === 'undefined') {
+      return undefined;
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        getFreshMsalToken().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [accounts.length, isImpersonating, getFreshMsalToken]);
 
   useEffect(() => {
     if (inProgress !== 'none') return;
@@ -253,7 +330,7 @@ export function AuthProvider({ children }) {
         setIsImpersonating(true);
         setUser(simulatedUser);
       } else {
-        const realToken = await msalTokenGetter();
+        const realToken = await getFreshMsalToken();
         const { token, user: simulatedUser } = await plannerApi.impersonateProdUser(payload, realToken);
         writeProdSimToken(token);
         invalidateCatalogosCache();
